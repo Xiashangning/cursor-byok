@@ -1,0 +1,284 @@
+@use "../../styles/typography" as type;
+
+.pageActivity {
+  align-self: center;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  white-space: nowrap;
+}
+
+.pluginGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+  gap: 10px;
+}
+
+.pluginCard {
+  min-width: 0;
+  min-height: 132px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+}
+
+.pluginCardTop {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pluginIcon {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.pluginIdentity {
+  min-width: 0;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pluginName,
+.pluginId {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pluginName {
+  color: var(--vscode-foreground);
+  font-size: type.$font-size-base;
+  font-weight: 600;
+}
+
+.pluginId {
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-2xs;
+}
+
+.stateBadge {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-2xs;
+  white-space: nowrap;
+
+  &::before {
+    width: 5px;
+    height: 5px;
+    background: currentColor;
+    border-radius: 50%;
+    content: "";
+  }
+}
+
+.stateReady {
+  color: var(--vscode-testing-iconPassed, #73c991);
+}
+
+.pluginMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  font-variant-numeric: tabular-nums;
+}
+
+.pluginAuthor {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+
+  > button {
+    min-width: 0;
+    flex: 0 1 auto;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
+
+.moreAction {
+  display: flex;
+  flex: 0 0 auto;
+  margin-left: auto;
+
+  button {
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    border-color: transparent;
+
+    &:hover:not(:disabled),
+    &[aria-expanded="true"] {
+      color: var(--vscode-foreground);
+      background: var(--vscode-list-hoverBackground);
+    }
+  }
+}
+
+.syncError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  color: var(--vscode-errorForeground, #f48771);
+  border-left: 2px solid var(--vscode-errorForeground, #f48771);
+
+  p {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: type.$font-size-xs;
+  }
+
+  .cardActions {
+    flex: 0 0 auto;
+  }
+}
+
+.gate,
+.empty {
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--vscode-descriptionForeground);
+  text-align: center;
+  border: 1px dashed var(--vscode-sideBar-border);
+  border-radius: var(--oa-overlay-radius);
+
+  strong {
+    color: var(--vscode-foreground);
+    font-size: type.$font-size-base;
+  }
+
+  span {
+    max-width: 500px;
+    overflow-wrap: anywhere;
+    font-size: type.$font-size-xs;
+  }
+
+  button {
+    margin-top: 6px;
+  }
+}
+
+.gate[role="alert"] strong,
+.gate[role="alert"] span {
+  color: var(--vscode-errorForeground, #f48771);
+}
+
+.progressContent {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  strong {
+    font-size: type.$font-size-base;
+  }
+
+  span {
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .error {
+    color: var(--vscode-errorForeground);
+    overflow-wrap: anywhere;
+  }
+}
+
+.progressBar {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+  border-radius: 3px;
+}
+
+.progressFill {
+  height: 100%;
+  background: var(--vscode-progressBar-background, #0e70c0);
+  border-radius: 3px;
+  transition: width 160ms ease;
+}
+
+.progressIndeterminate {
+  animation: progress-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes progress-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@media (max-width: 560px) {
+  .syncError {
+    align-items: stretch;
+    flex-direction: column;
+
+    .cardActions {
+      justify-content: flex-end;
+    }
+  }
+}
+
+@media (max-width: 480px) {
+  .pluginCardTop {
+    flex-wrap: wrap;
+  }
+
+  .stateBadge {
+    width: 100%;
+    padding-left: 50px;
+  }
+
+  .cardActions {
+    flex-wrap: wrap;
+  }
+
+  .moreAction {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progressFill {
+    transition: none;
+  }
+
+  .progressIndeterminate {
+    animation: none;
+    opacity: 0.55;
+  }
+}

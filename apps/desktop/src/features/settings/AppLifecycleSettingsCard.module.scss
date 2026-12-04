@@ -1,0 +1,39 @@
+@use "../../styles/typography" as type;
+
+.row {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+
+  &:last-child {
+    padding-bottom: 16px;
+  }
+
+  & + & {
+    border-top: 1px solid var(--vscode-sideBar-border);
+  }
+
+  > div {
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+  }
+
+  small {
+    max-width: 68ch;
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+    line-height: 1.5;
+  }
+}
+
+@media (max-width: 680px) {
+  .row {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+}

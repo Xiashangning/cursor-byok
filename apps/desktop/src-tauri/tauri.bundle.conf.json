@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/deno": "deno",
+      "resources/deno-LICENSE": "licenses/deno-LICENSE",
+      "resources/node": "node",
+      "resources/node/LICENSE": "licenses/node-LICENSE",
+      "resources/local-loop": "local-loop",
+      "resources/local-loop/generated/THIRD_PARTY_NOTICES.txt": "licenses/local-loop-THIRD_PARTY_NOTICES.txt"
+    }
+  }
+}

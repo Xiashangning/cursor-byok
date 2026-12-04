@@ -1,0 +1,115 @@
+# Defines the server crate, binaries, and dependency graph.
+[package]
+name = "cursor-server"
+version = "1.1.0"
+edition = "2021"
+publish = false
+autotests = false
+default-run = "cursor-server"
+
+[lib]
+name = "cursor_server"
+
+[[bin]]
+name = "cursor-server"
+path = "src/bin/cursor-server.rs"
+
+[features]
+test-support = []
+
+[dependencies]
+async-stream = "0.3"
+axum = "0.8"
+http-body-util = "0.1"
+base64 = "0.22"
+bytes = "1"
+chrono = "0.4"
+chrono-tz = "0.10"
+dom_smoothie = "0.18"
+dirs = "6"
+encoding_rs = "0.8"
+eventsource-stream = "0.2"
+futures-util = "0.3"
+hex = "0.4"
+hudsucker = { version = "0.25", features = ["http2"] }
+icu_collator = "=2.2.0"
+icu_locale = "=2.2.0"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+include_dir = "0.7"
+jsonc-parser = { version = "0.34", features = ["cst", "serde", "serde_json"] }
+jsonschema = { version = "0.57", default-features = false }
+parking_lot = "0.12"
+pdf-extract = "0.12.1"
+pem = "3"
+prost = "0.13"
+prost-reflect = { version = "0.14", features = ["serde"] }
+prost-types = "0.13"
+reqwest = { version = "0.12", default-features = false, features = ["brotli", "deflate", "gzip", "json", "native-tls", "socks", "stream", "system-proxy", "zstd"] }
+regex = "1"
+rcgen = { version = "0.14", features = ["aws_lc_rs", "pem", "x509-parser"] }
+scraper = "0.24"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha1 = "0.10"
+sha2 = "0.10"
+similar = "2"
+unicode-normalization = "0.1.25"
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
+thiserror = "2"
+time = "0.3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time", "net"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = "0.7"
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tree-sitter = "0.26"
+tree-sitter-bash = "0.25"
+tower-http = { version = "0.6", features = ["cors", "decompression-gzip", "fs", "limit"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2"
+x509-parser = "0.18"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+[build-dependencies]
+prost-build = "0.13"
+protoc-bin-vendored = "3"
+
+[dev-dependencies]
+flate2 = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+# The build_wire test target reuses build.rs under Cargo's test harness.
+prost-build = "0.13"
+protoc-bin-vendored = "3"
+
+[target.'cfg(unix)'.dependencies]
+# `dup2`/`fcntl` for the local-loop lock descriptor inherited as fd 9.
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = "0.7"
+
+[[test]]
+name = "build_wire"
+path = "src/tests/integration/build_wire.rs"
+
+[[test]]
+name = "provider"
+path = "src/tests/integration/provider/mod.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "application"
+path = "src/tests/integration/application/mod.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "remote_request_map"
+path = "src/tests/integration/application/remote_request_map.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "local_loop"
+path = "src/tests/integration/local_loop/mod.rs"
+required-features = ["test-support"]

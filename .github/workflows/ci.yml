@@ -1,0 +1,432 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 26.14.0
+  CLIENT_VERSION: 3.27.22
+
+jobs:
+  local-loop-assets:
+    name: Local-loop assets (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            asset: darwin-arm64
+            target: aarch64-apple-darwin
+            format: dmg
+          - os: macos-15-intel
+            asset: darwin-x64
+            target: x86_64-apple-darwin
+            format: dmg
+          - os: ubuntu-22.04
+            asset: linux-x64
+            target: x86_64-unknown-linux-gnu
+            format: appimage
+          - os: ubuntu-22.04-arm
+            asset: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            format: appimage
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/cursor-cache/${{ matrix.asset }}
+            target/node-cache
+            target/deno-cache
+          key: local-loop-${{ matrix.asset }}-${{ env.CLIENT_VERSION }}-node-${{ env.NODE_VERSION }}-${{ hashFiles('support/cursor-local-loop/extract.mjs', 'support/cursor-local-loop/patches/*.mjs', 'server/node-runtime.json', 'server/deno-runtime.json') }}
+
+      - name: Download the pinned Cursor source
+        run: |
+          set -euo pipefail
+          mkdir -p "target/cursor-cache/${ASSET}"
+          url=$(node -e 'const s=require("./support/cursor-local-loop/client-sources.json"); const x=s.sources.find(v=>v.target===process.argv[1]); if(!x) process.exit(1); console.log(x.url)' "$ASSET")
+          sha=$(node -e 'const s=require("./support/cursor-local-loop/client-sources.json"); const x=s.sources.find(v=>v.target===process.argv[1]); if(!x) process.exit(1); console.log(x.sha256)' "$ASSET")
+          archive="target/cursor-cache/${ASSET}/$(basename "$url")"
+          curl -fsSL --retry 3 -o "$archive" "$url"
+          node -e 'const c=require("node:crypto"),f=require("node:fs"); const h=c.createHash("sha256").update(f.readFileSync(process.argv[1])).digest("hex"); if(h!==process.argv[2]) { console.error(`Cursor sha256 mismatch: ${h}`); process.exit(1); }' "$archive" "$sha"
+          echo "CURSOR_ARCHIVE=$PWD/$archive" >> "$GITHUB_ENV"
+        env:
+          ASSET: ${{ matrix.asset }}
+
+      - name: Extract the Cursor source
+        run: |
+          set -euo pipefail
+          if [ "${FORMAT}" = dmg ]; then
+            mount="$RUNNER_TEMP/cursor-mount"
+            mkdir -p "$mount"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$CURSOR_ARCHIVE"
+            echo "CURSOR_APP=$mount/Cursor.app" >> "$GITHUB_ENV"
+          else
+            chmod +x "$CURSOR_ARCHIVE"
+            mkdir -p "$RUNNER_TEMP/cursor-extract"
+            (cd "$RUNNER_TEMP/cursor-extract" && "$CURSOR_ARCHIVE" --appimage-extract >/dev/null)
+            echo "CURSOR_APP=$RUNNER_TEMP/cursor-extract/squashfs-root" >> "$GITHUB_ENV"
+          fi
+        env:
+          FORMAT: ${{ matrix.format }}
+
+      - name: Extract the real 3.27.22 local loop
+        run: node support/cursor-local-loop/extract.mjs --app "$CURSOR_APP" --target "${{ matrix.asset }}"
+
+      - name: Detach the Cursor image
+        if: matrix.format == 'dmg'
+        run: hdiutil detach "$RUNNER_TEMP/cursor-mount"
+
+      - name: Verify the extracted runtime and native module
+        run: node support/cursor-local-loop/verify.cjs
+
+      - name: Run extraction and per-file bridge tests
+        run: |
+          set -euo pipefail
+          node --test support/cursor-local-loop/extract.test.mjs
+          for test in support/cursor-local-loop/bridge/tests/*.test.mjs; do
+            node --test "$test"
+          done
+
+      - name: Stage the pinned Node and local-loop assets
+        run: |
+          set -euo pipefail
+          node apps/desktop/scripts/fetch-deno.mjs --target "${{ matrix.target }}"
+          node apps/desktop/scripts/fetch-node.mjs --target "${{ matrix.target }}"
+          node apps/desktop/scripts/fetch-local-loop-assets.mjs --target "${{ matrix.target }}"
+
+      - name: Re-verify the staged cache
+        run: node apps/desktop/scripts/fetch-local-loop-assets.mjs --target "${{ matrix.target }}" --verify
+
+  extractor:
+    name: Protocol extractor
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: support/cursor-protocol-extractor/go.mod
+          cache-dependency-path: support/cursor-protocol-extractor/go.sum
+
+      # extract_test.sh needs jq, which ubuntu runners already ship.
+      - name: Check extractor prerequisites
+        run: jq --version
+
+      - name: Vet the extractor
+        working-directory: support/cursor-protocol-extractor
+        run: go vet ./extractor/
+
+      - name: Run extractor Go tests
+        working-directory: support/cursor-protocol-extractor
+        run: go test ./...
+
+      - name: Test extraction scripts
+        working-directory: support/cursor-protocol-extractor
+        run: bash scripts/extract_test.sh
+
+      # Negative cases for verify_snapshot.sh; each runs against its own temp repository.
+      - name: Test snapshot verification
+        working-directory: support/cursor-protocol-extractor
+        run: bash scripts/verify_snapshot_test.sh
+
+  packaging-scripts:
+    name: Packaging scripts
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Check script syntax
+        run: |
+          node --check apps/desktop/scripts/fetch-deno.mjs
+          node --check apps/desktop/scripts/fetch-node.mjs
+          node --check apps/desktop/scripts/fetch-local-loop-assets.mjs
+          node --check apps/desktop/scripts/verify-release-artifacts.mjs
+          node --check apps/desktop/scripts/package-desktop.mjs
+
+      - name: Validate workflow and packaging YAML
+        run: |
+          ruby -ryaml -e 'ARGV.each { |path| YAML.load_file(path) }' \
+            .github/workflows/ci.yml .github/workflows/release.yml
+
+      - name: Run packaging script tests
+        run: node --test apps/desktop/scripts/fetch-node.test.mjs apps/desktop/scripts/fetch-local-loop-assets.test.mjs apps/desktop/scripts/verify-release-artifacts.test.mjs apps/desktop/scripts/package-desktop.test.mjs apps/desktop/scripts/packaging-contract.test.mjs
+
+  rust:
+    name: Rust (Linux)
+    runs-on: ubuntu-22.04
+    # libtest's 2 MiB default test-thread stack overflows debug futures and aborts
+    # the binary; 16 MiB matches server/TESTING.md, keep both in sync.
+    env:
+      RUST_MIN_STACK: "16777216"
+      PROTOC_GEN_GO_VERSION: v1.36.11
+    steps:
+      - uses: actions/checkout@v4
+
+      # The workspace includes apps/desktop/src-tauri, so even `cargo check`
+      # needs the system libraries Tauri links against on Linux.
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Extract the Linux local-loop test asset
+        run: |
+          set -euo pipefail
+          url=$(node -e 'const s=require("./support/cursor-local-loop/client-sources.json"); console.log(s.sources.find(v=>v.target==="linux-x64").url)')
+          sha=$(node -e 'const s=require("./support/cursor-local-loop/client-sources.json"); console.log(s.sources.find(v=>v.target==="linux-x64").sha256)')
+          archive="$RUNNER_TEMP/Cursor-3.27.22-x86_64.AppImage"
+          curl -fsSL --retry 3 -o "$archive" "$url"
+          echo "$sha  $archive" | sha256sum -c -
+          chmod +x "$archive"
+          mkdir -p "$RUNNER_TEMP/cursor-extract"
+          (cd "$RUNNER_TEMP/cursor-extract" && "$archive" --appimage-extract >/dev/null)
+          node support/cursor-local-loop/extract.mjs \
+            --app "$RUNNER_TEMP/cursor-extract/squashfs-root" --target linux-x64
+          node support/cursor-local-loop/verify.cjs
+
+      # Plugin workers and their SDK tests need the pinned Deno runtime.
+      - name: Install Deno (pinned)
+        run: |
+          target=x86_64-unknown-linux-gnu
+          version=$(node -p "require('./server/deno-runtime.json').version")
+          sha=$(node -p "require('./server/deno-runtime.json').targets['${target}']")
+          curl -fsSL -o /tmp/deno.zip \
+            "https://github.com/denoland/deno/releases/download/v${version}/deno-${target}.zip"
+          echo "${sha}  /tmp/deno.zip" | sha256sum -c -
+          sudo unzip -o /tmp/deno.zip -d /usr/local/bin
+          deno --version
+
+      - name: Run Deno SDK tests
+        run: deno test --junit-path="$RUNNER_TEMP/deno-sdk-tests.xml" --config server/src/plugin/sdk/deno.json server/src/tests/plugin/sdk
+
+      # Deno exits 0 when no test runs (no tests, or all ignored); JUnit counts
+      # ignored cases in `tests`, so gate on `tests - disabled` per file and total.
+      - name: Assert Deno SDK test coverage
+        run: |
+          set -euo pipefail
+          node -e '
+          const fs = require("node:fs");
+          const xml = fs.readFileSync(process.argv[1], "utf8");
+          const suites = [...xml.matchAll(/<testsuite\b[^>]*>/g)].map(([tag]) => ({
+            name: (/name="([^"]*)"/.exec(tag) || [])[1],
+            tests: Number((/tests="(\d+)"/.exec(tag) || [])[1] || 0),
+            disabled: Number((/disabled="(\d+)"/.exec(tag) || [])[1] || 0),
+          }));
+          const executed = suites.reduce(
+            (sum, suite) => sum + Math.max(0, suite.tests - suite.disabled),
+            0,
+          );
+          const required = ["raw_arguments_test.ts", "stream_state_test.ts"];
+          const missing = required.filter((file) => !suites.some(
+            (suite) => suite.name?.endsWith(`protocol/${file}`) && suite.tests > suite.disabled,
+          ));
+          if (executed === 0 || missing.length > 0) {
+            console.error(`Deno SDK tests executed ${executed} cases; missing or empty test files: ${missing.join(", ")}`);
+            process.exit(1);
+          }
+          console.log(`Deno SDK tests: ${executed} executed cases in ${suites.length} files`);
+          ' "$RUNNER_TEMP/deno-sdk-tests.xml"
+
+      - name: Run built-in plugin Deno tests
+        run: deno test --allow-sys=hostname,osRelease --allow-run=deno --allow-read=server --junit-path="$RUNNER_TEMP/deno-builtin-tests.xml" --config server/src/plugin/sdk/deno.json server/plugins/tests
+
+      # Ignored cases count in JUnit `tests`, so gate on `tests - disabled`; the
+      # merged Qoder suite must contribute at least one real case.
+      - name: Assert built-in plugin test coverage
+        run: |
+          set -euo pipefail
+          node -e '
+          const fs = require("node:fs");
+          const xml = fs.readFileSync(process.argv[1], "utf8");
+          const suites = [...xml.matchAll(/<testsuite\b[^>]*>/g)].map(([tag]) => ({
+            name: (/name="([^"]*)"/.exec(tag) || [])[1],
+            tests: Number((/tests="(\d+)"/.exec(tag) || [])[1] || 0),
+            disabled: Number((/disabled="(\d+)"/.exec(tag) || [])[1] || 0),
+          }));
+          const executed = suites.reduce(
+            (sum, suite) => sum + Math.max(0, suite.tests - suite.disabled),
+            0,
+          );
+          const identity = suites.find((suite) =>
+            suite.name?.endsWith("plugins/tests/qoder_test.ts")
+          );
+          const identityExecuted = identity
+            ? Math.max(0, identity.tests - identity.disabled)
+            : 0;
+          if (executed === 0 || identityExecuted === 0) {
+            console.error(
+              `Built-in plugin tests executed ${executed} cases; ` +
+                `Qoder identity executed ${identityExecuted}`,
+            );
+            process.exit(1);
+          }
+          console.log(
+            `Built-in plugin tests: ${executed} executed cases; ` +
+              `Qoder identity: ${identityExecuted}`,
+          );
+          ' "$RUNNER_TEMP/deno-builtin-tests.xml"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run protocol wire contract tests
+        run: |
+          set -euo pipefail
+          cargo test --locked -p cursor-server --test build_wire -- --test-threads=1 | tee "$RUNNER_TEMP/protocol-wire-tests.txt"
+          node -e '
+          const fs = require("node:fs");
+          const output = fs.readFileSync(process.argv[1], "utf8");
+          const passed = [...output.matchAll(/test result: ok\. (\d+) passed; 0 failed;/g)]
+            .reduce((sum, match) => sum + Number(match[1]), 0);
+          if (passed === 0) {
+            console.error("build_wire executed no tests");
+            process.exit(1);
+          }
+          console.log(`build_wire: ${passed} tests passed`);
+          ' "$RUNNER_TEMP/protocol-wire-tests.txt"
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Run tests
+        env:
+          BYOK_REQUIRE_DENO: "1"
+        run: |
+          cargo test --workspace --all-targets --all-features --exclude cursor-server
+          cargo test -p cursor-server --all-features --lib --bins \
+            --test build_wire --test provider --test application --test remote_request_map
+
+      # The local-loop target drives real Node lifecycles with short timing
+      # windows, so it only holds up when its tests run one at a time.
+      - name: Run local-loop integration tests
+        env:
+          BYOK_REQUIRE_DENO: "1"
+        run: cargo test -p cursor-server --test local_loop --features test-support -- --test-threads=1
+
+      # Plugin and subprocess recovery cases are opt-in because they need the
+      # pinned Deno runtime or re-execute isolated child processes.
+      - name: Run ignored tests
+        env:
+          BYOK_REQUIRE_DENO: "1"
+        run: cargo test -p cursor-server --lib -- --ignored
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: support/cursor-protocol-extractor/go.mod
+          cache-dependency-path: |
+            support/cursor-protocol-extractor/go.sum
+
+      # Ubuntu 22.04 ships protoc 3.12, which rejects proto3 `optional` fields
+      # outright. Pin the version the Rust build already vendors so both halves
+      # of the repository compile the same schema with the same compiler.
+      - name: Install Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "31.1"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # build.rs and generate.sh only compile agent/aiserver. Parse the complete
+      # tracked snapshot so both protocols cannot rot unnoticed.
+      - name: Validate tracked protocol snapshots
+        run: |
+          set -euo pipefail
+          protoc --proto_path=protocols/cursor \
+            --descriptor_set_out="$RUNNER_TEMP/cursor-protocols.bin" \
+            protocols/cursor/agent_v1.proto \
+            protocols/cursor/aiserver_v1.proto
+          test -s "$RUNNER_TEMP/cursor-protocols.bin"
+
+      - name: Generate and compile protocol consumers
+        run: |
+          set -euo pipefail
+          go install "google.golang.org/protobuf/cmd/protoc-gen-go@${PROTOC_GEN_GO_VERSION}"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          bash support/cursor-protocol-extractor/scripts/generate.sh
+          (cd support/cursor-protocol-extractor && go test ./gen/...)
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      # `npm run check` is the local aggregate; CI splits its steps so a failure
+      # reports separately. Keep the list in sync with apps/desktop/package.json.
+      - name: Check desktop types
+        working-directory: apps/desktop
+        run: |
+          npm run typecheck
+          npm run typecheck:node
+          npm run typecheck:tests
+
+      - name: Run desktop tests
+        working-directory: apps/desktop
+        run: npm test
+
+      - name: Build desktop web assets
+        working-directory: apps/desktop
+        run: npm run build
+
+  desktop-rust:
+    name: Desktop Rust (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Run platform Clippy
+        run: cargo clippy --package cursor-byok-desktop --all-targets -- -D warnings
+
+      - name: Run platform tests
+        run: cargo test --package cursor-byok-desktop

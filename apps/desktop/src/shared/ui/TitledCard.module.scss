@@ -1,0 +1,22 @@
+@use "../../styles/typography" as type;
+
+.root {
+  min-width: 0;
+  overflow: hidden;
+
+  .header {
+    position: relative;
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--vscode-sideBar-border);
+  }
+
+  .title {
+    margin: 0;
+    font-size: type.$font-size-base;
+    font-weight: 600;
+  }
+}

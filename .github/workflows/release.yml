@@ -1,0 +1,213 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and verify all four targets without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 26.14.0
+  CLIENT_VERSION: 3.27.22
+
+jobs:
+  package:
+    name: Package (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-15
+            asset: darwin-arm64
+            target: aarch64-apple-darwin
+            format: dmg
+          - os: macos-15-intel
+            asset: darwin-x64
+            target: x86_64-apple-darwin
+            format: dmg
+          - os: ubuntu-22.04
+            asset: linux-x64
+            target: x86_64-unknown-linux-gnu
+            format: appimage
+          - os: ubuntu-22.04-arm
+            asset: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            format: appimage
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/cursor-cache/${{ matrix.asset }}
+            target/node-cache
+            target/deno-cache
+          key: release-${{ matrix.asset }}-${{ env.CLIENT_VERSION }}-node-${{ env.NODE_VERSION }}-${{ hashFiles('support/cursor-local-loop/extract.mjs', 'support/cursor-local-loop/patches/*.mjs', 'server/node-runtime.json', 'server/deno-runtime.json') }}
+
+      - name: Download the pinned Cursor source
+        run: |
+          set -euo pipefail
+          mkdir -p "target/cursor-cache/${ASSET}"
+          url=$(node -e 'const s=require("./support/cursor-local-loop/client-sources.json"); const x=s.sources.find(v=>v.target===process.argv[1]); if(!x) process.exit(1); console.log(x.url)' "$ASSET")
+          sha=$(node -e 'const s=require("./support/cursor-local-loop/client-sources.json"); const x=s.sources.find(v=>v.target===process.argv[1]); if(!x) process.exit(1); console.log(x.sha256)' "$ASSET")
+          archive="target/cursor-cache/${ASSET}/$(basename "$url")"
+          curl -fsSL --retry 3 -o "$archive" "$url"
+          node -e 'const c=require("node:crypto"),f=require("node:fs"); const h=c.createHash("sha256").update(f.readFileSync(process.argv[1])).digest("hex"); if(h!==process.argv[2]) { console.error(`Cursor sha256 mismatch: ${h}`); process.exit(1); }' "$archive" "$sha"
+          echo "CURSOR_ARCHIVE=$PWD/$archive" >> "$GITHUB_ENV"
+        env:
+          ASSET: ${{ matrix.asset }}
+
+      - name: Extract the Cursor source
+        run: |
+          set -euo pipefail
+          if [ "${FORMAT}" = dmg ]; then
+            mount="$RUNNER_TEMP/cursor-mount"
+            mkdir -p "$mount"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$CURSOR_ARCHIVE"
+            echo "CURSOR_APP=$mount/Cursor.app" >> "$GITHUB_ENV"
+          else
+            chmod +x "$CURSOR_ARCHIVE"
+            mkdir -p "$RUNNER_TEMP/cursor-extract"
+            (cd "$RUNNER_TEMP/cursor-extract" && "$CURSOR_ARCHIVE" --appimage-extract >/dev/null)
+            echo "CURSOR_APP=$RUNNER_TEMP/cursor-extract/squashfs-root" >> "$GITHUB_ENV"
+          fi
+        env:
+          FORMAT: ${{ matrix.format }}
+
+      - name: Extract the real 3.27.22 local loop
+        run: node support/cursor-local-loop/extract.mjs --app "$CURSOR_APP" --target "${{ matrix.asset }}"
+
+      - name: Detach the Cursor image
+        if: matrix.format == 'dmg'
+        run: hdiutil detach "$RUNNER_TEMP/cursor-mount"
+
+      - name: Verify the extracted runtime and native module
+        run: node support/cursor-local-loop/verify.cjs
+
+      - name: Build and verify the target artifact
+        run: node apps/desktop/scripts/package-desktop.mjs --target "${{ matrix.target }}"
+
+      - name: Upload the target artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cursor-byok-${{ matrix.asset }}
+          path: |
+            target/release/bundle/macos/*.app.zip
+            target/release/cursor-byok-*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: Verify (${{ matrix.asset }})
+    needs: package
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - asset: darwin-arm64
+            target: aarch64-apple-darwin
+          - asset: darwin-x64
+            target: x86_64-apple-darwin
+          - asset: linux-x64
+            target: x86_64-unknown-linux-gnu
+          - asset: linux-arm64
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cursor-byok-${{ matrix.asset }}
+          path: artifacts
+
+      - name: Verify the downloaded artifact
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find artifacts -type f \( -name '*.app.zip' -o -name '*.deb' \))
+          test "${#files[@]}" -eq 1
+          node apps/desktop/scripts/verify-release-artifacts.mjs --target "${{ matrix.target }}" --artifact "${files[0]}"
+
+  publish:
+    name: Publish release
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/') && inputs.dry_run != true
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cursor-byok-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Verify all four release artifacts before publishing
+        run: |
+          set -euo pipefail
+          test -f artifacts/cursor-byok-darwin-arm64.app.zip
+          test -f artifacts/cursor-byok-darwin-x64.app.zip
+          test -f artifacts/cursor-byok-linux-arm64.deb
+          test -f artifacts/cursor-byok-linux-x64.deb
+          node apps/desktop/scripts/verify-release-artifacts.mjs --target aarch64-apple-darwin --artifact artifacts/cursor-byok-darwin-arm64.app.zip
+          node apps/desktop/scripts/verify-release-artifacts.mjs --target x86_64-apple-darwin --artifact artifacts/cursor-byok-darwin-x64.app.zip
+          node apps/desktop/scripts/verify-release-artifacts.mjs --target aarch64-unknown-linux-gnu --artifact artifacts/cursor-byok-linux-arm64.deb
+          node apps/desktop/scripts/verify-release-artifacts.mjs --target x86_64-unknown-linux-gnu --artifact artifacts/cursor-byok-linux-x64.deb
+
+      - name: Create the release with every artifact at once
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "Cursor BYOK $GITHUB_REF_NAME" \
+            --notes "Unsigned macOS .app.zip and Linux .deb artifacts for Cursor 3.27.22." \
+            artifacts/*.app.zip artifacts/*.deb

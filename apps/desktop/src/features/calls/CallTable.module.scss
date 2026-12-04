@@ -1,0 +1,42 @@
+@use "../../styles/typography" as type;
+
+.status {
+  padding: 3px 7px;
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-input-background);
+  border-radius: 99px;
+  font-size: type.$font-size-xs;
+}
+
+.statusTooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.completed { color: #56b870; }
+.error, .cancelled { color: var(--vscode-errorForeground, #f48771); }
+.interrupted { color: var(--vscode-editorWarning-foreground, #cca700); }
+
+.numeric.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.primary.primary {
+  color: var(--vscode-foreground);
+  font-weight: 500;
+}
+
+@media (max-width: 1280px) {
+  .identity { display: none; }
+}
+
+@media (max-width: 1050px) {
+  .diagnostic { display: none; }
+}
+
+@media (max-width: 760px) {
+  .optional,
+  .detail { display: none; }
+}

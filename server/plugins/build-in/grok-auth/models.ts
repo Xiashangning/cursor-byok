@@ -1,0 +1,89 @@
+import type { ModelDefinition, ModelSupport } from "cursor-byok:model";
+import { isSuccess } from "cursor-byok:plugin";
+import { object, text, titleFromId } from "cursor-byok:json";
+import { accountData, accountHeaders } from "./resources.ts";
+
+const LANGUAGE_MODELS_URL = "https://api.x.ai/v1/language-models";
+const MODELS_URL = "https://api.x.ai/v1/models";
+
+/** 免费账号无权调用模型列表接口(403 spending-limit);退回已知模型。 */
+export const FALLBACK_MODELS: ModelDefinition[] = [
+  {
+    id: "grok-4.6",
+    displayName: "Grok 4.6",
+    capabilities: { images: true },
+  },
+  {
+    id: "grok-4.5",
+    displayName: "Grok 4.5",
+    capabilities: { images: true },
+  },
+];
+
+function modalities(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.flatMap((
+      item,
+    ) => (typeof item === "string" ? [item.toLowerCase()] : []))
+    : [];
+}
+
+/** 兼容 /v1/language-models 的 models 数组与 /v1/models 的 data 数组。 */
+export function parseGrokModels(body: unknown): ModelDefinition[] {
+  const root = object(body);
+  const source = root?.models ?? root?.data ?? body;
+  if (!Array.isArray(source)) {
+    throw new Error(
+      "Grok model discovery response does not contain a model list",
+    );
+  }
+  const seen = new Set<string>();
+  const models: ModelDefinition[] = [];
+  for (const raw of source) {
+    const model = object(raw);
+    const id = model ? text(model.id ?? model.name) : null;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const inputs = modalities(
+      model?.input_modalities ?? model?.inputModalities,
+    );
+    models.push({
+      id,
+      displayName: titleFromId(id),
+      capabilities: {
+        images: inputs.length === 0 || inputs.includes("image"),
+      },
+    });
+  }
+  return models;
+}
+
+export const grokModels: ModelSupport = {
+  async list({ resource }, context): Promise<ModelDefinition[]> {
+    if (!resource) throw new Error("add a Grok account before syncing models");
+    const data = accountData(resource);
+    const headers = accountHeaders(data);
+    // language-models 带模态与上下文元数据;不可用时回退到标准列表。
+    let response = await context.network.fetch(LANGUAGE_MODELS_URL, {
+      method: "GET",
+      headers,
+    });
+    if (!isSuccess(response.status)) {
+      response = await context.network.fetch(MODELS_URL, {
+        method: "GET",
+        headers,
+      });
+    }
+    if (!isSuccess(response.status)) {
+      return FALLBACK_MODELS;
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(response.body);
+    } catch {
+      throw new Error("Grok model discovery returned invalid JSON");
+    }
+    const models = parseGrokModels(body);
+    return models.length > 0 ? models : FALLBACK_MODELS;
+  },
+};

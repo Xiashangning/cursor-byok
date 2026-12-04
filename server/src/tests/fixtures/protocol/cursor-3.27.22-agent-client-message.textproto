@@ -1,0 +1,64 @@
+run_request {
+  conversation_id: "fixture-conversation"
+  conversation_group_id: "fixture-group"
+  run_id: "fixture-run"
+  agent_session_id: "fixture-session"
+  model_details {
+    model_id: "composer-1"
+    display_model_id: "composer-1"
+    display_name: "Composer 1"
+    display_name_short: "Composer"
+    aliases: "composer"
+    aliases: "composer-1"
+    max_mode: true
+  }
+  requested_model {
+    model_id: "composer-1"
+    max_mode: true
+    parameters {
+      id: "temperature"
+      value: "0.2"
+    }
+    built_in_model: true
+  }
+  mcp_tools {}
+  mcp_file_system_options {
+    enabled: true
+    workspace_project_dir: "/workspace/fixture"
+  }
+  skill_options {}
+  custom_system_prompt: "fixture system prompt"
+  subagent_type_name: "explore"
+  exclude_workspace_context: true
+  selected_subagent_models {
+    model_id: "composer-1"
+    max_mode: true
+    built_in_model: true
+  }
+  pre_fetched_blobs {
+    id: "\001\002"
+    value: "\003\004\005"
+  }
+  dev_raw_model_slug: "fixture-slug"
+  client_supports_inline_images: true
+  can_create_cloud_subagents: true
+  suppress_subagent_progress_update_tool: true
+  client_supports_send_to_user: true
+  computer_use_coordinate_mode: "normalized"
+  client_supports_routed_model_update: true
+  system_prompt_spec {
+    append: "fixture append"
+  }
+  client_llm_gateway_credential {
+    bearer_token: "fixture-token"
+  }
+  client_supports_preview_card: true
+  started_as_new_project: true
+  first_project_onboarding: true
+  next_interaction_query_id: 7
+  voice_call_notes {
+    request: "fixture voice"
+    message_id: "fixture-voice-message"
+  }
+  transcript_parent_conversation_id: "fixture-parent"
+}

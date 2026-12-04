@@ -1,0 +1,20 @@
+@use "../../styles/typography" as type;
+
+.metricsSection,
+.activitySection {
+  min-width: 0;
+}
+
+.error,
+.loading {
+  margin: 0 0 10px;
+  font-size: type.$font-size-xs;
+}
+
+.error {
+  color: var(--vscode-errorForeground, #f48771);
+}
+
+.loading {
+  color: var(--vscode-descriptionForeground);
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@cursor-byok/local-loop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Source-preserving extraction of the Cursor 3.27 local agent loop and its bridge",
+  "main": "index.cjs",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "extract": "node extract.mjs",
+    "check": "node extract.mjs --check && node verify.cjs",
+    "test": "node extract.mjs --check && node scripts/check-test-files.mjs && node --test extract.test.mjs bridge/tests/*.test.mjs"
+  }
+}

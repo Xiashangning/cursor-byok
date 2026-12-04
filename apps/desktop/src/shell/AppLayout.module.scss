@@ -1,0 +1,149 @@
+@use "../styles/typography" as type;
+
+.root {
+  --app-toolbar-height: 36px;
+  --app-page-max-width: 1280px;
+  --app-page-padding: 18px;
+  --app-content-left: calc(var(--app-edge) + var(--app-menu-width));
+  --app-content-top: calc(var(--window-safe-top) + var(--app-toolbar-height) + 10px);
+  background: var(--vscode-editor-background);
+}
+
+.menuCard {
+  position: fixed;
+  z-index: 10;
+  top: var(--window-menu-top);
+  bottom: var(--app-edge);
+  left: var(--app-edge);
+  width: var(--app-menu-width);
+  overflow: hidden;
+}
+
+.navigation {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.navigationRow {
+  flex: 0 0 34px;
+  display: flex;
+  align-items: stretch;
+
+  a {
+    position: relative;
+    width: 100%;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    color: var(--vscode-descriptionForeground);
+    text-decoration: none;
+    border-radius: 6px;
+
+    &:hover {
+      color: var(--vscode-foreground);
+      background: var(--vscode-list-hoverBackground);
+    }
+
+    &[aria-current="page"] {
+      color: var(--vscode-list-activeSelectionForeground);
+      background: var(--vscode-list-activeSelectionBackground);
+      box-shadow: inset 3px 0 0 var(--vscode-focusBorder);
+    }
+  }
+}
+
+.menuStatusTag {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 5px;
+  color: var(--vscode-descriptionForeground);
+  background: color-mix(in srgb, var(--vscode-descriptionForeground) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vscode-descriptionForeground) 28%, transparent);
+  border-radius: 999px;
+  font-size: type.$font-size-2xs;
+  line-height: 1.4;
+
+  &[data-taken] {
+    color: var(--vscode-testing-iconPassed);
+    background: color-mix(in srgb, var(--vscode-testing-iconPassed) 10%, transparent);
+    border-color: color-mix(in srgb, var(--vscode-testing-iconPassed) 28%, transparent);
+  }
+
+  &[data-error] {
+    color: var(--vscode-errorForeground);
+    background: color-mix(in srgb, var(--vscode-errorForeground) 10%, transparent);
+    border-color: color-mix(in srgb, var(--vscode-errorForeground) 28%, transparent);
+  }
+}
+
+.content {
+  width: calc(100% - var(--app-content-left));
+  height: 100%;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  margin-left: var(--app-content-left);
+  overflow: hidden;
+}
+
+.keepAliveContainer,
+.keepAlivePage {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.actionRegion {
+  position: absolute;
+  z-index: 12500;
+  top: var(--window-safe-top);
+  right: max(var(--app-page-padding), calc((100% - var(--app-page-max-width)) / 2));
+  height: calc(var(--app-content-top) - var(--window-safe-top));
+  display: flex;
+  align-items: center;
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  // Page actions must not be drag handles; AppHeader's dedicated drag layer owns
+  // window dragging, otherwise these controls drag and double-click maximizes.
+  -webkit-app-region: no-drag;
+}
+
+.actions {
+  height: var(--app-toolbar-height);
+  min-width: var(--app-toolbar-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+  gap: 3px;
+}
+
+.pageActions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+
+  &:empty {
+    display: none;
+  }
+}
+
+@media (max-width: 1040px) {
+  .root {
+    --app-page-padding: 14px;
+  }
+}

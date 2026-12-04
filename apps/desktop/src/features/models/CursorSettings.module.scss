@@ -1,0 +1,500 @@
+@use "../../styles/typography" as type;
+
+.page {
+  display: grid;
+  gap: 16px;
+}
+
+.takeoverActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.takeoverStatus {
+  min-width: 39px;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.groupActions {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--vscode-sideBar-border);
+  border-radius: 5px;
+
+  button {
+    height: 25px;
+    padding: 0 8px;
+    color: var(--vscode-descriptionForeground);
+    background: transparent;
+    border: 0;
+    font-size: type.$font-size-xs;
+    white-space: nowrap;
+
+    &:hover:not(:disabled) {
+      color: var(--vscode-foreground);
+      background: var(--vscode-list-hoverBackground);
+    }
+
+    &:focus-visible {
+      outline: 1px solid var(--vscode-focusBorder);
+      outline-offset: -2px;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+}
+
+.gateActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.gate {
+  min-height: 230px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 24px;
+  color: var(--vscode-descriptionForeground);
+  text-align: center;
+  border: 1px dashed var(--vscode-sideBar-border);
+  border-radius: var(--oa-overlay-radius);
+
+  strong {
+    color: var(--vscode-foreground);
+    font-size: type.$font-size-base;
+  }
+
+  span {
+    max-width: 440px;
+    overflow-wrap: anywhere;
+    font-size: type.$font-size-xs;
+  }
+
+  [role="alert"] {
+    color: var(--vscode-errorForeground, #f48771);
+  }
+
+  button {
+    margin-top: 6px;
+  }
+}
+
+.modelGroups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.modelGroup {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.groupHeader {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 8px;
+  border-bottom: 1px solid var(--vscode-sideBar-border);
+}
+
+.groupIcon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--vscode-descriptionForeground);
+
+  &:empty {
+    display: none;
+  }
+}
+
+.groupLabel {
+  min-width: 100px;
+  flex: 1 1 auto;
+  margin: 0;
+  overflow: hidden;
+  color: var(--vscode-foreground);
+  font-size: type.$font-size-base;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupCount {
+  flex: 0 0 auto;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.groupSettings {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: type.$font-size-xs;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--vscode-foreground);
+    background: var(--vscode-list-hoverBackground);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+  }
+}
+
+.modelGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 10px;
+}
+
+.modelCard {
+  position: relative;
+  min-width: 0;
+  padding: 14px;
+}
+
+.modelCardContent {
+  min-height: 112px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.modelCardTop {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.modelCardName {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  .modelCardNameText,
+  .modelCardModelId {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .modelCardNameText {
+    color: var(--vscode-foreground);
+    font-size: type.$font-size-base;
+    font-weight: 600;
+  }
+
+  .modelCardModelId {
+    color: var(--vscode-descriptionForeground);
+    font-family: var(--oa-code-font);
+    font-size: type.$font-size-2xs;
+  }
+}
+
+.modelBadges {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.configurationState {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-2xs;
+  white-space: nowrap;
+
+  &::before {
+    width: 5px;
+    height: 5px;
+    background: currentColor;
+    border-radius: 50%;
+    content: "";
+  }
+}
+
+.configurationReady {
+  color: var(--vscode-testing-iconPassed, #73c991);
+}
+
+.modelTypeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-2xs;
+  white-space: nowrap;
+}
+
+.modelCardTest {
+  min-height: 31px;
+  display: flex;
+  align-items: center;
+}
+
+.modelCardActions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 4px;
+
+  > button {
+    min-width: 0;
+    flex: 0 1 auto;
+
+    &:not(.testAction) {
+      color: var(--vscode-descriptionForeground);
+      background: transparent;
+      border-color: transparent;
+
+      &:hover:not(:disabled) {
+        color: var(--vscode-foreground);
+        background: var(--vscode-list-hoverBackground);
+      }
+    }
+  }
+
+  .testAction {
+    margin-right: auto;
+  }
+}
+
+.deleteButton:hover {
+  color: var(--vscode-errorForeground, #f48771) !important;
+}
+
+.sortHandle {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: transparent;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  opacity: 0;
+  cursor: grab;
+  touch-action: none;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+
+  &:focus-visible,
+  .modelCard:hover & {
+    color: var(--vscode-foreground);
+    background: var(--vscode-list-hoverBackground);
+    border-color: var(--vscode-sideBar-border);
+    opacity: 1;
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+  }
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.3;
+  }
+}
+
+.sortGhost {
+  opacity: 0.4;
+}
+
+.sortChosen {
+  border-color: var(--vscode-focusBorder);
+}
+
+.sortDragging {
+  cursor: grabbing;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.command {
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  color: var(--vscode-textLink-foreground);
+  background: var(--vscode-textCodeBlock-background);
+  border-radius: 4px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.fullWidth {
+  width: 100%;
+  grid-column: 1 / -1;
+}
+
+// 默认 Effort / 默认 Context / 输出 Token 的整行布局：1/4、1/4、1/2。
+.defaultsRow {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr 2fr;
+  gap: 12px;
+}
+
+.defaultsOutput {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.discoverButton {
+  min-height: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+}
+
+.staticValue {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--vscode-input-foreground);
+  font-family: var(--oa-code-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 5px;
+}
+
+.urlField {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.jsonOption {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  > label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+  }
+}
+
+@media (hover: none) {
+  .sortHandle {
+    color: var(--vscode-descriptionForeground);
+    opacity: 1;
+  }
+}
+
+@media (max-width: 720px) {
+  .grid,
+  .defaultsRow,
+  .defaultsOutput {
+    grid-template-columns: 1fr;
+  }
+
+  .fullWidth {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .takeoverStatus {
+    text-align: left;
+  }
+
+  .groupHeader {
+    row-gap: 4px;
+  }
+
+  .groupCount {
+    margin-left: auto;
+  }
+
+  .modelCardTop {
+    flex-direction: column;
+  }
+
+  .modelBadges {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .modelCardActions {
+    flex-wrap: wrap;
+
+    .testAction {
+      flex: 1 0 100%;
+      justify-content: center;
+      margin-right: 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sortHandle {
+    transition: none;
+  }
+}

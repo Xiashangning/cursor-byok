@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+*.log
+
+# Dependency and build output
+node_modules
+dist
+*.tsbuildinfo
+target/
+
+# Local secrets and generated bindings
+/.tauri/
+/apps/desktop/src-tauri/resources/deno/
+/apps/desktop/src-tauri/resources/node/
+/apps/desktop/src-tauri/resources/local-loop/
+/apps/desktop/src-tauri/gen/
+/support/cursor-protocol-extractor/gen/

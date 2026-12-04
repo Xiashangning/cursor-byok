@@ -1,0 +1,262 @@
+syntax = "proto3";
+
+package agent.v1;
+
+option go_package = "github.com/leookun/cursor-byok/cursor-proto/gen/agent/v1;agentv1";
+
+// Copied from: local:agent.v1.ApiKeyCredentials (var: f$e)
+message ApiKeyCredentials {
+  string api_key = 1;
+  optional string base_url = 2;
+}
+
+// Copied from: local:agent.v1.AskQuestionAsync (var: vso)
+message AskQuestionAsync {
+  string interaction_id = 1;
+}
+
+// Copied from: local:agent.v1.AskQuestionError (var: ued)
+message AskQuestionError {
+  string error_message = 1;
+}
+
+// Copied from: local:agent.v1.AskQuestionRejected (var: AFn)
+message AskQuestionRejected {
+  string reason = 1;
+}
+
+// Copied from: local:agent.v1.AskQuestionResult (var: Bae)
+message AskQuestionResult {
+  oneof result {
+    AskQuestionSuccess success = 1;
+    AskQuestionError error = 2;
+    AskQuestionRejected rejected = 3;
+    AskQuestionAsync async = 4;
+  }
+}
+
+// Copied from: local:agent.v1.AskQuestionSuccess (var: xFn)
+message AskQuestionSuccess {
+  // Copied from: local:agent.v1.AskQuestionSuccess.Answer (var: _so)
+  message Answer {
+    string question_id = 1;
+    repeated string selected_option_ids = 2;
+    string freeform_text = 3;
+  }
+
+  repeated Answer answers = 1;
+}
+
+// Copied from: local:agent.v1.AzureCredentials (var: v$e)
+message AzureCredentials {
+  string api_key = 1;
+  string base_url = 2;
+  string deployment = 3;
+}
+
+// Copied from: local:agent.v1.BedrockCredentials (var: _$e)
+message BedrockCredentials {
+  string access_key = 1;
+  string secret_key = 2;
+  string region = 3;
+  optional string session_token = 4;
+}
+
+// Copied from: local:agent.v1.ConnectScmGithub (var: qso)
+message ConnectScmGithub {
+  ConnectScmGithubRepository repository = 1;
+  optional string ghe_application = 2;
+}
+
+// Copied from: local:agent.v1.ConnectScmGithubRepository (var: zso)
+message ConnectScmGithubRepository {
+  string owner = 1;
+  string repo = 2;
+}
+
+// Copied from: local:agent.v1.CreatePlanError (var: uso)
+message CreatePlanError {
+  string error = 1;
+}
+
+// Copied from: local:agent.v1.CreatePlanResult (var: fit)
+message CreatePlanResult {
+  string plan_uri = 3;
+  oneof result {
+    CreatePlanSuccess success = 1;
+    CreatePlanError error = 2;
+  }
+}
+
+// Copied from: local:agent.v1.CreatePlanSuccess (var: kFn)
+message CreatePlanSuccess {
+}
+
+// Copied from: local:agent.v1.GetDefaultModelForCliRequest (var: kRo)
+message GetDefaultModelForCliRequest {
+}
+
+// Copied from: local:agent.v1.GetDefaultModelForCliResponse (var: wRo)
+message GetDefaultModelForCliResponse {
+  ModelDetails model = 1;
+}
+
+// Copied from: local:agent.v1.GetNewChatNudgeLegacyModelPickerRequest (var: WDh)
+message GetNewChatNudgeLegacyModelPickerRequest {
+  string current_model = 1;
+  bool max_mode = 2;
+}
+
+// Copied from: local:agent.v1.GetNewChatNudgeLegacyModelPickerResponse (var: GDh)
+message GetNewChatNudgeLegacyModelPickerResponse {
+  optional NewChatNudge nudge = 1;
+}
+
+// Copied from: local:agent.v1.GetNewChatNudgeParameterizedModelPickerRequest (var: ORo)
+message GetNewChatNudgeParameterizedModelPickerRequest {
+  RequestedModel current_model = 1;
+  optional bool model_nudges_enabled = 2;
+}
+
+// Copied from: local:agent.v1.GetNewChatNudgeParameterizedModelPickerResponse (var: oPh)
+message GetNewChatNudgeParameterizedModelPickerResponse {
+  optional NewChatNudgeV2 nudge = 1;
+}
+
+// Copied from: local:agent.v1.GetSignedUrlForAttachedMediaRequest (var: RRo)
+message GetSignedUrlForAttachedMediaRequest {
+  string conversation_id = 3;
+  optional string key = 1;
+  optional string mime_type = 2;
+  optional int64 content_length_bytes = 4;
+}
+
+// Copied from: local:agent.v1.GetSignedUrlForAttachedMediaResponse (var: UDh)
+message GetSignedUrlForAttachedMediaResponse {
+  string key = 1;
+  string post_url = 2;
+  string get_url = 3;
+  int64 expires_at_unix_ms = 4;
+  int64 refresh_after_unix_ms = 5;
+  map<string, string> post_fields = 6;
+  string put_url = 7;
+}
+
+// Copied from: local:agent.v1.GetUsableModelsRequest (var: yRo)
+message GetUsableModelsRequest {
+  repeated string custom_model_ids = 1;
+}
+
+// Copied from: local:agent.v1.GetUsableModelsResponse (var: SRo)
+message GetUsableModelsResponse {
+  repeated ModelDetails models = 1;
+}
+
+// Copied from: local:agent.v1.ModelDetails (var: $ae)
+message ModelDetails {
+  string model_id = 1;
+  string display_model_id = 3;
+  string display_name = 4;
+  string display_name_short = 5;
+  repeated string aliases = 6;
+  optional ThinkingDetails thinking_details = 2;
+  optional bool max_mode = 7;
+  oneof credentials {
+    ApiKeyCredentials api_key_credentials = 8;
+    AzureCredentials azure_credentials = 9;
+    BedrockCredentials bedrock_credentials = 10;
+  }
+}
+
+// Copied from: local:agent.v1.NewChatNudge (var: jDh)
+message NewChatNudge {
+  string nudge_id = 1;
+  string target_model = 2;
+  string experiment_name = 3;
+  oneof variant {
+    NudgeBumpVariant bump = 4;
+    NudgeAskVariant ask = 5;
+    NudgeSilentSwitchVariant silent_switch = 6;
+  }
+}
+
+// Copied from: local:agent.v1.NewChatNudgeV2 (var: aPh)
+message NewChatNudgeV2 {
+  string nudge_id = 1;
+  RequestedModel target_model = 2;
+  string experiment_name = 3;
+  oneof variant {
+    NudgeBumpVariant bump = 4;
+    NudgeAskVariant ask = 5;
+    NudgeSilentSwitchVariant silent_switch = 6;
+  }
+}
+
+// Copied from: local:agent.v1.NotifyConversationCloneRequest (var: MRo)
+message NotifyConversationCloneRequest {
+  string conversation_id = 1;
+  string source_conversation_id = 2;
+  string source_request_id = 3;
+}
+
+// Copied from: local:agent.v1.NotifyConversationCloneResponse (var: $Dh)
+message NotifyConversationCloneResponse {
+}
+
+// Copied from: local:agent.v1.NudgeAskVariant (var: LRo)
+message NudgeAskVariant {
+  string popup_message = 1;
+  string accept_label = 2;
+}
+
+// Copied from: local:agent.v1.NudgeBumpVariant (var: PRo)
+message NudgeBumpVariant {
+  string banner_message = 1;
+  optional string banner_description = 2;
+}
+
+// Copied from: local:agent.v1.NudgeSilentSwitchVariant (var: NRo)
+message NudgeSilentSwitchVariant {
+}
+
+// Copied from: local:agent.v1.OutputLocation (var: Ent)
+message OutputLocation {
+  string file_path = 1;
+  int64 size_bytes = 2;
+  int64 line_count = 3;
+}
+
+// Copied from: local:agent.v1.RequestedModel (var: sx)
+message RequestedModel {
+  // Copied from: local:agent.v1.RequestedModel.ModelParameterValue (var: uD)
+  message ModelParameterValue {
+    string id = 1;
+    string value = 2;
+  }
+
+  string model_id = 1;
+  bool max_mode = 2;
+  repeated ModelParameterValue parameters = 3;
+  bool built_in_model = 7;
+  oneof credentials {
+    ApiKeyCredentials api_key_credentials = 4;
+    AzureCredentials azure_credentials = 5;
+    BedrockCredentials bedrock_credentials = 6;
+  }
+}
+
+// Copied from: local:agent.v1.ThinkingDetails (var: Yod)
+message ThinkingDetails {
+}
+
+// Copied from: local:agent.v1.UpdateConversationMetadataRequest (var: vRo)
+message UpdateConversationMetadataRequest {
+  string conversation_id = 1;
+  optional string name = 2;
+  optional bool only_set_name_if_empty = 3;
+  repeated string workspace_paths = 4;
+}
+
+// Copied from: local:agent.v1.UpdateConversationMetadataResponse (var: DDh)
+message UpdateConversationMetadataResponse {
+}

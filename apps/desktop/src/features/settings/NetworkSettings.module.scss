@@ -1,0 +1,41 @@
+@use "../../styles/typography" as type;
+
+.portSettings {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0 16px;
+}
+
+.portFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+}
+
+.portValue {
+  min-width: 0;
+  min-height: 34px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+
+  span {
+    color: var(--vscode-descriptionForeground);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.loadError {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--vscode-errorForeground, #f48771);
+  font-size: type.$font-size-xs;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 680px) {
+  .portFields {
+    grid-template-columns: 1fr;
+  }
+}

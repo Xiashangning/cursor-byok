@@ -1,0 +1,7015 @@
+{
+  "entries": {
+    "001ed88cc61ddbc4": {
+      "source": "允许本机应用配置模型并调用管理接口。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 61,
+          "column": 19
+        }
+      ]
+    },
+    "01f3e69a5a9b2c9b": {
+      "source": "访问模型服务所需的密钥。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 185,
+          "column": 84
+        }
+      ]
+    },
+    "023810003eb4563d": {
+      "source": "{count} 个模型",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 155,
+          "column": 44
+        }
+      ]
+    },
+    "028c60a8a8e30a1b": {
+      "source": "第 {page} / {total} 页",
+      "kind": "template",
+      "placeholders": [
+        "page",
+        "total"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 533,
+          "column": 16
+        }
+      ]
+    },
+    "02de6be432e1198d": {
+      "source": "重建本地 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorRecovery.tsx",
+          "line": 32,
+          "column": 122
+        },
+        {
+          "file": "features/models/CursorRecovery.tsx",
+          "line": 34,
+          "column": 49
+        }
+      ]
+    },
+    "0365fc0890ababe3": {
+      "source": "替换已安装的插件",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 165,
+          "column": 14
+        }
+      ]
+    },
+    "038a2d003bb2ac52": {
+      "source": "添加插件",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 140,
+          "column": 45
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 141,
+          "column": 61
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 233,
+          "column": 35
+        }
+      ]
+    },
+    "03992b52067c843f": {
+      "source": "请在终端粘贴授权命令并输入密码，完成后点击下方按钮。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 28,
+          "column": 31
+        }
+      ]
+    },
+    "051836569928a9f9": {
+      "source": "编辑",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 289,
+          "column": 70
+        },
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 321,
+          "column": 66
+        },
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 53,
+          "column": 111
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 330,
+          "column": 10
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 182,
+          "column": 82
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 45,
+          "column": 32
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 40,
+          "column": 98
+        }
+      ]
+    },
+    "0525054436acdb6e": {
+      "source": "提交信息提示词",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 405,
+          "column": 23
+        }
+      ]
+    },
+    "05468af47054d488": {
+      "source": "模型 {model} 连通性测试成功（{duration} ms）",
+      "kind": "template",
+      "placeholders": [
+        "model",
+        "duration"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 151,
+          "column": 27
+        }
+      ]
+    },
+    "06012bf9ac925a3a": {
+      "source": "确定要重新生成访问令牌吗？",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 76,
+          "column": 14
+        }
+      ]
+    },
+    "06619f339fa0ab46": {
+      "source": "正在准备插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 469,
+          "column": 21
+        }
+      ]
+    },
+    "07c657ed4747126e": {
+      "source": "Anthropic 额外参数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 222,
+          "column": 16
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 37,
+          "column": 73
+        }
+      ]
+    },
+    "07ec86e0f1d44f91": {
+      "source": "创建时间",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 30,
+          "column": 6
+        }
+      ]
+    },
+    "08791ba06e7441de": {
+      "source": "{accounts} 个账号 · {models} 个模型",
+      "kind": "template",
+      "placeholders": [
+        "accounts",
+        "models"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 363,
+          "column": 12
+        }
+      ]
+    },
+    "092b520558eff5f2": {
+      "source": "未测试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 20,
+          "column": 95
+        }
+      ]
+    },
+    "099008ea7a42ebd1": {
+      "source": "自定义 Headers 的值必须都是字符串",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 87,
+          "column": 89
+        }
+      ]
+    },
+    "0b9157354ab262ae": {
+      "source": "错误信息",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 45,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 174,
+          "column": 15
+        }
+      ]
+    },
+    "0bbb2c0ce279d6d5": {
+      "source": "尚未同步模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 342,
+          "column": 17
+        }
+      ]
+    },
+    "0c184871f658375a": {
+      "source": "昨天",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 45,
+          "column": 34
+        }
+      ]
+    },
+    "0c49b7a69882d8fc": {
+      "source": "默认 Context",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 199,
+          "column": 27
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 199,
+          "column": 64
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 92,
+          "column": 27
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 93,
+          "column": 30
+        }
+      ]
+    },
+    "0c70665b6eb65f1a": {
+      "source": "否",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 26,
+          "column": 35
+        },
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 43,
+          "column": 42
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 92,
+          "column": 46
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 163,
+          "column": 51
+        }
+      ]
+    },
+    "0c72229b7db0e1a9": {
+      "source": "模型输出",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 111,
+          "column": 47
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 175,
+          "column": 15
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 208,
+          "column": 22
+        }
+      ]
+    },
+    "0c8320ac03732e4c": {
+      "source": "需要访问令牌",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/AccessTokenGate.tsx",
+          "line": 27,
+          "column": 20
+        }
+      ]
+    },
+    "0d5e2bdb15579fc4": {
+      "source": "消息数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 41,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 152,
+          "column": 15
+        }
+      ]
+    },
+    "0d9dbdb60fd4f354": {
+      "source": "关闭后将移除 Cursor 本地代理配置。登录官方账号无需关闭，BYOK 模型可与官方模型同时使用。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 348,
+          "column": 11
+        }
+      ]
+    },
+    "0e41f8e3d59ec47b": {
+      "source": "存储管理",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 64,
+          "column": 60
+        }
+      ]
+    },
+    "0ec1e85b0c3cfa65": {
+      "source": "调用详情",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetailsPage.tsx",
+          "line": 32,
+          "column": 28
+        },
+        {
+          "file": "features/calls/CallDetailsPage.tsx",
+          "line": 36,
+          "column": 41
+        }
+      ]
+    },
+    "0fa9ab1b5cdaca63": {
+      "source": "授权链接",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 170,
+          "column": 40
+        }
+      ]
+    },
+    "100fad4a0b3ab781": {
+      "source": "近24小时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 43,
+          "column": 42
+        }
+      ]
+    },
+    "101f971515d71c5c": {
+      "source": "{time} 重置",
+      "kind": "template",
+      "placeholders": [
+        "time"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 609,
+          "column": 19
+        }
+      ]
+    },
+    "105a9082c346f958": {
+      "source": "测试中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 17,
+          "column": 98
+        }
+      ]
+    },
+    "11d0a6b9ac426b3c": {
+      "source": "Fast 请求使用该模型标识；留空交给插件处理。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 67,
+          "column": 47
+        }
+      ]
+    },
+    "124be3f86f197802": {
+      "source": "Token 消耗",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 100,
+          "column": 40
+        },
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 100,
+          "column": 74
+        }
+      ]
+    },
+    "12ae77e6202d063e": {
+      "source": "自定义 Headers",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 209,
+          "column": 16
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 86,
+          "column": 36
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 99,
+          "column": 31
+        }
+      ]
+    },
+    "131b13aa265996df": {
+      "source": "替换",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 167,
+          "column": 21
+        }
+      ]
+    },
+    "133340e53175128a": {
+      "source": "一键测试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 331,
+          "column": 213
+        }
+      ]
+    },
+    "13b61c5f697b6700": {
+      "source": "缓存命中率",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 86,
+          "column": 40
+        },
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 86,
+          "column": 71
+        }
+      ]
+    },
+    "13d61fea9f174905": {
+      "source": "预览",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/MarkdownInput.tsx",
+          "line": 67,
+          "column": 88
+        }
+      ]
+    },
+    "146da2e2a991493e": {
+      "source": "获取中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 187,
+          "column": 313
+        }
+      ]
+    },
+    "15730c19fd7eef51": {
+      "source": "请求协议",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 176,
+          "column": 59
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 176,
+          "column": 122
+        }
+      ]
+    },
+    "168e845a86bc3703": {
+      "source": "添加模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 46,
+          "column": 77
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 335,
+          "column": 51
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 335,
+          "column": 130
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 350,
+          "column": 117
+        }
+      ]
+    },
+    "1813d362a82fd437": {
+      "source": "最大化窗口",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/WindowControls.tsx",
+          "line": 38,
+          "column": 49
+        }
+      ]
+    },
+    "18165f8865eacc91": {
+      "source": "还没有安装插件",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 231,
+          "column": 16
+        }
+      ]
+    },
+    "19bb071f8c362695": {
+      "source": "提示词设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 327,
+          "column": 10
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 387,
+          "column": 16
+        }
+      ]
+    },
+    "1a3f0617d6de8e52": {
+      "source": "用户名",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 75,
+          "column": 24
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 76,
+          "column": 70
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 90,
+          "column": 50
+        }
+      ]
+    },
+    "1a60c9eb3cf1dbb5": {
+      "source": "导入完成：新增 {added}，更新 {updated}",
+      "kind": "template",
+      "placeholders": [
+        "added",
+        "updated"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 281,
+          "column": 23
+        }
+      ]
+    },
+    "1a6f296a48897bb1": {
+      "source": "缓存已清理，释放 {size}",
+      "kind": "template",
+      "placeholders": [
+        "size"
+      ],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 42,
+          "column": 15
+        }
+      ]
+    },
+    "1aa65c55c6cc6163": {
+      "source": "设备验证码",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 168,
+          "column": 15
+        }
+      ]
+    },
+    "1ae6b0a0f8266382": {
+      "source": "关闭窗口",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/WindowControls.tsx",
+          "line": 62,
+          "column": 19
+        },
+        {
+          "file": "shell/WindowControls.tsx",
+          "line": 63,
+          "column": 14
+        }
+      ]
+    },
+    "1b5932b8946d2d68": {
+      "source": "删除模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 372,
+          "column": 72
+        }
+      ]
+    },
+    "1b5d4829acb637a2": {
+      "source": "关闭 Cursor 接管？",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 339,
+          "column": 14
+        }
+      ]
+    },
+    "1b7d5b1a9315fc64": {
+      "source": "计算中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 82,
+          "column": 63
+        },
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 86,
+          "column": 57
+        },
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 90,
+          "column": 63
+        }
+      ]
+    },
+    "1cb7e646ac883fb2": {
+      "source": "代理端口",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 69,
+          "column": 97
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 188,
+          "column": 22
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 218,
+          "column": 56
+        }
+      ]
+    },
+    "1cdde778cfe6a130": {
+      "source": "公式：缓存读取 /（缓存读取 + 非缓存输入）",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 63,
+          "column": 5
+        }
+      ]
+    },
+    "1d19efc260a0a18f": {
+      "source": "使用重置卡",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 703,
+          "column": 14
+        }
+      ]
+    },
+    "1ded6559f626109d": {
+      "source": "缓存读取",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 137,
+          "column": 15
+        }
+      ]
+    },
+    "1ef3de06b32e521b": {
+      "source": "清空",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 409,
+          "column": 21
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 440,
+          "column": 111
+        }
+      ]
+    },
+    "1f9b46e61efcccb5": {
+      "source": "筛选项：{label}，{summary}",
+      "kind": "template",
+      "placeholders": [
+        "label",
+        "summary"
+      ],
+      "refs": [
+        {
+          "file": "shared/ui/ModelSelect.tsx",
+          "line": 156,
+          "column": 21
+        }
+      ]
+    },
+    "1fdd2c4d89d9d1b9": {
+      "source": "模型已删除",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 228,
+          "column": 15
+        }
+      ]
+    },
+    "20e14248fd4fb981": {
+      "source": "{label} 必须是大于 0 的整数",
+      "kind": "template",
+      "placeholders": [
+        "label"
+      ],
+      "refs": [
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 54,
+          "column": 23
+        }
+      ]
+    },
+    "217cfe7db1e3d10a": {
+      "source": "跟随系统",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 34,
+          "column": 41
+        }
+      ]
+    },
+    "217dd54f3e00e2fb": {
+      "source": "留空保持各模型现有配置。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 364,
+          "column": 45
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 367,
+          "column": 42
+        }
+      ]
+    },
+    "21bd738e0d7191a7": {
+      "source": "正在加载…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 234,
+          "column": 47
+        },
+        {
+          "file": "features/home/charts/ContributionCalendarChart.tsx",
+          "line": 312,
+          "column": 66
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 216,
+          "column": 66
+        },
+        {
+          "file": "features/home/HomePage.tsx",
+          "line": 248,
+          "column": 101
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 677,
+          "column": 50
+        }
+      ]
+    },
+    "22c6b4eb4caee6ae": {
+      "source": "代理设置已保存",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 125,
+          "column": 15
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 140,
+          "column": 15
+        }
+      ]
+    },
+    "2400fbd0aeab9e13": {
+      "source": "已下载 {downloaded}",
+      "kind": "template",
+      "placeholders": [
+        "downloaded"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 453,
+          "column": 122
+        }
+      ]
+    },
+    "2446e1e4127c1622": {
+      "source": "重置时间未知",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 610,
+          "column": 19
+        }
+      ]
+    },
+    "263200d7d529b522": {
+      "source": "数据库",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 85,
+          "column": 18
+        }
+      ]
+    },
+    "26de3dd933ce00e3": {
+      "source": "存储空间",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 76,
+          "column": 24
+        }
+      ]
+    },
+    "27546af5742f619d": {
+      "source": "删除调用正文和网页缓存，保留调用汇总、模型与设置。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 95,
+          "column": 19
+        },
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 114,
+          "column": 42
+        }
+      ]
+    },
+    "283f7fc02bde1051": {
+      "source": "关闭 Cursor 接管",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 50,
+          "column": 43
+        }
+      ]
+    },
+    "2ab72de015ea1f37": {
+      "source": "远程浏览器访问时需要提供此令牌。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 71,
+          "column": 13
+        }
+      ]
+    },
+    "2c8cbf198d33aa8e": {
+      "source": "服务端口由 CURSOR_LISTEN_ADDR 动态分配。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 72,
+          "column": 46
+        }
+      ]
+    },
+    "2caeaec539e78898": {
+      "source": "思考预算 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 204,
+          "column": 29
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 61,
+          "column": 85
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 78,
+          "column": 37
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 80,
+          "column": 26
+        }
+      ]
+    },
+    "2cbc58108d78b06c": {
+      "source": "等待网页端确认授权中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 178,
+          "column": 73
+        }
+      ]
+    },
+    "2cd0f3be8738a86c": {
+      "source": "取消",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 195,
+          "column": 105
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 340,
+          "column": 20
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 372,
+          "column": 96
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 433,
+          "column": 70
+        },
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 49,
+          "column": 64
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 319,
+          "column": 84
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 394,
+          "column": 21
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 178,
+          "column": 79
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 40,
+          "column": 66
+        },
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 123,
+          "column": 19
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 36,
+          "column": 66
+        },
+        {
+          "file": "shared/ui/ConfirmDialog.tsx",
+          "line": 4,
+          "column": 86
+        },
+        {
+          "file": "shared/ui/Modal.tsx",
+          "line": 42,
+          "column": 200
+        }
+      ]
+    },
+    "2e25a3ab4a9d35c5": {
+      "source": "插件已添加",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 83,
+          "column": 46
+        }
+      ]
+    },
+    "2e387bf562b66eda": {
+      "source": "网页缓存与嵌入模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 135,
+          "column": 18
+        }
+      ]
+    },
+    "2eb2bf7c6597ab9a": {
+      "source": "详细记录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 43,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 162,
+          "column": 15
+        }
+      ]
+    },
+    "2f088ad651fc237e": {
+      "source": "完整清空完成，释放 {size}",
+      "kind": "template",
+      "placeholders": [
+        "size"
+      ],
+      "refs": [
+        {
+          "file": "App.tsx",
+          "line": 55,
+          "column": 13
+        }
+      ]
+    },
+    "2f4a361f878176d1": {
+      "source": "{label} 必须是有效 JSON",
+      "kind": "template",
+      "placeholders": [
+        "label"
+      ],
+      "refs": [
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 93,
+          "column": 70
+        }
+      ]
+    },
+    "2f4a9609285d8f49": {
+      "source": "TAB 设置已保存",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 167,
+          "column": 15
+        }
+      ]
+    },
+    "2f5f1d6fbfb061ed": {
+      "source": "未设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 91,
+          "column": 134
+        }
+      ]
+    },
+    "2f6416a2c424856b": {
+      "source": "最终请求地址",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 22,
+          "column": 6
+        }
+      ]
+    },
+    "2f9daa828907b93f": {
+      "source": "删除",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 291,
+          "column": 102
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 372,
+          "column": 119
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 643,
+          "column": 30
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 649,
+          "column": 23
+        }
+      ]
+    },
+    "2fe0e3339ac4d1bb": {
+      "source": "已过期",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 725,
+          "column": 28
+        }
+      ]
+    },
+    "2fe5a8d0eee9f14c": {
+      "source": "已失效",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 742,
+          "column": 122
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 311,
+          "column": 47
+        }
+      ]
+    },
+    "303c30f301514250": {
+      "source": "搜索资源",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 510,
+          "column": 32
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 510,
+          "column": 56
+        }
+      ]
+    },
+    "3221a042ea3677a8": {
+      "source": "重新生成",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 66,
+          "column": 112
+        },
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 78,
+          "column": 21
+        }
+      ]
+    },
+    "3260348163d03b8e": {
+      "source": "留空保持不变",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 365,
+          "column": 35
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 368,
+          "column": 41
+        }
+      ]
+    },
+    "32ddad95aacc0b14": {
+      "source": "缓存写入 {tokens}",
+      "kind": "template",
+      "placeholders": [
+        "tokens"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 78,
+          "column": 5
+        }
+      ]
+    },
+    "364f56d49a0bd21a": {
+      "source": "插件已替换",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 83,
+          "column": 33
+        }
+      ]
+    },
+    "36c5b339b7bd7b00": {
+      "source": "令牌由 CURSOR_ACCESS_TOKEN 环境变量固定，无法重新生成。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 70,
+          "column": 13
+        }
+      ]
+    },
+    "36f33adaf0942634": {
+      "source": "确认",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorRecovery.tsx",
+          "line": 34,
+          "column": 89
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 56,
+          "column": 91
+        },
+        {
+          "file": "shared/ui/ConfirmDialog.tsx",
+          "line": 4,
+          "column": 110
+        }
+      ]
+    },
+    "372f063628a01ef5": {
+      "source": "编辑供应商",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 158,
+          "column": 10
+        }
+      ]
+    },
+    "378bb0eec39fa8a2": {
+      "source": "最后一页",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 27,
+          "column": 30
+        },
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 27,
+          "column": 93
+        }
+      ]
+    },
+    "37cb98ff4d5dcfcc": {
+      "source": "成功 {successful} / 异常 {failed}",
+      "kind": "template",
+      "placeholders": [
+        "successful",
+        "failed"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 93,
+          "column": 46
+        }
+      ]
+    },
+    "38844b135cf70dfc": {
+      "source": "更多",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 390,
+          "column": 32
+        }
+      ]
+    },
+    "393e1241552b1870": {
+      "source": "请求",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 52,
+          "column": 32
+        }
+      ]
+    },
+    "39f52eee100131d7": {
+      "source": "缓存输入",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 109,
+          "column": 50
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 157,
+          "column": 15
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 206,
+          "column": 25
+        }
+      ]
+    },
+    "3a0fb74abe2460b6": {
+      "source": "分块数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 61,
+          "column": 45
+        }
+      ]
+    },
+    "3a5040b68abf75f9": {
+      "source": "全选",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 447,
+          "column": 14
+        },
+        {
+          "file": "shared/ui/ModelSelect.tsx",
+          "line": 232,
+          "column": 102
+        }
+      ]
+    },
+    "3b67824289b5fa1e": {
+      "source": "已隐藏 Dock 栏图标",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 79,
+          "column": 45
+        }
+      ]
+    },
+    "3b6fefc50febace4": {
+      "source": "小时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/ActivityUnitToggle.tsx",
+          "line": 6,
+          "column": 29
+        }
+      ]
+    },
+    "3c94b4c75940c178": {
+      "source": "输入 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 35,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 122,
+          "column": 15
+        }
+      ]
+    },
+    "3cfae5728b92b334": {
+      "source": "Token 用量：{tokens}",
+      "kind": "template",
+      "placeholders": [
+        "tokens"
+      ],
+      "refs": [
+        {
+          "file": "features/home/charts/ContributionCalendarChart.tsx",
+          "line": 183,
+          "column": 16
+        }
+      ]
+    },
+    "3d13868593ae4eeb": {
+      "source": "界面语言",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 26,
+          "column": 20
+        },
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 32,
+          "column": 24
+        }
+      ]
+    },
+    "3d2fb18e640c01cb": {
+      "source": "将替换损坏的代理配置并清除原代理凭据，其他设置不变。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 57,
+          "column": 13
+        }
+      ]
+    },
+    "3f6c25aa329163a4": {
+      "source": "原接口路径会追加到此服务地址。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 65,
+          "column": 21
+        }
+      ]
+    },
+    "3fd118e2ffe0b2b6": {
+      "source": "取消全部测试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 331,
+          "column": 199
+        }
+      ]
+    },
+    "3fd47edce45b3603": {
+      "source": "关闭",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 356,
+          "column": 80
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 156,
+          "column": 66
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 433,
+          "column": 80
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 674,
+          "column": 82
+        }
+      ]
+    },
+    "402495402ce333b1": {
+      "source": "重新初始化插件",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 217,
+          "column": 68
+        }
+      ]
+    },
+    "4050bb4c97ff83a5": {
+      "source": "规则本地副本、日志与 local-loop 状态",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 136,
+          "column": 18
+        }
+      ]
+    },
+    "409d8d7a63a6c2f6": {
+      "source": "用逗号分隔模型可用的 effort 值。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 195,
+          "column": 47
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 82,
+          "column": 47
+        }
+      ]
+    },
+    "4125fc7ba333524c": {
+      "source": "默认亮色",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 53,
+          "column": 52
+        }
+      ]
+    },
+    "41354d73007c0553": {
+      "source": "全部调用汇总、请求正文和响应正文",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 132,
+          "column": 18
+        }
+      ]
+    },
+    "41b50a9198f43fa3": {
+      "source": "源码",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/MarkdownInput.tsx",
+          "line": 68,
+          "column": 90
+        }
+      ]
+    },
+    "4256064de039de89": {
+      "source": "显示粒度",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 140,
+          "column": 19
+        },
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 154,
+          "column": 19
+        }
+      ]
+    },
+    "42655ed8e4108ae2": {
+      "source": "输入（非缓存）",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 108,
+          "column": 46
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 148,
+          "column": 15
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 205,
+          "column": 21
+        }
+      ]
+    },
+    "428fb8bfeecf7f91": {
+      "source": "异常",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 47,
+          "column": 59
+        }
+      ]
+    },
+    "42a1d9e5b037c210": {
+      "source": "字节数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 54,
+          "column": 39
+        },
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 61,
+          "column": 84
+        }
+      ]
+    },
+    "42a67edb8759ee4f": {
+      "source": "完成后应用会自动重启。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 150,
+          "column": 13
+        }
+      ]
+    },
+    "43cb41d62de2d179": {
+      "source": "代理需要认证",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 71,
+          "column": 77
+        }
+      ]
+    },
+    "43e8220a9b80fdcd": {
+      "source": "对话路由",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 133,
+          "column": 18
+        }
+      ]
+    },
+    "44cf04a462f5b0e3": {
+      "source": "安装命令已复制。打开终端粘贴执行，并按提示输入密码。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 357,
+          "column": 77
+        }
+      ]
+    },
+    "461d6a57900c2ed7": {
+      "source": "连通性测试失败：{error}",
+      "kind": "template",
+      "placeholders": [
+        "error"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 160,
+          "column": 27
+        }
+      ]
+    },
+    "46a8dc0d2ae2e36c": {
+      "source": "服务器地址或完整请求 URL、API Key、模型名称和备注不能为空",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 40,
+          "column": 119
+        }
+      ]
+    },
+    "47d1c20aa017ff05": {
+      "source": "开机启动时不显示主窗口，仅保留系统托盘图标。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 102,
+          "column": 17
+        }
+      ]
+    },
+    "485a26050ce57431": {
+      "source": "连接方式",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 50,
+          "column": 20
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 53,
+          "column": 24
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 78,
+          "column": 20
+        }
+      ]
+    },
+    "48a3bf87eb254591": {
+      "source": "开始登录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 178,
+          "column": 92
+        }
+      ]
+    },
+    "48b970b568a7f8f9": {
+      "source": "代理设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 49,
+          "column": 29
+        }
+      ]
+    },
+    "48d8db17bae06246": {
+      "source": "共 {count} 条",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 20,
+          "column": 12
+        }
+      ]
+    },
+    "4927a53bcc886afb": {
+      "source": "加载中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 72,
+          "column": 59
+        },
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 66,
+          "column": 89
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 309,
+          "column": 7
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 355,
+          "column": 90
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 85,
+          "column": 135
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 79,
+          "column": 81
+        }
+      ]
+    },
+    "497c85690c4cc0fc": {
+      "source": "暂无数据",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 234,
+          "column": 60
+        },
+        {
+          "file": "features/home/charts/ContributionCalendarChart.tsx",
+          "line": 312,
+          "column": 79
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 216,
+          "column": 79
+        },
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 25,
+          "column": 27
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 480,
+          "column": 20
+        },
+        {
+          "file": "shared/ui/DataTable.tsx",
+          "line": 15,
+          "column": 77
+        }
+      ]
+    },
+    "497cd0ded064e56b": {
+      "source": "输出推算 {tokens}",
+      "kind": "template",
+      "placeholders": [
+        "tokens"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 75,
+          "column": 5
+        }
+      ]
+    },
+    "49848748ae4587d3": {
+      "source": "重试状态检查",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 23,
+          "column": 98
+        }
+      ]
+    },
+    "49be72e6045c007d": {
+      "source": "取消测试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 288,
+          "column": 150
+        },
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 320,
+          "column": 118
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 350,
+          "column": 957
+        }
+      ]
+    },
+    "49da61ceeea2f271": {
+      "source": "天",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/ActivityUnitToggle.tsx",
+          "line": 7,
+          "column": 28
+        }
+      ]
+    },
+    "4a861200ad513a3c": {
+      "source": "初始化插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 432,
+          "column": 12
+        }
+      ]
+    },
+    "4aca6a31090fe2b8": {
+      "source": "初始化中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 217,
+          "column": 46
+        }
+      ]
+    },
+    "4b458e6e147221d7": {
+      "source": "系统会根据请求协议自动追加标准端点路径。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 182,
+          "column": 145
+        }
+      ]
+    },
+    "4d99c976beb8827e": {
+      "source": "可用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 722,
+          "column": 30
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 744,
+          "column": 83
+        }
+      ]
+    },
+    "4da9d82778e63abc": {
+      "source": "调用记录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 48,
+          "column": 58
+        }
+      ]
+    },
+    "4eafa9e925b30bcd": {
+      "source": "自定义",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 134,
+          "column": 9
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 93,
+          "column": 30
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 351,
+          "column": 45
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 37,
+          "column": 90
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 62,
+          "column": 184
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 32,
+          "column": 12
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 57,
+          "column": 41
+        }
+      ]
+    },
+    "4f0f45b0312ca4ba": {
+      "source": "1小时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 54,
+          "column": 37
+        }
+      ]
+    },
+    "4f39935d59795e5c": {
+      "source": "默认 Effort",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 198,
+          "column": 27
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 198,
+          "column": 63
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 89,
+          "column": 27
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 90,
+          "column": 30
+        }
+      ]
+    },
+    "5065505e52b28caa": {
+      "source": "浏览器阻止了授权窗口，请允许弹出窗口后重试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/native/externalUrl.ts",
+          "line": 18,
+          "column": 43
+        }
+      ]
+    },
+    "51de3bcec137ab1b": {
+      "source": "全部 {count} 个模型连通性测试成功",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 197,
+          "column": 13
+        }
+      ]
+    },
+    "5228358a6db59fe7": {
+      "source": "如：现在、2026-08-23 18:00",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 192,
+          "column": 70
+        }
+      ]
+    },
+    "5319e7374f78fb38": {
+      "source": "已接管",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 318,
+          "column": 177
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 47,
+          "column": 102
+        }
+      ]
+    },
+    "536809ff46155813": {
+      "source": "显示名称不能为空",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 39,
+          "column": 44
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 42,
+          "column": 34
+        }
+      ]
+    },
+    "5401344227e49e2f": {
+      "source": "TAB 设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 44,
+          "column": 90
+        }
+      ]
+    },
+    "540d79abb3df7d19": {
+      "source": "模型功能",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 41,
+          "column": 59
+        }
+      ]
+    },
+    "54644705e9c61009": {
+      "source": "端口设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 176,
+          "column": 24
+        }
+      ]
+    },
+    "5498e03233457bb1": {
+      "source": "检查失败不代表 CA 已损坏，请重试。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 22,
+          "column": 12
+        }
+      ]
+    },
+    "54bd87906c588d29": {
+      "source": "{enabled}/{total} 模型",
+      "kind": "template",
+      "placeholders": [
+        "enabled",
+        "total"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 341,
+          "column": 17
+        }
+      ]
+    },
+    "54c1ed44ef446208": {
+      "source": "完整清空失败",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "App.tsx",
+          "line": 56,
+          "column": 31
+        }
+      ]
+    },
+    "54c53e5fe791d1f3": {
+      "source": "初始化 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 29,
+          "column": 205
+        }
+      ]
+    },
+    "54dfa9c10f675c8a": {
+      "source": "关闭时只记录时间、状态与用量。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 51,
+          "column": 21
+        }
+      ]
+    },
+    "54e6745ff43c9c74": {
+      "source": "排序失败",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 271,
+          "column": 47
+        }
+      ]
+    },
+    "55ef38af69133426": {
+      "source": "将删除 {name} 在本机保存的全部数据：账号、模型列表与模型设置，此操作不可撤销。",
+      "kind": "template",
+      "placeholders": [
+        "name"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 413,
+          "column": 11
+        }
+      ]
+    },
+    "56410fc65314dfb5": {
+      "source": "启动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 87,
+          "column": 29
+        }
+      ]
+    },
+    "56432ba297009bdc": {
+      "source": "请先初始化 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 335,
+          "column": 63
+        }
+      ]
+    },
+    "56627c94a9decee6": {
+      "source": "最大输出 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 201,
+          "column": 58
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 203,
+          "column": 29
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 59,
+          "column": 41
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 66,
+          "column": 87
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 69,
+          "column": 48
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 71,
+          "column": 24
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 95,
+          "column": 27
+        }
+      ]
+    },
+    "572cf45ba43634b3": {
+      "source": "返回",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 416,
+          "column": 32
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 417,
+          "column": 92
+        }
+      ]
+    },
+    "59346e82b3dd2998": {
+      "source": "TAB 服务地址",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 64,
+          "column": 22
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 70,
+          "column": 25
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 82,
+          "column": 20
+        }
+      ]
+    },
+    "59cc1ed2b24bb14e": {
+      "source": "CA 仅保存在本机，用于解析 Cursor 的 HTTPS 请求。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 28,
+          "column": 65
+        }
+      ]
+    },
+    "5a23e90002cbefc4": {
+      "source": "活动热力图",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/ContributionCalendarChart.tsx",
+          "line": 304,
+          "column": 24
+        }
+      ]
+    },
+    "5acb7d61688e3c4f": {
+      "source": "确认使用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 705,
+          "column": 21
+        }
+      ]
+    },
+    "5b17f59d33bde39e": {
+      "source": "错误：{error}",
+      "kind": "template",
+      "placeholders": [
+        "error"
+      ],
+      "refs": [
+        {
+          "file": "features/calls/CallsPage.tsx",
+          "line": 33,
+          "column": 59
+        },
+        {
+          "file": "features/home/HomePage.tsx",
+          "line": 247,
+          "column": 66
+        },
+        {
+          "file": "features/home/HomePage.tsx",
+          "line": 265,
+          "column": 69
+        },
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 29,
+          "column": 7
+        }
+      ]
+    },
+    "5c55a67935af8f45": {
+      "source": "全部",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/ModelSelect.tsx",
+          "line": 120,
+          "column": 34
+        }
+      ]
+    },
+    "5c62e36c152dfc7c": {
+      "source": "插件运行时初始化完成",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 425,
+          "column": 7
+        }
+      ]
+    },
+    "5e2c20597b44a19f": {
+      "source": "添加模型后即可使用 BYOK 模型。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 44,
+          "column": 12
+        }
+      ]
+    },
+    "5f8d556a9c47da3c": {
+      "source": "已关闭开机启动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 53,
+          "column": 40
+        }
+      ]
+    },
+    "5fcc8fdebd5f6493": {
+      "source": "含缓存写入：{rate}",
+      "kind": "template",
+      "placeholders": [
+        "rate"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 64,
+          "column": 5
+        }
+      ]
+    },
+    "6078a681a306930d": {
+      "source": "缓存写入",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 142,
+          "column": 15
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 110,
+          "column": 51
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 166,
+          "column": 15
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 207,
+          "column": 26
+        }
+      ]
+    },
+    "61a228823bbd8763": {
+      "source": "保存完整请求和响应流",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 53,
+          "column": 22
+        }
+      ]
+    },
+    "61c7d1f758b647d5": {
+      "source": "调用信息",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 49,
+          "column": 29
+        }
+      ]
+    },
+    "6320b4a8722a851f": {
+      "source": "状态",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 27,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 58,
+          "column": 15
+        },
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 65,
+          "column": 18
+        }
+      ]
+    },
+    "63817daf95a41394": {
+      "source": "调用方式",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 341,
+          "column": 24
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 347,
+          "column": 28
+        }
+      ]
+    },
+    "63c73c4730f4473e": {
+      "source": "应用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 196,
+          "column": 109
+        }
+      ]
+    },
+    "63d90d977348ab1f": {
+      "source": "复制",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 290,
+          "column": 70
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 173,
+          "column": 30
+        },
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 65,
+          "column": 63
+        }
+      ]
+    },
+    "652ec5d40c29fd6a": {
+      "source": "速度 {speed} tokens/s · 首字 {firstText} ms · 总耗时 {duration} ms · 输出 {tokens} tokens{estimated} · 返回：{output}",
+      "kind": "template",
+      "placeholders": [
+        "speed",
+        "firstText",
+        "duration",
+        "tokens",
+        "estimated",
+        "output"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 31,
+          "column": 7
+        }
+      ]
+    },
+    "653b123c956d3bcb": {
+      "source": "调用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallsPage.tsx",
+          "line": 40,
+          "column": 36
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 27,
+          "column": 30
+        }
+      ]
+    },
+    "656ab25e264cc4e4": {
+      "source": "还没有可供 Cursor 使用的模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 43,
+          "column": 14
+        }
+      ]
+    },
+    "65a6318e07ec1e07": {
+      "source": "工具数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 42,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 157,
+          "column": 15
+        }
+      ]
+    },
+    "65cb9a7b4f620b6b": {
+      "source": "提示词 {tokens}",
+      "kind": "template",
+      "placeholders": [
+        "tokens"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 74,
+          "column": 5
+        },
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 103,
+          "column": 46
+        }
+      ]
+    },
+    "66312fc1e8b0f06b": {
+      "source": "应用控制",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 56,
+          "column": 29
+        }
+      ]
+    },
+    "6658cf2588bd60cb": {
+      "source": "服务端口必须是 1–65535 之间的整数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 72,
+          "column": 48
+        }
+      ]
+    },
+    "670ec25af8419f48": {
+      "source": "保留",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 140,
+          "column": 16
+        }
+      ]
+    },
+    "67665914e5735383": {
+      "source": "不支持的系统语言使用英文。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 27,
+          "column": 19
+        }
+      ]
+    },
+    "680680288a6d2ad2": {
+      "source": "在 Dock 栏显示",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 113,
+          "column": 18
+        },
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 119,
+          "column": 16
+        }
+      ]
+    },
+    "68d217ec8116712f": {
+      "source": "Cursor 自身数据",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 146,
+          "column": 18
+        }
+      ]
+    },
+    "6a9906c79f26c0ba": {
+      "source": "开始时间",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 191,
+          "column": 21
+        }
+      ]
+    },
+    "6aa8f49cc992dfd7": {
+      "source": "测试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 288,
+          "column": 162
+        },
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 320,
+          "column": 130
+        }
+      ]
+    },
+    "6ae80538c2b2572d": {
+      "source": "最小化窗口",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/WindowControls.tsx",
+          "line": 44,
+          "column": 19
+        },
+        {
+          "file": "shell/WindowControls.tsx",
+          "line": 45,
+          "column": 14
+        }
+      ]
+    },
+    "6bac1ec786b4bd10": {
+      "source": "仅用于界面展示，不影响请求的模型名称。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 189,
+          "column": 42
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 64,
+          "column": 42
+        }
+      ]
+    },
+    "6d1876364ac6457d": {
+      "source": "代理方式",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 61,
+          "column": 20
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 62,
+          "column": 62
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 85,
+          "column": 46
+        }
+      ]
+    },
+    "6d44e548676ab7fc": {
+      "source": "完整替换代理配置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 45,
+          "column": 16
+        }
+      ]
+    },
+    "6e62e58a29fc5f7d": {
+      "source": "插件、账户及其数据",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 143,
+          "column": 18
+        }
+      ]
+    },
+    "6ee1d84d91c41001": {
+      "source": "只改变请求与响应格式，不改变请求地址。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 176,
+          "column": 76
+        }
+      ]
+    },
+    "7013328537a0f605": {
+      "source": "访问令牌",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 52,
+          "column": 29
+        },
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 60,
+          "column": 25
+        },
+        {
+          "file": "shell/AccessTokenGate.tsx",
+          "line": 34,
+          "column": 26
+        },
+        {
+          "file": "shell/AccessTokenGate.tsx",
+          "line": 35,
+          "column": 25
+        }
+      ]
+    },
+    "71e07259a4056bdf": {
+      "source": "成功 {count}",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 69,
+          "column": 5
+        }
+      ]
+    },
+    "71f35b230e49c397": {
+      "source": "应用于该供应商的全部模型，并作为 Cursor 模型选择器中的标签；留空时显示服务器域名。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 361,
+          "column": 45
+        }
+      ]
+    },
+    "736c9dc2a04c65fd": {
+      "source": "模型配置已发生变化，请刷新后重试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/store/appStore.ts",
+          "line": 265,
+          "column": 16
+        },
+        {
+          "file": "shared/store/appStore.ts",
+          "line": 272,
+          "column": 18
+        }
+      ]
+    },
+    "743cf61bc4ac95b0": {
+      "source": "删除全部调用记录、缓存和可安全结算的 worktree，保留模型、插件与设置。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 99,
+          "column": 15
+        }
+      ]
+    },
+    "7469a1a78527216e": {
+      "source": "由 CURSOR_LISTEN_ADDR 固定。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 204,
+          "column": 19
+        }
+      ]
+    },
+    "785d65c70fde627a": {
+      "source": "界面",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 22,
+          "column": 29
+        }
+      ]
+    },
+    "788db1cfec2a3db5": {
+      "source": "主题",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 43,
+          "column": 18
+        },
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 44,
+          "column": 71
+        }
+      ]
+    },
+    "7995087e5a3dfe66": {
+      "source": "还原窗口",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/WindowControls.tsx",
+          "line": 38,
+          "column": 37
+        }
+      ]
+    },
+    "7a2229f6a6d330a5": {
+      "source": "请在桌面应用中打开终端安装 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/api.ts",
+          "line": 731,
+          "column": 43
+        }
+      ]
+    },
+    "7a3cec4ca715de80": {
+      "source": "调用统计",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 84,
+          "column": 50
+        }
+      ]
+    },
+    "7a7b7d237c2dfa64": {
+      "source": "清理缓存？",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 108,
+          "column": 14
+        }
+      ]
+    },
+    "7abd0228507e36a3": {
+      "source": "1天",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 55,
+          "column": 42
+        }
+      ]
+    },
+    "7c10d97162c96dbd": {
+      "source": "正在验证插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 468,
+          "column": 31
+        }
+      ]
+    },
+    "7cea2f3c46565d29": {
+      "source": "OpenAI 额外参数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 216,
+          "column": 16
+        },
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 35,
+          "column": 67
+        }
+      ]
+    },
+    "7d77a938e62bb28b": {
+      "source": "暂无内容",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/MarkdownInput.tsx",
+          "line": 75,
+          "column": 95
+        }
+      ]
+    },
+    "7dffead491c5e8a6": {
+      "source": "Fast 模型名称",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 188,
+          "column": 25
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 188,
+          "column": 106
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 67,
+          "column": 25
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 68,
+          "column": 32
+        }
+      ]
+    },
+    "7e0891860c9e6374": {
+      "source": "TAB 服务地址不能为空",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 161,
+          "column": 83
+        }
+      ]
+    },
+    "7eb336e42cb5076b": {
+      "source": "自动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 50,
+          "column": 35
+        }
+      ]
+    },
+    "7f3c8312816fe26a": {
+      "source": "刷新中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 23,
+          "column": 86
+        },
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 29,
+          "column": 121
+        }
+      ]
+    },
+    "7f62431c9cb773f2": {
+      "source": "缓存读取 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 38,
+          "column": 6
+        }
+      ]
+    },
+    "8064dbb242fc29c1": {
+      "source": "调用序号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 198,
+          "column": 15
+        }
+      ]
+    },
+    "80a57e03f0717f91": {
+      "source": "未配置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 276,
+          "column": 42
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 358,
+          "column": 84
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 311,
+          "column": 61
+        }
+      ]
+    },
+    "811a3b22a5a7f2d5": {
+      "source": "无法连接本地管理服务",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/api.ts",
+          "line": 643,
+          "column": 21
+        }
+      ]
+    },
+    "8135034002c770ac": {
+      "source": "查看模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 350,
+          "column": 16
+        }
+      ]
+    },
+    "8213941f12320ce1": {
+      "source": "当前操作系统或 CPU 架构暂不受支持",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 210,
+          "column": 25
+        }
+      ]
+    },
+    "835b700e028c9b20": {
+      "source": "通用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 26,
+          "column": 60
+        }
+      ]
+    },
+    "83c4efccd9a6bf69": {
+      "source": "连通性测试已取消：成功 {successful}，失败 {failed}",
+      "kind": "template",
+      "placeholders": [
+        "successful",
+        "failed"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 195,
+          "column": 11
+        }
+      ]
+    },
+    "83e8d0b7aff2b394": {
+      "source": "已下载 {downloaded} / {total}",
+      "kind": "template",
+      "placeholders": [
+        "downloaded",
+        "total"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 453,
+          "column": 20
+        }
+      ]
+    },
+    "83fcfb4c1f2c1641": {
+      "source": "获取模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 187,
+          "column": 325
+        }
+      ]
+    },
+    "842b9f11cdd96bda": {
+      "source": "开机启动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 90,
+          "column": 18
+        },
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 95,
+          "column": 16
+        }
+      ]
+    },
+    "844b8cc8dff7c1d8": {
+      "source": "默认",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 37,
+          "column": 80
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 62,
+          "column": 147
+        }
+      ]
+    },
+    "859757ea792a73da": {
+      "source": "30分钟",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 53,
+          "column": 37
+        }
+      ]
+    },
+    "864597982c308d72": {
+      "source": "已开启静默启动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 66,
+          "column": 25
+        }
+      ]
+    },
+    "86de7c4ee8fa7689": {
+      "source": "同步模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 155,
+          "column": 154
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 355,
+          "column": 39
+        }
+      ]
+    },
+    "878a8ab176429a86": {
+      "source": "查看说明",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 45,
+          "column": 29
+        }
+      ]
+    },
+    "8911e4f1407d58cb": {
+      "source": "正在下载插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 465,
+          "column": 32
+        }
+      ]
+    },
+    "89a101b809be7cfc": {
+      "source": "系统会原样使用此地址，不追加或修改请求路径。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 182,
+          "column": 115
+        }
+      ]
+    },
+    "8a8542f6964852dc": {
+      "source": "下一页",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 534,
+          "column": 110
+        },
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 26,
+          "column": 30
+        },
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 26,
+          "column": 92
+        }
+      ]
+    },
+    "8ab9b6dc13ae660b": {
+      "source": "已安装 {name}。替换插件文件并保留已保存的账号？",
+      "kind": "template",
+      "placeholders": [
+        "name"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 171,
+          "column": 8
+        }
+      ]
+    },
+    "8ad0ec42d841cb8d": {
+      "source": "非缓存输入 {tokens}",
+      "kind": "template",
+      "placeholders": [
+        "tokens"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 76,
+          "column": 5
+        }
+      ]
+    },
+    "8b6ff498515bcc2f": {
+      "source": "时间",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 63,
+          "column": 15
+        }
+      ]
+    },
+    "8bee9be79dcdc4b1": {
+      "source": "将删除",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 130,
+          "column": 16
+        }
+      ]
+    },
+    "8cbcf741e727dbf7": {
+      "source": "模型配置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 142,
+          "column": 18
+        }
+      ]
+    },
+    "8d1a2c6a00c62506": {
+      "source": "留空表示不支持 Fast",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 188,
+          "column": 135
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 68,
+          "column": 61
+        }
+      ]
+    },
+    "8e3d9f26b18c95dd": {
+      "source": "统计历史调用，进行中的调用不计入。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 67,
+          "column": 5
+        }
+      ]
+    },
+    "8ec7b052f694e3c0": {
+      "source": "搜索模型…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 434,
+          "column": 26
+        }
+      ]
+    },
+    "8f3485c27a105fb8": {
+      "source": "访问令牌已重新生成",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 44,
+          "column": 15
+        }
+      ]
+    },
+    "8f6f8d979c981ced": {
+      "source": "已复制",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 173,
+          "column": 19
+        },
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 34,
+          "column": 13
+        }
+      ]
+    },
+    "8ff4d8f519443d1b": {
+      "source": "开启 Cursor 接管",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 50,
+          "column": 63
+        }
+      ]
+    },
+    "90800c48a1dd0655": {
+      "source": "{label} 必须是 JSON 对象",
+      "kind": "template",
+      "placeholders": [
+        "label"
+      ],
+      "refs": [
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 94,
+          "column": 87
+        }
+      ]
+    },
+    "908d458cdaa56441": {
+      "source": "插件已安装，但模型同步失败：{error}",
+      "kind": "template",
+      "placeholders": [
+        "error"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 85,
+          "column": 15
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 153,
+          "column": 17
+        }
+      ]
+    },
+    "919cb0ce0c8db4e7": {
+      "source": "留空表示保留当前密码",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 80,
+          "column": 208
+        }
+      ]
+    },
+    "91af6e57e7453fbe": {
+      "source": "添加账号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 377,
+          "column": 18
+        }
+      ]
+    },
+    "9218c9e65e5a0fc7": {
+      "source": "可直接输入，或从接口读取模型列表。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 187,
+          "column": 42
+        }
+      ]
+    },
+    "9305c0e13642cab4": {
+      "source": "未接管",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 318,
+          "column": 188
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 47,
+          "column": 113
+        }
+      ]
+    },
+    "9383cde751432c76": {
+      "source": "输入“清空”以确认",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 153,
+          "column": 39
+        }
+      ]
+    },
+    "940a168911ade998": {
+      "source": "每页条数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 22,
+          "column": 59
+        }
+      ]
+    },
+    "945fb1c67eca8493": {
+      "source": "正在安装插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 467,
+          "column": 31
+        }
+      ]
+    },
+    "9473205b76c71e8f": {
+      "source": "清空并重启",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 100,
+          "column": 91
+        },
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 122,
+          "column": 20
+        }
+      ]
+    },
+    "954ec984cd4f49d1": {
+      "source": "正在同步…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 355,
+          "column": 26
+        }
+      ]
+    },
+    "9638021caee5231a": {
+      "source": "总 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 37,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 132,
+          "column": 15
+        }
+      ]
+    },
+    "97b31b5d63f57e51": {
+      "source": "网络",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 34,
+          "column": 60
+        }
+      ]
+    },
+    "97fc2521e2124b81": {
+      "source": "留空使用上游默认值",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 201,
+          "column": 131
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 96,
+          "column": 66
+        }
+      ]
+    },
+    "9845c165151daee3": {
+      "source": "已使用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 724,
+          "column": 25
+        }
+      ]
+    },
+    "9850ed41a5bfbb0c": {
+      "source": "已选 {count} 项",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "shared/ui/ModelSelect.tsx",
+          "line": 120,
+          "column": 44
+        }
+      ]
+    },
+    "98c6671048f8c409": {
+      "source": "接管状态异常",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorRecovery.tsx",
+          "line": 29,
+          "column": 14
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 318,
+          "column": 145
+        }
+      ]
+    },
+    "98ee7e7457d808cd": {
+      "source": "推理 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 40,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 147,
+          "column": 15
+        }
+      ]
+    },
+    "997ec8201c2adeda": {
+      "source": "打开终端安装 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 29,
+          "column": 188
+        }
+      ]
+    },
+    "9a84733cc9ab1706": {
+      "source": "资源详情",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 670,
+          "column": 111
+        }
+      ]
+    },
+    "9b9bc9cd7c76406f": {
+      "source": "打开授权网页",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 180,
+          "column": 162
+        }
+      ]
+    },
+    "9c41b3a9e12ac994": {
+      "source": "思考强度",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 25,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 80,
+          "column": 15
+        }
+      ]
+    },
+    "9db205c6055bacc4": {
+      "source": "插件运行时初始化失败",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 203,
+          "column": 9
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 427,
+          "column": 9
+        }
+      ]
+    },
+    "9e356080c56877f8": {
+      "source": "已关闭静默启动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 66,
+          "column": 40
+        }
+      ]
+    },
+    "9e46da6923836182": {
+      "source": "如：2026-08-23 09:00、1小时前",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 191,
+          "column": 70
+        }
+      ]
+    },
+    "9ebeab8c4532d671": {
+      "source": "{name} 账号管理",
+      "kind": "template",
+      "placeholders": [
+        "name"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 183,
+          "column": 11
+        }
+      ]
+    },
+    "9ed11266ead88f5b": {
+      "source": "正在验证插件运行时下载文件",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 466,
+          "column": 30
+        }
+      ]
+    },
+    "9ef7da883941091c": {
+      "source": "账号已保存，但同步模型失败：{error}",
+      "kind": "template",
+      "placeholders": [
+        "error"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 283,
+          "column": 17
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 113,
+          "column": 22
+        }
+      ]
+    },
+    "9f9a61b86c36715d": {
+      "source": "输入 CLEAR 以确认",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 153,
+          "column": 56
+        }
+      ]
+    },
+    "9fb48101d237ff96": {
+      "source": "近一周",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 46,
+          "column": 29
+        }
+      ]
+    },
+    "a01fbd2d6b405a75": {
+      "source": "删除前会检查所有 worktree。存在未提交改动、submodule 或无法验证的 worktree 时，不会删除任何数据。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 149,
+          "column": 13
+        }
+      ]
+    },
+    "a026f37e613cf48b": {
+      "source": "输出 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 36,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 127,
+          "column": 15
+        }
+      ]
+    },
+    "a03a1a0cb35414f8": {
+      "source": "必须是 0–65535 之间的整数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 60,
+          "column": 34
+        }
+      ]
+    },
+    "a0c42c24e74f8380": {
+      "source": "{name} 副本",
+      "kind": "template",
+      "placeholders": [
+        "name"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 206,
+          "column": 22
+        }
+      ]
+    },
+    "a12ee6a3e98a29c2": {
+      "source": "隐藏敏感内容",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/FormControls.tsx",
+          "line": 15,
+          "column": 81
+        }
+      ]
+    },
+    "a1b8c98f29374a2f": {
+      "source": "静默启动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 101,
+          "column": 18
+        },
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 107,
+          "column": 16
+        }
+      ]
+    },
+    "a2d8ebef01e01568": {
+      "source": "重置为默认网络",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 54,
+          "column": 105
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 56,
+          "column": 49
+        }
+      ]
+    },
+    "a3030bf8f16dc63c": {
+      "source": "保存",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 350,
+          "column": 626
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 359,
+          "column": 194
+        },
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 50,
+          "column": 114
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 321,
+          "column": 36
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 393,
+          "column": 22
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 179,
+          "column": 170
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 41,
+          "column": 103
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 37,
+          "column": 103
+        },
+        {
+          "file": "shared/ui/Modal.tsx",
+          "line": 42,
+          "column": 223
+        }
+      ]
+    },
+    "a363743025795ec7": {
+      "source": "我已初始化，刷新",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 29,
+          "column": 153
+        }
+      ]
+    },
+    "a3ab741ceb188e9e": {
+      "source": "未记录请求内容，请开启详细记录后重试。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 57,
+          "column": 44
+        }
+      ]
+    },
+    "a3b4fa55c7de158e": {
+      "source": "已清空 {name} 的插件数据",
+      "kind": "template",
+      "placeholders": [
+        "name"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 303,
+          "column": 15
+        }
+      ]
+    },
+    "a3b97273d98e2801": {
+      "source": "无法检查本地 CA 状态",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 21,
+          "column": 14
+        }
+      ]
+    },
+    "a49ffd73bc85333d": {
+      "source": "平均",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 189,
+          "column": 24
+        }
+      ]
+    },
+    "a4d222236dc1003d": {
+      "source": "取消测试失败：{error}",
+      "kind": "template",
+      "placeholders": [
+        "error"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 134,
+          "column": 15
+        }
+      ]
+    },
+    "a5574109f0208e89": {
+      "source": "连接",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/AccessTokenGate.tsx",
+          "line": 38,
+          "column": 77
+        }
+      ]
+    },
+    "a621ab606db2a11f": {
+      "source": "密码",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 79,
+          "column": 24
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 80,
+          "column": 70
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 91,
+          "column": 50
+        }
+      ]
+    },
+    "a63e7e501356f5e9": {
+      "source": "供应商设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 359,
+          "column": 49
+        }
+      ]
+    },
+    "a66e11477dcc97c1": {
+      "source": "添加 {name} 账号",
+      "kind": "template",
+      "placeholders": [
+        "name"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 184,
+          "column": 11
+        }
+      ]
+    },
+    "a693d69af48bfe48": {
+      "source": "保存并测试",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 350,
+          "column": 969
+        }
+      ]
+    },
+    "a748cc074f78de00": {
+      "source": "查看详情",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 206,
+          "column": 32
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 210,
+          "column": 25
+        },
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 43,
+          "column": 86
+        }
+      ]
+    },
+    "a7617f42f898b2bf": {
+      "source": "使用完整请求地址",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 183,
+          "column": 61
+        }
+      ]
+    },
+    "a8036485f9227f2c": {
+      "source": "拖动排序",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 260,
+          "column": 23
+        },
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 262,
+          "column": 18
+        }
+      ]
+    },
+    "a8c3698b5b8c485d": {
+      "source": "已停用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 736,
+          "column": 88
+        }
+      ]
+    },
+    "a98585871c5313ff": {
+      "source": "显示名称",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 24,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 68,
+          "column": 15
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 189,
+          "column": 25
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 64,
+          "column": 25
+        }
+      ]
+    },
+    "a99d8d7d4c352adc": {
+      "source": "成功占比 {rate}",
+      "kind": "template",
+      "placeholders": [
+        "rate"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 71,
+          "column": 5
+        }
+      ]
+    },
+    "a9e0355eafea0ac0": {
+      "source": "Effort 选项",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 195,
+          "column": 25
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 195,
+          "column": 98
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 82,
+          "column": 25
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 83,
+          "column": 32
+        }
+      ]
+    },
+    "aaffd4c991fd74e6": {
+      "source": "外部链接仅支持 HTTP 或 HTTPS",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/native/externalUrl.ts",
+          "line": 4,
+          "column": 84
+        }
+      ]
+    },
+    "ab9084a640fbb864": {
+      "source": "全不选",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 450,
+          "column": 14
+        },
+        {
+          "file": "shared/ui/ModelSelect.tsx",
+          "line": 233,
+          "column": 67
+        }
+      ]
+    },
+    "abecab6701177721": {
+      "source": "已开启开机启动",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 53,
+          "column": 25
+        }
+      ]
+    },
+    "ac58d0f9a3f8d389": {
+      "source": "请输入模型备注",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 190,
+          "column": 122
+        }
+      ]
+    },
+    "ac5bd4e2d774b305": {
+      "source": "请在桌面应用中选择插件目录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/api.ts",
+          "line": 696,
+          "column": 43
+        }
+      ]
+    },
+    "ad6a60ee93d3ba3e": {
+      "source": "正在加载调用详情…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetailsPage.tsx",
+          "line": 32,
+          "column": 84
+        }
+      ]
+    },
+    "add6876f7a21a772": {
+      "source": "授权窗口已关闭，请重新开始登录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/native/externalUrl.ts",
+          "line": 25,
+          "column": 53
+        }
+      ]
+    },
+    "aec1c2bfc9515e72": {
+      "source": "使用后会立即消耗这张重置卡，无法恢复。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 713,
+          "column": 11
+        }
+      ]
+    },
+    "aecb952b1e6cce36": {
+      "source": "关闭后隐藏 Dock 栏图标，仍可通过菜单栏图标打开应用。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 114,
+          "column": 17
+        }
+      ]
+    },
+    "aee88743413144a2": {
+      "source": "刷新",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 146,
+          "column": 28
+        },
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 146,
+          "column": 103
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 631,
+          "column": 32
+        },
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 637,
+          "column": 25
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 57,
+          "column": 64
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 57,
+          "column": 125
+        }
+      ]
+    },
+    "affb73206cfa035d": {
+      "source": "到期时间：{time}",
+      "kind": "template",
+      "placeholders": [
+        "time"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 686,
+          "column": 84
+        }
+      ]
+    },
+    "b06325c5660f0c29": {
+      "source": "直连",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 93,
+          "column": 41
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 350,
+          "column": 45
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 31,
+          "column": 35
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 56,
+          "column": 41
+        }
+      ]
+    },
+    "b1968db970026087": {
+      "source": "基础地址",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 70,
+          "column": 20
+        }
+      ]
+    },
+    "b254ff315d861346": {
+      "source": "请重试初始化",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 208,
+          "column": 24
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 456,
+          "column": 99
+        }
+      ]
+    },
+    "b2fd2e2a883cd7a2": {
+      "source": "清理缓存",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 94,
+          "column": 60
+        },
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 110,
+          "column": 21
+        }
+      ]
+    },
+    "b4411558b932266f": {
+      "source": "上游类型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 19,
+          "column": 6
+        }
+      ]
+    },
+    "b4c9e08870d41aa2": {
+      "source": "需要先初始化插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 140,
+          "column": 57
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 206,
+          "column": 11
+        }
+      ]
+    },
+    "b5141d3d19e9a048": {
+      "source": "是",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 26,
+          "column": 26
+        },
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 43,
+          "column": 33
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 92,
+          "column": 37
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 163,
+          "column": 42
+        }
+      ]
+    },
+    "b5976751fb3d0ce4": {
+      "source": "异常 {count}",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 70,
+          "column": 5
+        }
+      ]
+    },
+    "b6725f218ebaef26": {
+      "source": "已显示 Dock 栏图标",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 79,
+          "column": 25
+        }
+      ]
+    },
+    "b86967982067d295": {
+      "source": "（估算）",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 36,
+          "column": 50
+        }
+      ]
+    },
+    "b89a0e4584f27ab5": {
+      "source": "打开终端",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 356,
+          "column": 103
+        }
+      ]
+    },
+    "b97815b747ae182c": {
+      "source": "本地 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 145,
+          "column": 18
+        }
+      ]
+    },
+    "b9af2de88d903be7": {
+      "source": "代理地址",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 66,
+          "column": 22
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 67,
+          "column": 68
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 87,
+          "column": 48
+        }
+      ]
+    },
+    "ba2e93e73037c71e": {
+      "source": "恢复默认",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 397,
+          "column": 14
+        }
+      ]
+    },
+    "ba5865fbc734e672": {
+      "source": "例如：主力模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 189,
+          "column": 102
+        }
+      ]
+    },
+    "ba6403d22876d626": {
+      "source": "冷却中",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 739,
+          "column": 122
+        }
+      ]
+    },
+    "baff6c144180b185": {
+      "source": "连通性测试完成：成功 {successful}，失败 {failed}",
+      "kind": "template",
+      "placeholders": [
+        "successful",
+        "failed"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 198,
+          "column": 13
+        }
+      ]
+    },
+    "bb074b86a98f6911": {
+      "source": "上下文窗口",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 85,
+          "column": 15
+        }
+      ]
+    },
+    "bb7efdcb6af6e805": {
+      "source": "默认暗色",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/GeneralSettings.tsx",
+          "line": 53,
+          "column": 40
+        }
+      ]
+    },
+    "bbce6732c833f518": {
+      "source": "缓存读写计入提示词侧统计。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 80,
+          "column": 5
+        }
+      ]
+    },
+    "bda74b5674b6a57d": {
+      "source": "初始化插件",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 217,
+          "column": 83
+        }
+      ]
+    },
+    "bde1b63800568d6a": {
+      "source": "服务设置、端口和代理",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 144,
+          "column": 18
+        }
+      ]
+    },
+    "bf57afd709694b55": {
+      "source": "概览时间范围",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 118,
+          "column": 64
+        }
+      ]
+    },
+    "bf8f74a86643d070": {
+      "source": "插件本身会保留，重新添加账号后会重新同步模型。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 414,
+          "column": 11
+        }
+      ]
+    },
+    "bfc01caf9fe0c841": {
+      "source": "缓存命中率 {rate}",
+      "kind": "template",
+      "placeholders": [
+        "rate"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/CacheHitRateChart.tsx",
+          "line": 58,
+          "column": 62
+        }
+      ]
+    },
+    "c07027fdb8e4c795": {
+      "source": "Context 选项",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 196,
+          "column": 25
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 196,
+          "column": 112
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 85,
+          "column": 25
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 86,
+          "column": 32
+        }
+      ]
+    },
+    "c0b3fbff51ccc40b": {
+      "source": "完成",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 433,
+          "column": 45
+        }
+      ]
+    },
+    "c134b5a3e6e2b810": {
+      "source": "Context 选项必须是逗号分隔的 token 数，例如 200k, 1m",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/modelDraft.ts",
+          "line": 43,
+          "column": 87
+        }
+      ]
+    },
+    "c1e98892a77f7a19": {
+      "source": "{count} 条/页",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 22,
+          "column": 159
+        }
+      ]
+    },
+    "c2e7a7cc2c2af8ce": {
+      "source": "请求转发到 Cursor 上游，不经过 TAB 或第三方服务。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 97,
+          "column": 30
+        }
+      ]
+    },
+    "c3350517b0109e02": {
+      "source": "Token 用量",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 200,
+          "column": 58
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 202,
+          "column": 12
+        },
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 220,
+          "column": 22
+        }
+      ]
+    },
+    "c3760858cdb6d9f4": {
+      "source": "请求体",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 56,
+          "column": 14
+        },
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 56,
+          "column": 51
+        }
+      ]
+    },
+    "c54863655e879b36": {
+      "source": "当前系统不支持插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 205,
+          "column": 11
+        }
+      ]
+    },
+    "c5f9376edf98d83e": {
+      "source": "重新生成后旧令牌立即失效，使用旧令牌的远程会话需要重新连接。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AccessTokenSettingsCard.tsx",
+          "line": 82,
+          "column": 39
+        }
+      ]
+    },
+    "c6e7e1a9da356efc": {
+      "source": "还没有资源，请先添加。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 529,
+          "column": 66
+        }
+      ]
+    },
+    "c7ea2c9bc43134bd": {
+      "source": "编辑模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 350,
+          "column": 105
+        }
+      ]
+    },
+    "c8df3c14a003bfcd": {
+      "source": "无法加载调用详情",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetailsPage.tsx",
+          "line": 29,
+          "column": 26
+        }
+      ]
+    },
+    "c98e118e0a43f078": {
+      "source": "模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 193,
+          "column": 77
+        }
+      ]
+    },
+    "c9b9ae7a61444ab7": {
+      "source": "上一页",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 532,
+          "column": 102
+        },
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 25,
+          "column": 30
+        },
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 25,
+          "column": 92
+        }
+      ]
+    },
+    "caf9b4c94097a333": {
+      "source": "选择插件目录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 95,
+          "column": 50
+        }
+      ]
+    },
+    "cb2f1709f983d2f4": {
+      "source": "模型名称",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 74,
+          "column": 15
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 187,
+          "column": 25
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 63,
+          "column": 25
+        }
+      ]
+    },
+    "cb6961e866d5c871": {
+      "source": "Fast 请求使用该模型标识；留空则拒绝 Fast 请求。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 188,
+          "column": 47
+        }
+      ]
+    },
+    "cb99f0138b032687": {
+      "source": "初始化将下载并安装插件运行时。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 211,
+          "column": 9
+        }
+      ]
+    },
+    "cbb2ff384b747ed7": {
+      "source": "供应商名称",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 361,
+          "column": 27
+        }
+      ]
+    },
+    "ccdfd0ade3223e5a": {
+      "source": "清空插件数据",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 335,
+          "column": 14
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 408,
+          "column": 14
+        }
+      ]
+    },
+    "ccfcfe761a8ffb41": {
+      "source": "所选模型已不可用，请重新选择。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 360,
+          "column": 42
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 368,
+          "column": 19
+        }
+      ]
+    },
+    "ce3c3646b8b08750": {
+      "source": "端口被占用时启动失败。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 205,
+          "column": 19
+        }
+      ]
+    },
+    "cea1aafe9416de7b": {
+      "source": "请求头",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 55,
+          "column": 14
+        },
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 55,
+          "column": 51
+        }
+      ]
+    },
+    "cfae1a14d2120c57": {
+      "source": "详细模式",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 49,
+          "column": 28
+        }
+      ]
+    },
+    "d0bfccc77315d887": {
+      "source": "近一个月",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 47,
+          "column": 30
+        }
+      ]
+    },
+    "d15391f375c95bf2": {
+      "source": "完整清空",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 98,
+          "column": 16
+        }
+      ]
+    },
+    "d2d648bd1c94b7f9": {
+      "source": "认证",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 70,
+          "column": 22
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 88,
+          "column": 48
+        }
+      ]
+    },
+    "d2fcdde81f06645c": {
+      "source": "批量导出",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 327,
+          "column": 20
+        }
+      ]
+    },
+    "d3716cc5a2f5a810": {
+      "source": "服务器地址",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 182,
+          "column": 70
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 364,
+          "column": 27
+        }
+      ]
+    },
+    "d3d21191f32e79a5": {
+      "source": "处理中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 350,
+          "column": 929
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 139,
+          "column": 75
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 233,
+          "column": 23
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 358,
+          "column": 48
+        },
+        {
+          "file": "shared/ui/Modal.tsx",
+          "line": 102,
+          "column": 153
+        }
+      ]
+    },
+    "d40ba9ec4797f63c": {
+      "source": "网页缓存",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 89,
+          "column": 18
+        }
+      ]
+    },
+    "d44f93b57f3f62f2": {
+      "source": "缓存写入 Token",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 39,
+          "column": 6
+        }
+      ]
+    },
+    "d507652243a2151e": {
+      "source": "显示敏感内容",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/FormControls.tsx",
+          "line": 15,
+          "column": 95
+        }
+      ]
+    },
+    "d58c88688e1a949d": {
+      "source": "常用预设",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorPresetChips.tsx",
+          "line": 8,
+          "column": 37
+        }
+      ]
+    },
+    "d59e47070f7f358e": {
+      "source": "可调用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 344,
+          "column": 36
+        }
+      ]
+    },
+    "d5f5a7a010731feb": {
+      "source": "今天",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 44,
+          "column": 30
+        }
+      ]
+    },
+    "d6b1f203680f5496": {
+      "source": "留空使用 adaptive thinking",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 204,
+          "column": 124
+        }
+      ]
+    },
+    "d74df203ffec3eb8": {
+      "source": "查看{label}的说明",
+      "kind": "template",
+      "placeholders": [
+        "label"
+      ],
+      "refs": [
+        {
+          "file": "shared/ui/FormControls.tsx",
+          "line": 25,
+          "column": 103
+        }
+      ]
+    },
+    "d766536c18e8e990": {
+      "source": "插件运行时 {version} 已安装，可以开始使用插件。",
+      "kind": "template",
+      "placeholders": [
+        "version"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 457,
+          "column": 44
+        }
+      ]
+    },
+    "d8c47e9776cf1082": {
+      "source": "主菜单",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 35,
+          "column": 54
+        }
+      ]
+    },
+    "d8c589c455675b46": {
+      "source": "提示词设置已保存",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 289,
+          "column": 15
+        }
+      ]
+    },
+    "d921935ba3af79f9": {
+      "source": "显示在 Cursor 模型说明中，支持 Markdown。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 190,
+          "column": 73
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 76,
+          "column": 15
+        }
+      ]
+    },
+    "da521d1c1cbd36af": {
+      "source": "需要授权安装证书",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 357,
+          "column": 47
+        }
+      ]
+    },
+    "da7ae985487c38e6": {
+      "source": "近1小时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 41,
+          "column": 29
+        }
+      ]
+    },
+    "dac6ae295cbec503": {
+      "source": "开启应用控制 API",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 60,
+          "column": 20
+        },
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 63,
+          "column": 24
+        }
+      ]
+    },
+    "dae31933490472c3": {
+      "source": "应用控制 API 设置已保存",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 36,
+          "column": 15
+        }
+      ]
+    },
+    "daede9881787abe7": {
+      "source": "备注",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 134,
+          "column": 88
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 190,
+          "column": 58
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 75,
+          "column": 16
+        }
+      ]
+    },
+    "db340a9896306d08": {
+      "source": "测试已取消",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 23,
+          "column": 95
+        }
+      ]
+    },
+    "dbaa1c565cb1f108": {
+      "source": "15分钟",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 52,
+          "column": 37
+        }
+      ]
+    },
+    "ddde16f8839da3ce": {
+      "source": "总请求",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 107,
+          "column": 14
+        }
+      ]
+    },
+    "de8184da1ef88d03": {
+      "source": "已配置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 276,
+          "column": 31
+        },
+        {
+          "file": "features/models/CursorModelCards.tsx",
+          "line": 314,
+          "column": 88
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 358,
+          "column": 73
+        }
+      ]
+    },
+    "dea9645143ba6cfb": {
+      "source": "占位符表示已保存；输入新值即可替换。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 185,
+          "column": 58
+        }
+      ]
+    },
+    "df3d58c7d84b85f2": {
+      "source": "设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/SettingsPage.tsx",
+          "line": 69,
+          "column": 30
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 30,
+          "column": 33
+        }
+      ]
+    },
+    "df8b71c74d9b8478": {
+      "source": "响应流",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 59,
+          "column": 33
+        },
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 62,
+          "column": 32
+        }
+      ]
+    },
+    "dfb802238b38fbd4": {
+      "source": "已启用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 66,
+          "column": 66
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 88,
+          "column": 121
+        }
+      ]
+    },
+    "e025f1ff71996425": {
+      "source": "已设置",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 91,
+          "column": 123
+        }
+      ]
+    },
+    "e049096ab5614581": {
+      "source": "该插件不需要添加资源",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 43,
+          "column": 71
+        }
+      ]
+    },
+    "e09af59e022bf23e": {
+      "source": "可安全结算的 worktree",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 134,
+          "column": 18
+        }
+      ]
+    },
+    "e0fae77446a389a3": {
+      "source": "速度：{speed} tokens/s",
+      "kind": "template",
+      "placeholders": [
+        "speed"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 28,
+          "column": 7
+        }
+      ]
+    },
+    "e14f20d572c02611": {
+      "source": "上游调用序号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 17,
+          "column": 6
+        }
+      ]
+    },
+    "e17a5b9c90cda6ab": {
+      "source": "模型已复制",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 219,
+          "column": 15
+        }
+      ]
+    },
+    "e18516550b9a5105": {
+      "source": "无用量",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 137,
+          "column": 15
+        }
+      ]
+    },
+    "e231f1f3428d1c93": {
+      "source": "正在申请授权码…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 178,
+          "column": 34
+        }
+      ]
+    },
+    "e24096c81b1a8af4": {
+      "source": "授权被拒绝或已失败。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 121,
+          "column": 36
+        }
+      ]
+    },
+    "e24ebe4a866d69bf": {
+      "source": "测试失败：{error}",
+      "kind": "template",
+      "placeholders": [
+        "error"
+      ],
+      "refs": [
+        {
+          "file": "features/models/CursorModelTestResult.tsx",
+          "line": 39,
+          "column": 7
+        }
+      ]
+    },
+    "e2ebc59779f012ed": {
+      "source": "生成模型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 359,
+          "column": 24
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 366,
+          "column": 24
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 377,
+          "column": 24
+        }
+      ]
+    },
+    "e3fee05f688708b4": {
+      "source": "LLM 调用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 90,
+          "column": 40
+        },
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 90,
+          "column": 72
+        }
+      ]
+    },
+    "e4760c6a1df24f17": {
+      "source": "完整请求 URL",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 182,
+          "column": 54
+        }
+      ]
+    },
+    "e59ae97924d62f01": {
+      "source": "第一页",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 24,
+          "column": 30
+        },
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 24,
+          "column": 92
+        }
+      ]
+    },
+    "e5b9961a0d5242e3": {
+      "source": "端口设置已保存，重启软件后生效",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 84,
+          "column": 17
+        }
+      ]
+    },
+    "e5c84c9aa7826566": {
+      "source": "未就绪",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 344,
+          "column": 47
+        }
+      ]
+    },
+    "e77e3d58b0dcffaa": {
+      "source": "耗时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 31,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 102,
+          "column": 15
+        }
+      ]
+    },
+    "e806fbbe8ec6e82d": {
+      "source": "插件",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 147,
+          "column": 14
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 29,
+          "column": 32
+        }
+      ]
+    },
+    "e825a2a42c22380e": {
+      "source": "模型类型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 175,
+          "column": 25
+        },
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 175,
+          "column": 55
+        }
+      ]
+    },
+    "e828bd3a0151edc2": {
+      "source": "需要在系统中信任本地 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 27,
+          "column": 33
+        }
+      ]
+    },
+    "e85373502c372776": {
+      "source": "1分钟",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 51,
+          "column": 32
+        }
+      ]
+    },
+    "e9d8d890d33584e8": {
+      "source": "没有可用的重置卡。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 679,
+          "column": 100
+        }
+      ]
+    },
+    "ea4bf042d1bc5eb8": {
+      "source": "模型列表",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 423,
+          "column": 18
+        }
+      ]
+    },
+    "eb11e2df1d8ae387": {
+      "source": "上游地址",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 20,
+          "column": 6
+        }
+      ]
+    },
+    "eb192002838e05b2": {
+      "source": "活动热力图单位",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/ActivityUnitToggle.tsx",
+          "line": 9,
+          "column": 64
+        }
+      ]
+    },
+    "eba54690937bc532": {
+      "source": "账号管理",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 384,
+          "column": 20
+        }
+      ]
+    },
+    "ec19cc7537f1254b": {
+      "source": "代理配置无法读取，请填写新配置或重置。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 53,
+          "column": 13
+        }
+      ]
+    },
+    "ed31fbb483ee1b0a": {
+      "source": "操作",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 203,
+          "column": 15
+        },
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 330,
+          "column": 98
+        }
+      ]
+    },
+    "edc70de18c6da1a6": {
+      "source": "安装本地 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 356,
+          "column": 53
+        }
+      ]
+    },
+    "ee239f3943293f87": {
+      "source": "周日",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 54,
+          "column": 25
+        }
+      ]
+    },
+    "eeb48eeb961a36a7": {
+      "source": "令牌可在部署日志或已登录设备的设置中找到。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shell/AccessTokenGate.tsx",
+          "line": 28,
+          "column": 19
+        }
+      ]
+    },
+    "eec6bf2dad677b9f": {
+      "source": "发放时间：{time}",
+      "kind": "template",
+      "placeholders": [
+        "time"
+      ],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 685,
+          "column": 84
+        }
+      ]
+    },
+    "eef66f76d699ebdc": {
+      "source": "删除后，如果它是 Commit 当前所选模型，Commit 会切换为直连。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 372,
+          "column": 204
+        }
+      ]
+    },
+    "f04c91a6bc3a6926": {
+      "source": "额外参数",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 57,
+          "column": 51
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 100,
+          "column": 31
+        }
+      ]
+    },
+    "f0c45b4b31e89f7a": {
+      "source": "完整清空需要在桌面应用中执行。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 101,
+          "column": 31
+        }
+      ]
+    },
+    "f15cbf943bfcd688": {
+      "source": "用逗号分隔模型可用的 context 值，例如 200k, 1m。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 196,
+          "column": 48
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 85,
+          "column": 48
+        }
+      ]
+    },
+    "f1fff850de6df26a": {
+      "source": "支持图片输入",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorModelEditor.tsx",
+          "line": 192,
+          "column": 64
+        },
+        {
+          "file": "features/models/PluginModelEditor.tsx",
+          "line": 71,
+          "column": 51
+        }
+      ]
+    },
+    "f297c16a38c4d790": {
+      "source": "Cursor 使用的本地代理端口；0 表示随机；端口被占用时启动失败。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 189,
+          "column": 21
+        }
+      ]
+    },
+    "f3c565272d91aade": {
+      "source": "将生成新的证书和私钥，需要重新在系统中信任；不会修改系统信任库。请先关闭接管。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorRecovery.tsx",
+          "line": 35,
+          "column": 11
+        }
+      ]
+    },
+    "f42efb6e65bd61ab": {
+      "source": "账号已保存。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginResourcePanels.tsx",
+          "line": 182,
+          "column": 64
+        }
+      ]
+    },
+    "f4694c46b1e19602": {
+      "source": "最终请求类型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 21,
+          "column": 6
+        }
+      ]
+    },
+    "f4dcb6a3ceb32247": {
+      "source": "第 {page} / {count} 页",
+      "kind": "template",
+      "placeholders": [
+        "page",
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "shared/ui/Pagination.tsx",
+          "line": 23,
+          "column": 14
+        }
+      ]
+    },
+    "f50276449943286c": {
+      "source": "结束时间",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 192,
+          "column": 21
+        }
+      ]
+    },
+    "f53e150dfcf550c5": {
+      "source": "缓存读取 {tokens}",
+      "kind": "template",
+      "placeholders": [
+        "tokens"
+      ],
+      "refs": [
+        {
+          "file": "features/home/metrics/HomeMetrics.tsx",
+          "line": 77,
+          "column": 5
+        }
+      ]
+    },
+    "f5d5dffd9dc23570": {
+      "source": "应用数据",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 81,
+          "column": 18
+        }
+      ]
+    },
+    "f69273dbbebfb3a1": {
+      "source": "格式化",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/JsonEditor.tsx",
+          "line": 228,
+          "column": 79
+        }
+      ]
+    },
+    "f6dc1b1641600dd0": {
+      "source": "正在导入…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 317,
+          "column": 32
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 358,
+          "column": 24
+        }
+      ]
+    },
+    "f784b165bd3fcb0e": {
+      "source": "近4小时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 42,
+          "column": 35
+        }
+      ]
+    },
+    "f85537d1fd2ef6f6": {
+      "source": "自定义概览筛选",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
+          "line": 181,
+          "column": 19
+        }
+      ]
+    },
+    "f95ea7f4c063eea7": {
+      "source": "未启用",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 66,
+          "column": 77
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 88,
+          "column": 132
+        }
+      ]
+    },
+    "f9615d05d8e18595": {
+      "source": "清除{label}筛选",
+      "kind": "template",
+      "placeholders": [
+        "label"
+      ],
+      "refs": [
+        {
+          "file": "shared/ui/ModelSelect.tsx",
+          "line": 168,
+          "column": 21
+        }
+      ]
+    },
+    "f9aa11dbb15ce647": {
+      "source": "周六",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/charts/DailyTokenUsageChart.tsx",
+          "line": 53,
+          "column": 25
+        }
+      ]
+    },
+    "f9b55ca75425161b": {
+      "source": "未记录响应内容，请开启详细记录后重试。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 63,
+          "column": 44
+        }
+      ]
+    },
+    "fac2a67ad87807c4": {
+      "source": "确定",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 187,
+          "column": 20
+        }
+      ]
+    },
+    "fad86bf65f72c747": {
+      "source": "下载进度",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 442,
+          "column": 23
+        }
+      ]
+    },
+    "fb11aa6f29827095": {
+      "source": "检查中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 217,
+          "column": 19
+        }
+      ]
+    },
+    "fb6951ee37a3212d": {
+      "source": "只列出已配置且已启用的内置与插件模型。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 369,
+          "column": 19
+        }
+      ]
+    },
+    "fbe8778fa8b9bab5": {
+      "source": "需要先初始化本地 CA",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorGates.tsx",
+          "line": 27,
+          "column": 54
+        }
+      ]
+    },
+    "fc22d1ab9ac73c6f": {
+      "source": "正在检查插件运行时",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 201,
+          "column": 7
+        },
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 464,
+          "column": 29
+        }
+      ]
+    },
+    "fc50d0b72bc871db": {
+      "source": "关闭接管",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/CursorSettingsPage.tsx",
+          "line": 341,
+          "column": 21
+        }
+      ]
+    },
+    "fc7a7ed416a1e243": {
+      "source": "错误类型",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 44,
+          "column": 6
+        },
+        {
+          "file": "features/calls/CallTable.tsx",
+          "line": 168,
+          "column": 15
+        }
+      ]
+    },
+    "fcd311fd8ad42462": {
+      "source": "打开模型列表",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/Select.tsx",
+          "line": 142,
+          "column": 90
+        }
+      ]
+    },
+    "fd77192739703811": {
+      "source": "批量导入",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 317,
+          "column": 45
+        }
+      ]
+    },
+    "fdc4cabc370fa3f7": {
+      "source": "暂无选项",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "shared/ui/ModelSelect.tsx",
+          "line": 194,
+          "column": 49
+        }
+      ]
+    },
+    "fe91a538fca998dc": {
+      "source": "完整清空数据？",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/StorageSettingsCard.tsx",
+          "line": 119,
+          "column": 14
+        }
+      ]
+    },
+    "fea405f9b01d1416": {
+      "source": "概览",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/home/HomePage.tsx",
+          "line": 295,
+          "column": 25
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 26,
+          "column": 25
+        }
+      ]
+    },
+    "ff509c9ba052a21c": {
+      "source": "保存中…",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppApiSettingsCard.tsx",
+          "line": 50,
+          "column": 102
+        },
+        {
+          "file": "features/settings/CommitSettingsCard.tsx",
+          "line": 321,
+          "column": 24
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 179,
+          "column": 158
+        },
+        {
+          "file": "features/settings/ProxySettingsCard.tsx",
+          "line": 41,
+          "column": 91
+        },
+        {
+          "file": "features/settings/TabSettingsCard.tsx",
+          "line": 37,
+          "column": 91
+        }
+      ]
+    },
+    "ff673195f05fb056": {
+      "source": "服务端口",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 71,
+          "column": 63
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 202,
+          "column": 22
+        },
+        {
+          "file": "features/settings/NetworkSettings.tsx",
+          "line": 219,
+          "column": 56
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,199 @@
+syntax = "proto3";
+
+package aiserver.v1;
+
+option go_package = "github.com/leookun/cursor-byok/cursor-proto/gen/aiserver/v1;aiserverv1";
+
+// Copied from: local:aiserver.v1.BidiAppendRequest (var: $Vh)
+message BidiAppendRequest {
+  string data = 1;
+  BidiRequestId request_id = 2;
+  int64 append_seqno = 3;
+  bytes data_binary = 4;
+}
+
+// Copied from: local:aiserver.v1.BidiAppendResponse (var: HVh)
+message BidiAppendResponse {
+}
+
+// Copied from: local:aiserver.v1.BidiPollRequest (var: K2e)
+message BidiPollRequest {
+  BidiRequestId request_id = 1;
+  optional bool start_request = 2;
+}
+
+// Copied from: local:aiserver.v1.BidiPollResponse (var: Y2e)
+message BidiPollResponse {
+  int64 seqno = 1;
+  string data = 2;
+  optional bool eof = 3;
+}
+
+// Copied from: local:aiserver.v1.BidiRequestId (var: iSe)
+message BidiRequestId {
+  string request_id = 1;
+}
+
+// Copied from: local:aiserver.v1.ClientAction (var: BMi)
+message ClientAction {
+  string command_id = 1;
+  map<string, string> args = 2;
+}
+
+// Copied from: local:aiserver.v1.ConfigureSpendLimitAction (var: Akl)
+message ConfigureSpendLimitAction {
+  string confirm_label = 1;
+}
+
+// Copied from: local:aiserver.v1.CustomErrorDetails (var: Z6e)
+message CustomErrorDetails {
+  string title = 1;
+  string detail = 2;
+  optional bool allow_command_links_potentially_unsafe_please_only_use_for_handwritten_trusted_markdown = 3;
+  optional bool is_retryable = 4;
+  optional bool show_request_id = 5;
+  optional bool should_show_immediate_error = 6;
+  repeated ErrorButton buttons = 8;
+  map<string, string> additional_info = 7;
+  repeated PlanChoice plan_choices = 9;
+  optional ErrorAnalyticsMetadata analytics_metadata = 10;
+}
+
+// Copied from: local:aiserver.v1.DashboardAction (var: OTn)
+message DashboardAction {
+  string action = 1;
+  map<string, string> args = 2;
+  optional string success_message = 3;
+}
+
+// Copied from: local:aiserver.v1.ErrorAnalyticsMetadata (var: wkl)
+message ErrorAnalyticsMetadata {
+  optional string action_required = 1;
+}
+
+// Copied from: local:aiserver.v1.ErrorButton (var: Zbt)
+message ErrorButton {
+  string label = 1;
+  oneof action {
+    UpgradeAction upgrade = 2;
+    SwitchModelAction switch_model = 3;
+    ConfigureSpendLimitAction configure_spend_limit = 4;
+    UrlAction url = 5;
+    UpgradeChoice upgrade_choice = 6;
+    DashboardAction dashboard_action = 7;
+    ReloadWindowAction reload_window = 8;
+    ClientAction client_action = 9;
+  }
+}
+
+// Copied from: local:aiserver.v1.ErrorDetails (var: T_)
+message ErrorDetails {
+  // Copied from: local:aiserver.v1.ErrorDetails.Error (var: _o)
+  enum Error {
+    ERROR_UNSPECIFIED = 0;
+    ERROR_BAD_API_KEY = 1;
+    ERROR_BAD_USER_API_KEY = 42;
+    ERROR_NOT_LOGGED_IN = 2;
+    ERROR_INVALID_AUTH_ID = 3;
+    ERROR_NOT_HIGH_ENOUGH_PERMISSIONS = 4;
+    ERROR_AGENT_REQUIRES_LOGIN = 18;
+    ERROR_BAD_MODEL_NAME = 5;
+    ERROR_NOT_FOUND = 39;
+    ERROR_DEPRECATED = 40;
+    ERROR_USER_NOT_FOUND = 6;
+    ERROR_FREE_USER_RATE_LIMIT_EXCEEDED = 7;
+    ERROR_PRO_USER_RATE_LIMIT_EXCEEDED = 8;
+    ERROR_FREE_USER_USAGE_LIMIT = 9;
+    ERROR_PRO_USER_USAGE_LIMIT = 10;
+    ERROR_RESOURCE_EXHAUSTED = 41;
+    ERROR_AUTH_TOKEN_NOT_FOUND = 11;
+    ERROR_AUTH_TOKEN_EXPIRED = 12;
+    ERROR_OPENAI = 13;
+    ERROR_OPENAI_RATE_LIMIT_EXCEEDED = 14;
+    ERROR_MAX_TOKENS = 20;
+    ERROR_PRO_USER_ONLY = 23;
+    ERROR_USER_ABORTED_REQUEST = 21;
+    ERROR_TIMEOUT = 25;
+    ERROR_GENERIC_RATE_LIMIT_EXCEEDED = 22;
+    ERROR_GPT_4_VISION_PREVIEW_RATE_LIMIT = 28;
+    ERROR_CUSTOM_MESSAGE = 29;
+    ERROR_OUTDATED_CLIENT = 30;
+    ERROR_CLAUDE_IMAGE_TOO_LARGE = 31;
+    ERROR_FILE_NOT_FOUND = 33;
+    ERROR_API_KEY_RATE_LIMIT = 34;
+    ERROR_DEBOUNCED = 35;
+    ERROR_BAD_REQUEST = 36;
+    ERROR_REPOSITORY_SERVICE_REPOSITORY_IS_NOT_INITIALIZED = 37;
+    ERROR_UNAUTHORIZED = 38;
+    ERROR_CONVERSATION_TOO_LONG = 43;
+    ERROR_USAGE_PRICING_REQUIRED = 44;
+    ERROR_USAGE_PRICING_REQUIRED_CHANGEABLE = 45;
+    ERROR_GITHUB_NO_USER_CREDENTIALS = 46;
+    ERROR_GITHUB_USER_NO_ACCESS = 47;
+    ERROR_GITHUB_APP_NO_ACCESS = 48;
+    ERROR_GITHUB_MULTIPLE_OWNERS = 49;
+    ERROR_RATE_LIMITED = 50;
+    ERROR_RATE_LIMITED_CHANGEABLE = 51;
+    ERROR_CUSTOM = 52;
+    ERROR_HOOKS_BLOCKED = 53;
+    ERROR_SUSPICIOUS_USAGE_BLOCKED = 54;
+    ERROR_EXTENSION_HOST_TIMEOUT = 55;
+    ERROR_NETWORK_ERROR = 56;
+    ERROR_PROVIDER_ERROR = 57;
+    ERROR_MODEL_BLOCKED = 58;
+    ERROR_INTERNAL = 59;
+    ERROR_MAX_MODE_REQUIRED = 60;
+    ERROR_MODEL_NO_LONGER_SUPPORTED = 61;
+    ERROR_PRICING_WARNING = 62;
+    ERROR_SLOW_POOL = 63;
+    ERROR_UNSUPPORTED_REGION = 64;
+    ERROR_ACCOUNT_CLOSED = 65;
+    ERROR_TENANT_RESTRICTION_VIOLATION = 66;
+  }
+
+  Error error = 1;
+  CustomErrorDetails details = 2;
+  optional bool is_expected = 3;
+}
+
+// Copied from: local:aiserver.v1.PlanChoice (var: Ckl)
+message PlanChoice {
+  string label = 1;
+  optional string sublabel = 2;
+  optional string description = 3;
+  string value = 4;
+}
+
+// Copied from: local:aiserver.v1.ReloadWindowAction (var: NTn)
+message ReloadWindowAction {
+}
+
+// Copied from: local:aiserver.v1.SwitchModelAction (var: Ikl)
+message SwitchModelAction {
+  // Copied from: local:aiserver.v1.SwitchModelAction.ModelParameterValue (var: xkl)
+  message ModelParameterValue {
+    string id = 1;
+    string value = 2;
+  }
+
+  optional string suggested_model = 1;
+  repeated ModelParameterValue parameters = 2;
+  optional bool max_mode = 3;
+}
+
+// Copied from: local:aiserver.v1.UpgradeAction (var: Ekl)
+message UpgradeAction {
+  string membership_to_upgrade_to = 1;
+  optional bool try_immediate_upgrade = 2;
+  optional bool allow_trial = 3;
+  optional DashboardAction dashboard_action = 4;
+}
+
+// Copied from: local:aiserver.v1.UpgradeChoice (var: Tkl)
+message UpgradeChoice {
+}
+
+// Copied from: local:aiserver.v1.UrlAction (var: Rkl)
+message UrlAction {
+  string url = 1;
+}

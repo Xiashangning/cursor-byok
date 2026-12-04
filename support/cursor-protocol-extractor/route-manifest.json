@@ -1,0 +1,30 @@
+{
+  "clientVersion": "3.27.22",
+  "outputs": [
+    {
+      "package": "agent.v1",
+      "file": "agent_v1.proto",
+      "rewriteRoots": [
+        "agent.v1.AgentClientMessage"
+      ],
+      "allowlist": [
+        "agent.v1.AgentServerMessage"
+      ]
+    },
+    {
+      "package": "aiserver.v1",
+      "file": "aiserver_v1.proto",
+      "rewriteRoots": [
+        "aiserver.v1.BidiAppendRequest"
+      ],
+      "allowlist": [
+        "aiserver.v1.BidiAppendResponse",
+        "aiserver.v1.BidiPollRequest",
+        "aiserver.v1.BidiPollResponse",
+        "aiserver.v1.BidiRequestId",
+        "aiserver.v1.ErrorDetails",
+        "aiserver.v1.CustomErrorDetails"
+      ]
+    }
+  ]
+}

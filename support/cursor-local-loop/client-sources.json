@@ -1,0 +1,38 @@
+{
+  "clientVersion": "3.27.22",
+  "commit": "b1aa50cb6db84fd3e8c808259cb172ea73425c1f",
+  "sources": [
+    {
+      "target": "darwin-arm64",
+      "platform": "darwin",
+      "arch": "arm64",
+      "format": "dmg",
+      "url": "https://downloads.cursor.com/production/b1aa50cb6db84fd3e8c808259cb172ea73425c1f/darwin/arm64/Cursor-darwin-arm64.dmg",
+      "sha256": "fd9288d67f17d8510d19b9aa3daf8204c636377f3748273bc0fbdd38d6919580"
+    },
+    {
+      "target": "darwin-x64",
+      "platform": "darwin",
+      "arch": "x64",
+      "format": "dmg",
+      "url": "https://downloads.cursor.com/production/b1aa50cb6db84fd3e8c808259cb172ea73425c1f/darwin/x64/Cursor-darwin-x64.dmg",
+      "sha256": "03ccd2a6caaec695871a48e9ef8cefa023951f6e344672d92e86d6a2f27825b4"
+    },
+    {
+      "target": "linux-x64",
+      "platform": "linux",
+      "arch": "x64",
+      "format": "appimage",
+      "url": "https://downloads.cursor.com/production/b1aa50cb6db84fd3e8c808259cb172ea73425c1f/linux/x64/Cursor-3.27.22-x86_64.AppImage",
+      "sha256": "4db2fe35ae192301dd5b342379d0a041abdbdd6d9029efe083008cfdaa02f80e"
+    },
+    {
+      "target": "linux-arm64",
+      "platform": "linux",
+      "arch": "arm64",
+      "format": "appimage",
+      "url": "https://downloads.cursor.com/production/b1aa50cb6db84fd3e8c808259cb172ea73425c1f/linux/arm64/Cursor-3.27.22-aarch64.AppImage",
+      "sha256": "19551c1d3fc4c92beace296b415815ca787516d5b5a26ac408588aaeffe69914"
+    }
+  ]
+}
