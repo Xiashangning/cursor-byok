@@ -32,19 +32,15 @@ jobs:
         include:
           - os: macos-15
             asset: darwin-arm64
-            target: aarch64-apple-darwin
             format: dmg
           - os: macos-15-intel
             asset: darwin-x64
-            target: x86_64-apple-darwin
             format: dmg
           - os: ubuntu-22.04
             asset: linux-x64
-            target: x86_64-unknown-linux-gnu
             format: appimage
           - os: ubuntu-22.04-arm
             asset: linux-arm64
-            target: aarch64-unknown-linux-gnu
             format: appimage
     steps:
       - uses: actions/checkout@v4
@@ -111,18 +107,15 @@ jobs:
         env:
           FORMAT: ${{ matrix.format }}
 
-      - name: Extract the real 3.27.22 local loop
-        run: node support/cursor-local-loop/extract.mjs --app "$CURSOR_APP" --target "${{ matrix.asset }}"
-
-      - name: Detach the Cursor image
-        if: matrix.format == 'dmg'
-        run: hdiutil detach "$RUNNER_TEMP/cursor-mount"
+      - name: Build and verify the target artifact
+        run: node apps/desktop/scripts/package-desktop.mjs --app "$CURSOR_APP"
 
       - name: Verify the extracted runtime and native module
         run: node support/cursor-local-loop/verify.cjs
 
-      - name: Build and verify the target artifact
-        run: node apps/desktop/scripts/package-desktop.mjs --target "${{ matrix.target }}"
+      - name: Detach the Cursor image
+        if: matrix.format == 'dmg'
+        run: hdiutil detach "$RUNNER_TEMP/cursor-mount"
 
       - name: Upload the target artifact
         uses: actions/upload-artifact@v4

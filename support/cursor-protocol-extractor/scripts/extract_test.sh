@@ -82,7 +82,8 @@ new_case() {
     "$CASE_DIR/protocols/cursor" \
     "$CASE_DIR/server/proto" \
     "$CASE_DIR/bin"
-  sed "s|^INSTALLED_CURSOR_DEFAULT=.*|INSTALLED_CURSOR_DEFAULT=\"$CASE_DEFAULT_APP\"|" \
+  sed -e "s|^DEFAULT_APP_MACOS=.*|DEFAULT_APP_MACOS=\"$CASE_DEFAULT_APP\"|" \
+    -e "s|^DEFAULT_APP_LINUX=.*|DEFAULT_APP_LINUX=\"$CASE_DEFAULT_APP\"|" \
     "$EXTRACT_SH" > "$CASE_DIR/support/cursor-protocol-extractor/scripts/extract.sh"
   printf 'OLD SNAPSHOT\n' > "$CASE_DIR/protocols/cursor/agent_v1.proto"
   printf 'OLD INTERNAL\n' > "$CASE_DIR/server/proto/localmock_agent.proto"
@@ -91,7 +92,8 @@ new_case() {
   TEST_INTERNAL="$CASE_DIR/server/proto"
   SAFE_OUTPUT="$CASE_DIR/full-extraction"
   TEST_LOG="$CASE_DIR/go.log"
-  if ! grep -Fq "INSTALLED_CURSOR_DEFAULT=\"$CASE_DEFAULT_APP\"" "$TEST_SCRIPT"; then
+  if ! grep -Fq "DEFAULT_APP_MACOS=\"$CASE_DEFAULT_APP\"" "$TEST_SCRIPT" \
+    || ! grep -Fq "DEFAULT_APP_LINUX=\"$CASE_DEFAULT_APP\"" "$TEST_SCRIPT"; then
     echo "harness: failed to inject fixture default input into extract.sh" >&2
     exit 1
   fi

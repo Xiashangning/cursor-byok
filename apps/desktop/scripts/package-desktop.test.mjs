@@ -78,88 +78,47 @@ test("passes the bundle and both platform configs to Tauri without a duplicate t
   ]);
 });
 
-test("package-desktop accepts only --target and never swallows Tauri flags", () => {
-  assert.deepEqual(parseArguments(["--target", "x86_64-apple-darwin"]), {
-    target: "x86_64-apple-darwin",
-  });
-  assert.deepEqual(parseArguments(["--target=x86_64-apple-darwin"]), {
-    target: "x86_64-apple-darwin",
-  });
+test("package-desktop accepts an optional Cursor app and rejects --target", () => {
+  assert.deepEqual(parseArguments([]), { app: null });
+  assert.deepEqual(parseArguments(["--app", "/opt/Cursor"]), { app: "/opt/Cursor" });
+  assert.deepEqual(parseArguments(["--app=/opt/Cursor"]), { app: "/opt/Cursor" });
+  assert.throws(
+    () => parseArguments(["--target", "x86_64-apple-darwin"]),
+    /always targets the host architecture/,
+  );
+  assert.throws(
+    () => parseArguments(["--target=x86_64-apple-darwin"]),
+    /always targets the host architecture/,
+  );
+  assert.throws(() => parseArguments(["--app"]), /--app requires a value/);
   assert.throws(() => parseArguments(["--debug"]), /use npm run tauri:build/);
   assert.throws(() => parseArguments(["--no-bundle"]), /use npm run tauri:build/);
   assert.throws(() => parseArguments(["--unknown"]), /unsupported package-desktop argument/);
-  assert.throws(() => parseArguments(["--target"]), /requires a value/);
 });
 
-test("an explicit target must equal the host triple", () => {
+test("the packaging entry always uses the host triple", () => {
   const host = "aarch64-apple-darwin";
-  assert.equal(
-    resolveTarget({ target: null, platform: "darwin", hostTriple: host }).triple,
-    host,
-  );
-  assert.equal(
-    resolveTarget({ target: host, platform: "darwin", hostTriple: host }).triple,
-    host,
-  );
+  assert.equal(resolveTarget({ platform: "darwin", hostTriple: host }).triple, host);
   assert.throws(
-    () => resolveTarget({ target: "x86_64-apple-darwin", platform: "darwin", hostTriple: host }),
-    /cannot package x86_64-apple-darwin on aarch64-apple-darwin: only the host target is supported/,
-  );
-  assert.throws(
-    () => resolveTarget({ target: "aarch64-pc-windows-msvc", platform: "darwin", hostTriple: host }),
+    () => resolveTarget({ platform: "darwin", hostTriple: "aarch64-pc-windows-msvc" }),
     /unsupported desktop target/,
   );
   assert.throws(
-    () =>
-      resolveTarget({
-        target: "aarch64-unknown-linux-gnu",
-        platform: "darwin",
-        hostTriple: host,
-      }),
-    /macOS cannot build aarch64-unknown-linux-gnu/,
+    () => resolveTarget({ platform: "win32", hostTriple: host }),
+    /only supported on macOS and Linux/,
+  );
+  assert.throws(
+    () => packageDesktop({ platform: "darwin", hostTriple: "aarch64-pc-windows-msvc" }),
+    /unsupported desktop target/,
   );
 });
 
-test("the package entry rejects a bad explicit target before staging", () => {
-  for (const { platform, hostTriple, crossTarget } of [
-    {
-      platform: "darwin",
-      hostTriple: "aarch64-apple-darwin",
-      crossTarget: "x86_64-apple-darwin",
-    },
-    {
-      platform: "linux",
-      hostTriple: "aarch64-unknown-linux-gnu",
-      crossTarget: "x86_64-unknown-linux-gnu",
-    },
-  ]) {
-    assert.throws(
-      () =>
-        packageDesktop({
-          ...parseArguments(["--target", "aarch64-pc-windows-msvc"]),
-          platform,
-          hostTriple,
-        }),
-      /unsupported desktop target/,
-    );
-    assert.throws(
-      () =>
-        packageDesktop({
-          ...parseArguments(["--target", crossTarget]),
-          platform,
-          hostTriple,
-        }),
-      /only the host target is supported/,
-    );
-  }
-});
-
-test("every asset command carries the resolved target triple and Tauri uses the host target", () => {
+test("every asset command carries the host triple and Tauri uses it too", () => {
   for (const [platform, triple] of [
     ["darwin", "aarch64-apple-darwin"],
     ["linux", "x86_64-unknown-linux-gnu"],
   ]) {
-    const plan = resolveTarget({ target: triple, platform, hostTriple: triple });
+    const plan = resolveTarget({ platform, hostTriple: triple });
     const commands = assetCommands(plan);
     assert.deepEqual(
       commands.map((command) => command.script),

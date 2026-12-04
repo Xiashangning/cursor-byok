@@ -11,7 +11,10 @@ import * as subagentsPatch from "./patches/subagents.mjs";
 import * as noCursorGuidePatch from "./patches/no_cursor_guide.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_APP = "/Applications/Cursor.app";
+const DEFAULT_APPS = {
+  darwin: "/Applications/Cursor.app",
+  linux: "/usr/share/cursor",
+};
 const DEFAULT_OUT = path.join(HERE, "generated");
 const EXPECTED_VERSION = "3.27.22";
 const BUNDLE_RELATIVE = "extensions/cursor-agent-host/dist/agent-host-daemon/dist/bin/daemon.cjs";
@@ -43,7 +46,6 @@ const TARGETS = {
   "linux:x64": "linux-x64",
   "linux:arm64": "linux-arm64",
 };
-const VALID_TARGETS = new Set(Object.values(TARGETS));
 const TOP_LEVEL = new Set([
   "createManagedLocalAgentClient",
   "AnysphereAgent",
@@ -358,27 +360,29 @@ export function resolveTarget(platform, arch) {
   return target;
 }
 
+// The packaging host is the extraction target; the input is the installed app.
+export function defaultApp(platform = process.platform) {
+  const app = DEFAULT_APPS[platform];
+  if (!app) throw new Error(`unsupported extraction host: ${platform}`);
+  return app;
+}
+
 export function parseArgs(argv) {
   const options = {
-    app: process.env.CURSOR_APP || DEFAULT_APP,
+    app: process.env.CURSOR_APP || defaultApp(),
     out: DEFAULT_OUT,
     check: false,
     expectedVersion: EXPECTED_VERSION,
-    target: resolveTarget(process.platform, process.arch),
   };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--check") options.check = true;
-    else if (argument === "--app" || argument === "--out" || argument === "--expect-version" || argument === "--target") {
+    else if (argument === "--app" || argument === "--out" || argument === "--expect-version") {
       const value = argv[++index];
       if (!value) throw new Error(`${argument} requires a value`);
       if (argument === "--app") options.app = path.resolve(value);
       else if (argument === "--out") options.out = path.resolve(value);
-      else if (argument === "--expect-version") options.expectedVersion = value;
-      else {
-        options.target = value;
-        if (!VALID_TARGETS.has(value)) throw new Error(`unsupported target: ${value}`);
-      }
+      else options.expectedVersion = value;
     } else if (argument === "--help" || argument === "-h") options.help = true;
     else throw new Error(`unknown argument: ${argument}`);
   }
@@ -386,12 +390,7 @@ export function parseArgs(argv) {
 }
 
 function desiredFiles(options) {
-  const hostTarget = resolveTarget(process.platform, process.arch);
-  if (options.target !== hostTarget) {
-    throw new Error(
-      `cross-target extraction is not supported: requested ${options.target}, host is ${hostTarget}`,
-    );
-  }
+  const target = resolveTarget(process.platform, process.arch);
   const source = resolveSource(options.app, options.expectedVersion);
   const bundle = fs.readFileSync(source.bundlePath, "utf8");
   const captures = auditCaptures(bundle);
@@ -419,7 +418,7 @@ function desiredFiles(options) {
     formatVersion: 2,
     clientVersion: source.packageData.version,
     clientDistro: source.packageData.distro || null,
-    target: options.target,
+    target,
     sourceLayout: source.sourceLayout,
     bundle: { path: BUNDLE_RELATIVE, sha256: sha256(bundle) },
     extractor: { path: "extract.mjs", sha256: sha256(fs.readFileSync(path.join(HERE, "extract.mjs"))) },
@@ -512,7 +511,7 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
     console.log(
-      `Usage: node extract.mjs [--app ${DEFAULT_APP}] [--out generated] [--expect-version ${EXPECTED_VERSION}] [--target ${options.target}] [--check]`,
+      `Usage: node extract.mjs [--app <Cursor install>] [--out generated] [--expect-version ${EXPECTED_VERSION}] [--check]`,
     );
     return;
   }

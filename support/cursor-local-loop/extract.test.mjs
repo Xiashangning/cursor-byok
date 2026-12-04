@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import {
   CAPTURE,
   createRuntimeSource,
+  defaultApp,
   findAnchor,
   initializerScope,
   resolveSource,
@@ -205,21 +206,11 @@ test("stops advertising the Cursor Guide subagent type at every call site", () =
   assert.throws(() => noCursorGuidePatch.apply(`${source}\n${source}`), /found 6/);
 });
 
-test("rejects a target that does not match the host", () => {
-  assert.throws(() => parseArgs(["--target", "bogus-target"]), /unsupported target/);
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "local-loop-target-"));
-  const appDir = path.join(root, "Contents/Resources/app");
-  fs.mkdirSync(path.join(appDir, "extensions/cursor-agent-host/dist/agent-host-daemon/dist/bin"), { recursive: true });
-  fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ version: "3.27.22" }));
-  fs.writeFileSync(path.join(appDir, "extensions/cursor-agent-host/dist/agent-host-daemon/dist/bin/daemon.cjs"), "");
-  try {
-    assert.throws(
-      () => extract({ app: root, out: path.join(root, "out"), target: "linux-x64", check: true, expectedVersion: "3.27.22" }),
-      /cross-target extraction is not supported/,
-    );
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test("defaults the extraction input to the installed Cursor for the host", () => {
+  assert.equal(defaultApp("darwin"), "/Applications/Cursor.app");
+  assert.equal(defaultApp("linux"), "/usr/share/cursor");
+  assert.throws(() => defaultApp("win32"), /unsupported extraction host/);
+  assert.throws(() => parseArgs(["--target", "linux-x64"]), /unknown argument: --target/);
 });
 
 test("fails extraction before writing when the bundle shape drifts", () => {
@@ -241,7 +232,6 @@ test("fails extraction before writing when the bundle shape drifts", () => {
           app: root,
           out,
           check: false,
-          target: resolveTarget(process.platform, process.arch),
           expectedVersion: "3.27.22",
         }),
       /initializer not found/,
@@ -267,7 +257,6 @@ test("fails extraction in the anchor audit without writing generated files", () 
           app: root,
           out,
           check: false,
-          target: resolveTarget(process.platform, process.arch),
           expectedVersion: "3.27.22",
         }),
       /source anchor is missing for AgentClientHostAdapter/,

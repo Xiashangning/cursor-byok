@@ -418,6 +418,9 @@ function tarFlags(member) {
 }
 
 function extractDeb({ artifact, temporary, run }) {
+  // `ar p` writes a whole member. data.tar.* is nearly the artifact size, so
+  // the default 1 MiB child-process buffer is far too small for a real deb.
+  const memberBuffer = statSync(artifact).size + 1024 * 1024;
   const members = run("ar", ["t", artifact], { encoding: "utf8" })
     .split("\n")
     .map((line) => line.trim())
@@ -429,14 +432,14 @@ function extractDeb({ artifact, temporary, run }) {
   const controlDir = join(temporary, "control");
   mkdirSync(controlDir, { recursive: true });
   const controlArchive = join(temporary, "control.tar");
-  writeFileSync(controlArchive, run("ar", ["p", artifact, controlMember]));
+  writeFileSync(controlArchive, run("ar", ["p", artifact, controlMember], { maxBuffer: memberBuffer }));
   run("tar", [...tarFlags(controlMember), controlArchive, "-C", controlDir]);
   const controlPath = walk(controlDir).find((path) => path === "control" || path.endsWith("/control"));
   expect(controlPath, "deb control archive has no control file");
   const control = parseControl(readFileSync(join(controlDir, controlPath), "utf8"), controlPath);
 
   const dataArchive = join(temporary, "data.tar");
-  writeFileSync(dataArchive, run("ar", ["p", artifact, dataMember]));
+  writeFileSync(dataArchive, run("ar", ["p", artifact, dataMember], { maxBuffer: memberBuffer }));
   run("tar", [...tarFlags(dataMember), dataArchive, "-C", temporary]);
   const files = walk(temporary).filter((path) => path !== "data.tar" && path !== "control.tar");
   const manifests = files.filter((path) => path.endsWith("local-loop/generated/manifest.json"));

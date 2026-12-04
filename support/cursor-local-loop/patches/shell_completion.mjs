@@ -279,7 +279,7 @@ export function apply(source) {
   insert("suppressStdinLogging:args.suppressStdinLogging", "suppressStdinLogging:true");
   const managedFlags = "longRunningJobs:true,nalLoopDetection:true,outputNotificationLimit:1e3,";
   insert(managedFlags, managedFlags.replace("outputNotificationLimit:1e3", "outputNotificationLimit:100"));
-  const before = "const readPathsBefore=new Set(stateHandler.readPaths);const{hasToolCall,responseMessages";
+  const before = "const readPathsBefore=new Set(stateHandler.readPaths);const{";
   insert(before, "const shellStepOffset=turn.steps.length;" + before);
   const end = "if(!hasEnded){this.responseComparisonCandidate=void 0}";
   insert(end, "if(!hasEnded&&hasToolCall&&!hasQueuedUserTurn&&!ctx.signal.aborted){turn=await deliverFinishedShells(ctx,pendingShells,turn.steps.slice(shellStepOffset),turn,stateHandler,rootPromptExecutor,requestContext,currentMcpTools,this,onStateUpdate)}" + end);

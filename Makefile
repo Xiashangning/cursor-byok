@@ -14,7 +14,8 @@ NODE_BIN := $(shell if [ -x "$(PRODUCT_NODE)" ] && "$(PRODUCT_NODE)" --version 2
 ifneq ($(NODE_BIN),)
 export BYOK_NODE := $(NODE_BIN)
 endif
-CURSOR_APP ?= /Applications/Cursor.app
+CURSOR_APP ?= $(if $(filter Darwin,$(shell uname -s)),/Applications/Cursor.app,/usr/share/cursor)
+export CURSOR_APP
 PACKAGING_TESTS := \
 	$(DESKTOP_DIR)/scripts/fetch-node.test.mjs \
 	$(DESKTOP_DIR)/scripts/fetch-local-loop-assets.test.mjs \
@@ -62,7 +63,7 @@ check-protocol:
 	cargo test -p cursor-server --all-features --test build_wire -- --test-threads=1
 
 check-local-loop: check-node-runtime
-	@test -d "$(CURSOR_APP)" || { echo "missing Cursor 3.27.22 app: $(CURSOR_APP)" >&2; exit 1; }
+	@test -d "$(CURSOR_APP)" || { echo "missing Cursor 3.27.22 app: $(CURSOR_APP) (override with CURSOR_APP=...)" >&2; exit 1; }
 	CURSOR_APP="$(CURSOR_APP)" npm --prefix $(LOCAL_LOOP_DIR) test
 	@for test in $(LOCAL_LOOP_DIR)/bridge/tests/*.test.mjs; do $(NODE_BIN) --test "$$test" || exit $$?; done
 
@@ -90,9 +91,10 @@ build-web:
 build-server:
 	cargo build --release --package cursor-server --bin cursor-server
 
-# Stages the pinned Deno/Node runtimes and the extracted local-loop module,
-# then re-verifies every manifest/file hash before a packaged build.
+# Extracts the installed Cursor local loop (override with CURSOR_APP=...),
+# stages the pinned Deno/Node runtimes, then re-verifies every manifest/file hash.
 build-local-loop:
+	node support/cursor-local-loop/extract.mjs
 	node $(DESKTOP_DIR)/scripts/fetch-deno.mjs
 	node $(DESKTOP_DIR)/scripts/fetch-node.mjs
 	node $(DESKTOP_DIR)/scripts/fetch-local-loop-assets.mjs

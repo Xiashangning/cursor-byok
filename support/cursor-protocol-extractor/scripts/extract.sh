@@ -5,7 +5,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 REPOSITORY_DIR="$(cd "$PROJECT_DIR/../.." && pwd -P)"
-INSTALLED_CURSOR_DEFAULT="/Applications/Cursor.app"
+DEFAULT_APP_MACOS="/Applications/Cursor.app"
+DEFAULT_APP_LINUX="/usr/share/cursor"
+case "${OSTYPE:-}" in
+  darwin*) INSTALLED_CURSOR_DEFAULT="$DEFAULT_APP_MACOS" ;;
+  linux*) INSTALLED_CURSOR_DEFAULT="$DEFAULT_APP_LINUX" ;;
+  *)
+    echo "Unsupported host for default Cursor discovery: ${OSTYPE:-unknown}" >&2
+    echo "Pass the extraction input explicitly: $0 /path/to/Cursor [output-dir]" >&2
+    exit 1
+    ;;
+esac
 INPUT_DEFAULT="$INSTALLED_CURSOR_DEFAULT"
 EXPECTED_CURSOR_VERSION="3.27.22"
 # 本地运行链路的 daemon bundle;缺少它就不是可提取的 3.27 local-loop 客户端。

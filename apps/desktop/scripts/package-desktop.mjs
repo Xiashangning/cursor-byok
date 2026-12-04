@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Builds one desktop target end to end: staged runtimes/assets, Tauri bundle,
-// and the release artifact shape (unsigned .app.zip on macOS, .deb on Linux).
+// Builds the host desktop target end to end: extract the installed Cursor
+// local loop (optional --app), stage runtimes/assets, Tauri bundle, and the
+// release artifact shape (unsigned .app.zip on macOS, .deb on Linux).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -69,25 +70,21 @@ export function hostTriple() {
   return host;
 }
 
-// Resolves an explicit --target or the host triple. An explicit target must be
-// one of the four supported triples and must equal the host: asset staging and
-// the Tauri build run on the target machine only.
-export function resolveTarget({
-  target = null,
-  platform = process.platform,
-  hostTriple: host = hostTriple(),
-} = {}) {
-  const requested = target ?? host;
-  const plan = planBuild(requested, platform);
-  expect(
-    requested === host,
-    `cannot package ${requested} on ${host}: only the host target is supported`,
-  );
-  return plan;
+// Packaging always builds the host triple; there is no cross-target input.
+export function resolveTarget({ platform = process.platform, hostTriple: host = hostTriple() } = {}) {
+  return planBuild(host, platform);
 }
 
-// Every asset command receives the resolved plan triple; the package entry
-// never falls back to the host after a target was requested.
+// Regenerates support/cursor-local-loop/generated from the installed Cursor.
+// An explicit app path wins; otherwise extract.mjs picks the OS default.
+export function extractLocalLoop(app = null) {
+  const args = [join(REPO, "support/cursor-local-loop/extract.mjs")];
+  if (app) args.push("--app", resolve(app));
+  run(process.execPath, args, { cwd: REPO });
+}
+
+// Every asset command receives the resolved host triple so staging and the
+// Tauri build always agree.
 export function assetCommands(plan) {
   return [
     { script: "fetch-deno.mjs", args: ["--target", plan.triple] },
@@ -118,11 +115,13 @@ function singleArtifact(directory, extension) {
 }
 
 export function packageDesktop({
-  target = null,
+  app = null,
   platform = process.platform,
   hostTriple: host = hostTriple(),
 } = {}) {
-  const plan = resolveTarget({ target, platform, hostTriple: host });
+  const plan = resolveTarget({ platform, hostTriple: host });
+
+  extractLocalLoop(app);
 
   for (const command of assetCommands(plan)) {
     nodeScript(command.script, command.args);
@@ -154,30 +153,35 @@ export function packageDesktop({
 }
 
 export function parseArguments(args) {
-  let target = null;
+  let app = null;
   for (let index = 0; index < args.length; index += 1) {
     const value = args[index];
     if (value === "--help" || value === "-h") continue;
-    if (value === "--target") {
-      target = args[++index];
-      if (!target) fail("--target requires a value");
+    if (value === "--app") {
+      app = args[++index];
+      if (!app) fail("--app requires a value");
       continue;
     }
-    if (value.startsWith("--target=")) {
-      target = value.slice("--target=".length);
+    if (value.startsWith("--app=")) {
+      app = value.slice("--app=".length);
+      if (!app) fail("--app requires a value");
       continue;
+    }
+    if (value === "--target" || value.startsWith("--target=")) {
+      fail("--target is not supported: packaging always targets the host architecture");
     }
     if (value === "--debug" || value === "--no-bundle") {
       fail("use npm run tauri:build -- --debug --no-bundle for a raw Tauri build");
     }
     fail(`unsupported package-desktop argument: ${value}`);
   }
-  return { target };
+  return { app };
 }
 
 function main() {
   if (process.argv.includes("--help") || process.argv.includes("-h")) {
-    console.log("Usage: node package-desktop.mjs [--target <triple>]");
+    console.log("Usage: node package-desktop.mjs [--app <Cursor install>]");
+    console.log("The target is the host; --app defaults to the system Cursor install.");
     return;
   }
   const artifact = packageDesktop(parseArguments(process.argv.slice(2)));

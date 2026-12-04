@@ -272,7 +272,7 @@ EOF and malformed frames never masquerade as successful work.
 NODE="$(command -v node)"
 test "$("$NODE" --version | cut -d. -f1)" = "v26"
 "$NODE" support/cursor-local-loop/extract.mjs
-"$NODE" support/cursor-local-loop/extract.mjs --check --app /Applications/Cursor.app
+"$NODE" support/cursor-local-loop/extract.mjs --check
 "$NODE" support/cursor-local-loop/verify.cjs
 "$NODE" support/cursor-local-loop/scripts/check-test-files.mjs
 "$NODE" --test support/cursor-local-loop/extract.test.mjs \
@@ -283,19 +283,21 @@ test "$("$NODE" --version | cut -d. -f1)" = "v26"
 first on `PATH`, hard-fails on any other Node version, then reruns each bridge
 suite with the absolute product Node binary.
 
-The default input is `/Applications/Cursor.app`; the extractor also accepts an
-unpacked `resources/app`, an AppImage root containing
-`usr/share/cursor/resources/app`, or a `resources/app` directory. `--target`
-accepts only `darwin-arm64`, `darwin-x64`, `linux-x64` or `linux-arm64` and must
-match the extraction host.
+The default input is the system Cursor: `/Applications/Cursor.app` on macOS and
+`/usr/share/cursor` on Ubuntu. `--app` or `CURSOR_APP` selects another install.
+The extractor also accepts an unpacked `resources/app`, an AppImage root
+containing `usr/share/cursor/resources/app`, or a `resources/app` directory.
+The extraction target is always the host (`darwin-arm64`, `darwin-x64`,
+`linux-x64` or `linux-arm64`); there is no target architecture input.
 
 ## Packaging
 
-`apps/desktop/scripts/fetch-local-loop-assets.mjs` stages one target into
+`apps/desktop/scripts/package-desktop.mjs` extracts this module from the system
+Cursor (or `--app`/`CURSOR_APP`), then stages the host target into
 `apps/desktop/src-tauri/resources/local-loop` as `generated/`, `bridge/`,
-`patches/`, `index.cjs` and `packaging.json`. It checks client version, target,
-generated manifest, native architecture, every file hash, exact runtime/bridge
-allowlists, and Node/Deno pins and licenses. Every stage is rebuilt from the
+`patches/`, `index.cjs` and `packaging.json`. `fetch-local-loop-assets.mjs`
+checks client version, target, generated manifest, native architecture, every
+file hash, exact runtime/bridge allowlists, and Node/Deno pins and licenses. Every stage is rebuilt from the
 support sources and verified before and after the atomic swap; there is no cache
 path.
 

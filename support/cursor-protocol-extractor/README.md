@@ -41,7 +41,8 @@ support/cursor-protocol-extractor/
 
 ## 3. 输入布局与 3.27.22 守卫
 
-默认输入是 `/Applications/Cursor.app`，支持三种 JS 根布局：
+默认输入是系统安装的 Cursor：macOS `/Applications/Cursor.app`，Ubuntu
+`/usr/share/cursor`。显式 input 可指向 AppImage 解包根。支持三种 JS 根布局：
 
 | 布局 | JS 根 |
 | --- | --- |
@@ -49,8 +50,9 @@ support/cursor-protocol-extractor/
 | 解包安装目录 | `<root>/Resources/app` 或 `<root>/resources/app` |
 | AppImage 解包根 | `<root>/usr/share/cursor/resources/app` |
 
-只有默认输入执行守卫：`package.json` 的字符串 `version` 必须等于
-`EXPECTED_CURSOR_VERSION="3.27.22"`，且必须存在
+只有默认输入执行守卫：未显式传 input 时，默认从系统安装的 Cursor 提取——macOS
+`/Applications/Cursor.app`，Ubuntu `/usr/share/cursor`。`package.json` 的字符串
+`version` 必须等于 `EXPECTED_CURSOR_VERSION="3.27.22"`，且必须存在
 `extensions/cursor-agent-host/dist/agent-host-daemon/dist/bin/daemon.cjs`。
 显式传入的 input 跳过版本与 daemon 校验，也不会回退到默认目录。
 
@@ -134,7 +136,7 @@ bash scripts/verify_snapshot_test.sh
 
 ```bash
 bash support/cursor-protocol-extractor/scripts/extract.sh \
-  /Applications/Cursor.app /tmp/cursor-protocol-3.27
+  /path/to/Cursor /tmp/cursor-protocol-3.27
 bash support/cursor-protocol-extractor/scripts/prune.sh \
   /tmp/cursor-protocol-3.27 /tmp/cursor-protocol-pruned
 diff -r /tmp/cursor-protocol-pruned protocols/cursor

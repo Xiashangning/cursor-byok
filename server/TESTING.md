@@ -79,7 +79,7 @@ ProviderRouter 都是产品实现。该证据不是 Cursor Desktop UI 或真实�
 ```bash
 NODE="$(command -v node)"
 test "$("$NODE" --version | cut -d. -f1)" = "v26"
-"$NODE" support/cursor-local-loop/extract.mjs --check --app /Applications/Cursor.app
+"$NODE" support/cursor-local-loop/extract.mjs --check
 "$NODE" support/cursor-local-loop/verify.cjs
 "$NODE" support/cursor-local-loop/scripts/check-test-files.mjs
 "$NODE" --test support/cursor-local-loop/extract.test.mjs \
@@ -93,11 +93,12 @@ done
 否则使用同一系统运行时。逐文件执行用于防止通配符或空文件产生误导性的文件级成功，
 每个 bridge 文件必须有真实用例。
 
-从本机 Cursor 3.27.22 重新提取到独立临时目录，避免覆盖当前生成资产：
+从本机 Cursor 3.27.22 重新提取到独立临时目录，避免覆盖当前生成资产。默认输入为
+macOS `/Applications/Cursor.app`、Ubuntu `/usr/share/cursor`；`--app` 或
+`CURSOR_APP` 可覆盖：
 
 ```bash
 "$NODE" support/cursor-local-loop/extract.mjs \
-  --app /Applications/Cursor.app \
   --out "$(mktemp -d)/generated"
 ```
 
@@ -113,8 +114,11 @@ bash support/cursor-protocol-extractor/scripts/verify_snapshot.sh
 真实协议复现需要把完整提取、裁剪结果与 tracked 快照比较：
 
 ```bash
+# 默认输入: macOS /Applications/Cursor.app, Ubuntu /usr/share/cursor。
+bash support/cursor-protocol-extractor/scripts/extract.sh
+# 或显式指定输入与输出。
 bash support/cursor-protocol-extractor/scripts/extract.sh \
-  /Applications/Cursor.app /tmp/cursor-protocol-3.27-full
+  /path/to/Cursor /tmp/cursor-protocol-3.27-full
 bash support/cursor-protocol-extractor/scripts/prune.sh \
   /tmp/cursor-protocol-3.27-full /tmp/cursor-protocol-3.27-pruned
 diff -r /tmp/cursor-protocol-3.27-pruned protocols/cursor
@@ -158,12 +162,12 @@ cargo test --package cursor-byok-desktop
 make check-assets
 make build-local-loop
 "$PWD/apps/desktop/src-tauri/resources/node/cursor-byok-node" \
-  apps/desktop/scripts/fetch-local-loop-assets.mjs \
-  --target aarch64-apple-darwin --verify
-node apps/desktop/scripts/package-desktop.mjs --target aarch64-apple-darwin
+  apps/desktop/scripts/fetch-local-loop-assets.mjs --verify
+node apps/desktop/scripts/package-desktop.mjs
 ```
 
-打包入口只允许当前 host 对应的四目标之一；跨 host 在 staging 前失败。macOS 生成
+打包入口始终使用当前 host：triple 从 `rustc -vV` 读取，不接受目标架构参数；默认从
+系统 Cursor 提取 local loop，`--app` 或 `CURSOR_APP` 可指定其他安装。macOS 生成
 包含 unsigned `.app` 的 `.app.zip`，Linux 生成 `.deb`。staging、packaging 记录、
 release verifier 与 packaged supervisor 各自有明确边界，详见
 `apps/desktop/PACKAGING.md`。

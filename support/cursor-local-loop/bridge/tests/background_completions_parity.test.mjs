@@ -7,11 +7,21 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import vm from "node:vm";
 
+import { defaultApp, resolveSource } from "../../extract.mjs";
+
 const generatedPath = fileURLToPath(new URL("../../generated/runtime.cjs", import.meta.url));
 const extractedSource = readFileSync(generatedPath, "utf8");
 const manifest = JSON.parse(readFileSync(new URL("../../generated/manifest.json", import.meta.url)));
-const oraclePath = join(process.env.CURSOR_APP ?? "/Applications/Cursor.app", "Contents/Resources/app", manifest.bundle.path);
-const bundle = existsSync(oraclePath) ? readFileSync(oraclePath, "utf8") : undefined;
+let oraclePath;
+try {
+  oraclePath = join(
+    resolveSource(process.env.CURSOR_APP ?? defaultApp(), manifest.clientVersion).appDir,
+    manifest.bundle.path,
+  );
+} catch {
+  oraclePath = undefined;
+}
+const bundle = oraclePath && existsSync(oraclePath) ? readFileSync(oraclePath, "utf8") : undefined;
 if (bundle) assert.equal(createHash("sha256").update(bundle).digest("hex"), manifest.bundle.sha256);
 
 function loadNativeFormatter() {

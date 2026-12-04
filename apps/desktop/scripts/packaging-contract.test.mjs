@@ -18,12 +18,22 @@ const TARGETS = [
 ];
 
 test("CI and release cover exactly the four supported targets", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const release = read(".github/workflows/release.yml");
+  for (const [asset, triple] of TARGETS) {
+    assert.match(ci, new RegExp(asset), `ci.yml is missing ${asset}`);
+    assert.match(release, new RegExp(asset), `release.yml is missing ${asset}`);
+    assert.match(release, new RegExp(triple), `release.yml is missing ${triple}`);
+  }
+});
+
+test("packaging is host-only and extracts from the installed Cursor by default", () => {
+  const makefile = read("Makefile");
+  assert.match(makefile, /^CURSOR_APP \?= .*Darwin.*\/Applications\/Cursor\.app.*\/usr\/share\/cursor\)$/m);
+  assert.match(makefile, /^export CURSOR_APP$/m);
   for (const workflow of [".github/workflows/ci.yml", ".github/workflows/release.yml"]) {
-    const text = read(workflow);
-    for (const [asset, triple] of TARGETS) {
-      assert.match(text, new RegExp(asset), `${workflow} is missing ${asset}`);
-      assert.match(text, new RegExp(triple), `${workflow} is missing ${triple}`);
-    }
+    assert.doesNotMatch(read(workflow), /package-desktop\.mjs[^\n]*--target/);
+    assert.doesNotMatch(read(workflow), /extract\.mjs[^\n]*--target/);
   }
 });
 

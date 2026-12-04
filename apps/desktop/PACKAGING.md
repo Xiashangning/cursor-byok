@@ -18,6 +18,9 @@ Linux AppImages are downloaded only as the Cursor extraction source. The
 release workflow never uploads an AppImage. Windows, Docker, NSIS, and DMG are
 outside the supported surface.
 
+Packaging always runs on the target machine. The host triple is read from
+`rustc -vV`; callers never pass a target architecture.
+
 ## Pinned inputs
 
 - Cursor source: `support/cursor-local-loop/client-sources.json` fixes the
@@ -43,30 +46,36 @@ hand. `bridge/` is packaged as the exact 11 `.cjs` file allowlist;
 ## Build
 
 ```bash
-# Stage Deno, Node and the extracted local-loop module, then re-verify every hash.
+# Extract from the system Cursor (macOS /Applications/Cursor.app, Ubuntu
+# /usr/share/cursor), stage all runtimes, and verify every hash.
 make build-local-loop
 
-# Full target build: stages Deno/Node/local-loop, runs `tauri build`, creates
-# the release artifact, and verifies its contents. The target must be the host
-# triple; a different or unsupported target fails before any staging.
-node apps/desktop/scripts/package-desktop.mjs --target aarch64-apple-darwin
+# Full host build: extracts the local loop, stages Deno/Node/local-loop, runs
+# `tauri build`, creates the release artifact, and verifies its contents.
+# There is no target architecture input; the host triple is used.
+node apps/desktop/scripts/package-desktop.mjs
+
+# Same build from a specific Cursor install (CURSOR_APP also works).
+node apps/desktop/scripts/package-desktop.mjs --app /path/to/Cursor
 
 # Same build, signed with a personal Apple Development certificate from the
 # login keychain (name or SHA-1 from `security find-identity -v -p codesigning`).
 APPLE_SIGNING_IDENTITY="Apple Development: you@example.com (TEAMID1234)" \
-  node apps/desktop/scripts/package-desktop.mjs --target aarch64-apple-darwin
+  node apps/desktop/scripts/package-desktop.mjs
 ```
 
-`npm run tauri:build:package` is the packaging entry point for the host target.
-An explicit `--target` is used only when it equals the host triple; cross-host
-and unknown targets fail closed instead of falling back to the host. The Tauri
-build itself runs without `--target`, so host packaging reuses `target/release`
-instead of creating a duplicate `target/<triple>/release` tree. It selects
-`--bundles app` and explicitly merges `tauri.macos.conf.json` on macOS, or
-`--bundles deb` and `tauri.linux.conf.json` on Linux, after the shared
-`tauri.bundle.conf.json`. Raw `npm run tauri:build` stays a direct `tauri build`
-and forwards standard flags such as `--debug` and `--no-bundle`; it does not
-stage assets or create a release artifact. For a compile-only check use
+`npm run tauri:build:package` is the packaging entry point for the host. It
+extracts `support/cursor-local-loop/generated` from the installed Cursor by
+default; `--app <path>` or `CURSOR_APP=<path>` selects a different install.
+The defaults are macOS `/Applications/Cursor.app` and Ubuntu
+`/usr/share/cursor`. Packaging always builds the host triple, so the Tauri
+build shares `target/release` instead of creating a duplicate
+`target/<triple>/release` tree. It selects `--bundles app` and explicitly
+merges `tauri.macos.conf.json` on macOS, or `--bundles deb` and
+`tauri.linux.conf.json` on Linux, after the shared `tauri.bundle.conf.json`.
+Raw `npm run tauri:build` stays a direct `tauri build` and forwards standard
+flags such as `--debug` and `--no-bundle`; it does not stage assets or create a
+release artifact. For a compile-only check use
 `npm run tauri:build -- --debug --no-bundle`. The base configuration no longer
 sets `targets = "all"` and no longer lists an `.ico` icon.
 
@@ -172,10 +181,12 @@ final acceptance.
 
 ## Current verification boundary
 
-This project's implementation host is macOS arm64. The fixed packaging fixtures
-cover macOS and Linux archive shapes without running Tauri. macOS x64, Linux
-x64, Linux arm64, paid signing, notarization, and the four-runner release still
-require CI and final acceptance; fixture success is not target-build evidence.
+This project is developed on macOS arm64 and Ubuntu x64. The Ubuntu x64
+extraction, staging, `.deb` build, and artifact verification path has been
+exercised locally end to end. The fixed packaging fixtures cover macOS and Linux
+archive shapes without running Tauri. macOS x64, Linux arm64, paid signing,
+notarization, and the four-runner release still require CI and final acceptance;
+fixture success is not target-build evidence.
 Every final acceptance rebuild must restage, rebuild, and independently verify
 the target artifact from the frozen source. An older local artifact is not
 final combined release evidence.
