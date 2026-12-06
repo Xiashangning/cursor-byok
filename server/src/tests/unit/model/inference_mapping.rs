@@ -1240,7 +1240,7 @@ async fn unsupported_agent_mode_is_rejected_before_provider_dispatch() {
         frames: std::sync::Mutex::new(Vec::new()),
     });
     service
-        .handle_run_request_with_sink(&frame, sink.clone())
+        .handle_run_request(&frame, sink.clone(), Some(&Default::default()))
         .await
         .unwrap();
     assert_eq!(provider.streams.load(Ordering::SeqCst), 0);
@@ -1462,7 +1462,7 @@ async fn start_run(harness: &ServiceHarness, sink: &Arc<ServiceSink>) {
         .expect("decode run request");
     harness
         .service
-        .handle_run_request_with_sink(&frame, sink.clone())
+        .handle_run_request(&frame, sink.clone(), Some(&Default::default()))
         .await
         .unwrap();
 }

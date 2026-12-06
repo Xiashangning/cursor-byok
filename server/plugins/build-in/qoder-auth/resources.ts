@@ -26,7 +26,9 @@ const REFRESH_URL = "https://openapi.qoder.sh/api/v1/deviceToken/refresh";
 const USERINFO_URL = "https://openapi.qoder.sh/api/v1/userinfo";
 const STATUS_URL = "https://openapi.qoder.sh/api/v3/user/status";
 const QUOTA_USAGE_URL = "https://openapi.qoder.sh/api/v2/quota/usage";
-const ACCESS_REFRESH_SKEW_MS = 60 * 60 * 1000;
+const ACCESS_REFRESH_SKEW_MS = 10 * 60 * 1000;
+/** 相对过期时间超过 30 天(秒)视为上游直接给了毫秒。 */
+const RELATIVE_EXPIRY_MS_THRESHOLD = 30 * 24 * 60 * 60;
 const DEFAULT_COOLING_MS = 5 * 60 * 1000;
 export const EXPIRED_MESSAGE = "Qoder authorization expired; sign in again";
 
@@ -91,6 +93,17 @@ type CachedAccount = {
 const latestAccounts = new Map<string, CachedAccount>();
 const pendingRefreshes = new Map<string, Promise<AccountData | null>>();
 
+/**
+ * 相对过期时间归一为毫秒。Qoder 的 expires_in 可能是秒,也可能直接是毫秒
+ * (第三方抓包为 86400000 = 24 小时),用 30 天阈值区分。
+ */
+function relativeExpiryMs(value: unknown, nowMs: number): number | null {
+  const amount = number(value);
+  if (amount === null || amount <= 0) return null;
+  const millis = amount > RELATIVE_EXPIRY_MS_THRESHOLD ? amount : amount * 1000;
+  return nowMs + millis;
+}
+
 function expiryMs(
   absolute: unknown,
   relativeSeconds: unknown,
@@ -98,8 +111,7 @@ function expiryMs(
 ): number | null {
   const explicit = timestampMs(absolute);
   if (explicit !== null) return explicit;
-  const seconds = number(relativeSeconds);
-  return seconds !== null && seconds > 0 ? nowMs + seconds * 1000 : null;
+  return relativeExpiryMs(relativeSeconds, nowMs);
 }
 
 /** 归一下设备轮询与刷新令牌两套响应字段拼写。 */
@@ -257,7 +269,7 @@ export function latestAccountData(
   return rememberAccountData(resourceId, data);
 }
 
-/** 在官方客户端进入一小时到期窗口前刷新。 */
+/** 访问令牌是否已进入到期前 10 分钟(含已过期);过期时间未知时返回 false。 */
 export function accessTokenExpiring(
   data: AccountData,
   nowMs = Date.now(),
@@ -614,17 +626,18 @@ export async function refreshAccount(
   resource: ResourceSnapshot,
   context: PluginContext,
 ): Promise<ResourcePatch> {
-  const current = latestAccountData(resource.id, accountData(resource));
-  const refreshed = current.refreshToken === null
-    ? current
-    : await sharedRefreshAccessToken(
+  let data = latestAccountData(resource.id, accountData(resource));
+  // 后台每轮只读用户信息与额度;仅当访问令牌进入到期前 10 分钟或已过期时才轮换。
+  if (data.refreshToken !== null && accessTokenExpiring(data)) {
+    const refreshed = await sharedRefreshAccessToken(
       resource.id,
-      current,
+      data,
       context,
     );
-  if (!refreshed) return invalidPatch();
+    if (!refreshed) return invalidPatch();
+    data = refreshed;
+  }
 
-  let data = refreshed;
   try {
     const userInfo = await context.network.fetch(USERINFO_URL, {
       method: "GET",

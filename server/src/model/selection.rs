@@ -25,6 +25,14 @@ impl From<ModelVariantParts> for SelectionParameters {
 }
 
 impl SelectionParameters {
+    pub(crate) fn variant_parts(&self) -> Option<ModelVariantParts> {
+        Some(ModelVariantParts {
+            context: self.context.clone()?,
+            effort: self.reasoning.clone(),
+            fast: self.fast == Some(true),
+        })
+    }
+
     /// Applies the resolved selection over a model's configured defaults.
     /// Missing or unparsable saved values leave those defaults unchanged.
     pub fn apply_to(&self, model: &mut ModelSpec) {
@@ -74,6 +82,64 @@ impl ModelSelection {
             .map(Into::into)
             .unwrap_or_default();
         Self::Local { id, parameters }
+    }
+
+    pub(crate) fn from_submission<'a>(
+        directory: &ModelDirectory,
+        model_id: &str,
+        submitted: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> crate::Result<Self> {
+        let mut selection = match directory.resolve_exact(model_id) {
+            // An exact variant encodes a complete selection, including fast=false.
+            super::Resolution::Matched {
+                id,
+                parts: Some(parts),
+            } => {
+                return Ok(Self::Local {
+                    id,
+                    parameters: parts.into(),
+                })
+            }
+            super::Resolution::Matched { id, parts: None } => Self::matched(directory, id, None),
+            super::Resolution::NotFound => {
+                super::reject_unconfigured_local_model(model_id)?;
+                Self::Official {
+                    model: model_id.into(),
+                    parameters: Default::default(),
+                }
+            }
+            super::Resolution::Ambiguous { candidates } => {
+                return Err(crate::Error::Config(format!(
+                    "model '{model_id}' is ambiguous; use one of the model IDs: {}",
+                    candidates.join(", ")
+                )))
+            }
+        };
+        let parameters = selection.parameters_mut();
+        for (id, raw) in submitted {
+            let value = raw.trim();
+            if value.is_empty() {
+                continue;
+            }
+            match id {
+                "context" => parameters.context = Some(value.into()),
+                "effort" | "reasoning" => parameters.reasoning = Some(value.to_ascii_lowercase()),
+                "thinking" | "fast" => {
+                    let enabled = value.to_ascii_lowercase().parse::<bool>().map_err(|_| {
+                        crate::Error::Protocol(format!(
+                            "invalid Cursor boolean model parameter {id}={raw}"
+                        ))
+                    })?;
+                    if id == "fast" {
+                        parameters.fast = Some(enabled);
+                    } else if !enabled {
+                        parameters.reasoning = Some("none".into());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(selection)
     }
 
     pub fn id(&self) -> &str {

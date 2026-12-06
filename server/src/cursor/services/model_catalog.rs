@@ -338,11 +338,8 @@ pub async fn available_models(
     );
     let quota_summaries = plugin_quota_summaries(&registry, &plugin_models).await;
     let model_notes = plugin_model_notes(&registry, &plugin_models).await;
-    let mut available_models = models
-        .iter()
-        .flat_map(|model| with_variant_resolution_models(available_model(model)))
-        .collect::<Vec<_>>();
-    available_models.extend(plugin_models.iter().flat_map(|model| {
+    let mut available_models = models.iter().map(available_model).collect::<Vec<_>>();
+    available_models.extend(plugin_models.iter().map(|model| {
         let quota = quota_summaries
             .get(&format!("{}/{}", model.plugin_id, model.provider_id))
             .map(String::as_str);
@@ -353,7 +350,7 @@ pub async fn available_models(
                 &model.model_id,
             ))
             .map(String::as_str);
-        with_variant_resolution_models(available_plugin_model(model, quota, note))
+        available_plugin_model(model, quota, note)
     }));
     let local = AvailableModelsAddition {
         model_names: models
@@ -898,43 +895,6 @@ fn available_model_from(source: AvailableModelSource<'_>) -> AvailableModel {
     }
 }
 
-/// Cursor collapses AvailableModel.legacy_slugs to the base model and redirects
-/// unknown names to `default`. A hidden entry whose real name is the full
-/// variant slug keeps subagent dispatch intact; the visible base variant still
-/// owns the readable label used by both subagent surfaces.
-fn variant_resolution_models(model: &AvailableModel) -> Vec<AvailableModel> {
-    model
-        .variants
-        .iter()
-        .filter_map(|variant| {
-            let slug = variant.legacy_slug.clone()?;
-            let mut resolved = model.clone();
-            resolved.name = slug.clone();
-            resolved.server_model_name = Some(slug);
-            resolved.client_display_name = Some(variant.display_name.clone());
-            resolved.inputbox_short_model_name = Some(variant.display_name.clone());
-            resolved.supports_agent = Some(false);
-            resolved.supports_max_mode = Some(false);
-            resolved.supports_non_max_mode = Some(true);
-            resolved.parameter_definitions.clear();
-            resolved.variants.clear();
-            resolved.legacy_slugs.clear();
-            resolved.is_hidden = Some(true);
-            resolved.named_model_section_index = None;
-            resolved.visible_in_routed_model_view = Some(false);
-            resolved.model_picker_badges.clear();
-            Some(resolved)
-        })
-        .collect()
-}
-
-fn with_variant_resolution_models(model: AvailableModel) -> Vec<AvailableModel> {
-    let mut models = Vec::with_capacity(1 + model.variants.len());
-    models.extend(variant_resolution_models(&model));
-    models.insert(0, model);
-    models
-}
-
 fn available_model(model: &ModelConfig) -> AvailableModel {
     let axis = model.variant_axis();
     available_model_from(AvailableModelSource {
@@ -1142,22 +1102,23 @@ fn model_variant(
         && effort.map_or(default_effort.is_none(), |(effort, _)| {
             Some(effort.as_str()) == default_effort
         });
-    let mut parameter_values = vec![ModelParameterValue {
-        id: "context".into(),
-        value: context.into(),
-    }];
-    if let Some((effort, _)) = effort {
-        parameter_values.push(ModelParameterValue {
-            id: "reasoning".into(),
-            value: effort.clone(),
-        });
-    }
-    if supports_fast {
-        parameter_values.push(ModelParameterValue {
-            id: "fast".into(),
-            value: fast.to_string(),
-        });
-    }
+    let parts = crate::model::ModelVariantParts {
+        context: context.into(),
+        effort: effort.map(|(value, _)| value.clone()),
+        fast,
+    };
+    let parameter_values: Vec<_> = parts
+        .parameter_values(supports_fast)
+        .map(|(id, value)| ModelParameterValue {
+            id: id.into(),
+            value: value.into(),
+        })
+        .collect();
+    let representation = parameter_values
+        .iter()
+        .map(|p| format!("{}={}", p.id, p.value))
+        .collect::<Vec<_>>()
+        .join(",");
     ModelVariant {
         parameter_values,
         display_name: display_name.clone(),
@@ -1166,16 +1127,7 @@ fn model_variant(
         is_default_non_max_config: is_default.then_some(true),
         tooltip_data: Some(tooltip.clone()),
         display_name_outside_picker: Some(display_name),
-        variant_string_representation: Some(match (effort, supports_fast) {
-            (Some((effort, _)), true) => {
-                format!("{name}[context={context},reasoning={effort},fast={fast}]")
-            }
-            (Some((effort, _)), false) => {
-                format!("{name}[context={context},reasoning={effort}]")
-            }
-            (None, true) => format!("{name}[context={context},fast={fast}]"),
-            (None, false) => format!("{name}[context={context}]"),
-        }),
+        variant_string_representation: Some(format!("{name}[{representation}]")),
         legacy_slug: Some(format!(
             "{name}-{context}{}{}",
             effort

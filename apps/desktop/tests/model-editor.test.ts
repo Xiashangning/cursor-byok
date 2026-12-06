@@ -48,8 +48,6 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
         jsxs: (type: string, props: Record<string, any>) => ({ type, props }),
         Fragment: "Fragment",
       };
-      // Asset URLs are opaque here: no assertion reads the icon value.
-      if (id.startsWith("../assets/")) return id;
       // Reviewable leaf stubs: the assertions read these component names and
       // their props, never their rendered internals.
       const leaves: Record<string, Record<string, string>> = {
@@ -132,14 +130,11 @@ function onlyChild(node: Node): Node {
 async function fixture(initialDraft?: any) {
   const modelDefaults = await import("../src/shared/utils/modelDefaults.ts");
   const modelAxes = await import("../src/features/models/modelAxes.ts");
-  const presets = await load("shared/utils/modelPresets.ts", { "./modelDefaults": modelDefaults }, {});
   const modelTooltip = await import("../src/features/models/modelTooltip.ts");
   const mocks = {
     "../../shared/utils/modelDefaults": modelDefaults,
-    "../../shared/utils/modelPresets": presets,
     "./modelAxes": modelAxes,
     "./modelTooltip": modelTooltip,
-    "./CursorPresetChips": { CursorPresetChips: "CursorPresetChips" },
   };
   const h = editorHarness();
   const module = await load("features/models/CursorModelEditor.tsx", mocks, h.hooks);

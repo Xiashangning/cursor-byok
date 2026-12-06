@@ -459,6 +459,24 @@ pub struct ModelVariantParts {
     pub fast: bool,
 }
 
+impl ModelVariantParts {
+    pub(crate) fn parameter_values(
+        &self,
+        supports_fast: bool,
+    ) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("context", Some(self.context.as_str())),
+            ("reasoning", self.effort.as_deref()),
+            (
+                "fast",
+                supports_fast.then_some(if self.fast { "true" } else { "false" }),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(id, value)| value.map(|value| (id, value)))
+    }
+}
+
 /// 一个模型的变体轴。目录发布、slug 解析与 Task 工具默认值共用同一口径。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelVariantAxis {

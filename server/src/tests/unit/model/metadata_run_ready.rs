@@ -368,13 +368,16 @@ fn omitted_subagent_model_inherits_the_full_parent_variant() {
         .parent_requested_model_name;
     assert_eq!(parent_name, "byok-model-1m-high-fast");
 
-    // Task omitted `model`: Cursor uses parent_requested_model_name with no
-    // additional parameters as the child request. The server must recover all
-    // three parent axes from that exact string.
+    // Cursor uses the parent's slug when Task omits `model`. A stale saved
+    // preference alongside that slug must not change the inherited selection.
     let directory = crate::model::ModelDirectory::new(&[model], &[]).unwrap();
     let request = agent_pb::AgentRunRequest {
         requested_model: Some(agent_pb::RequestedModel {
             model_id: parent_name,
+            parameters: vec![agent_pb::requested_model::ModelParameterValue {
+                id: "fast".into(),
+                value: "false".into(),
+            }],
             ..Default::default()
         }),
         ..Default::default()

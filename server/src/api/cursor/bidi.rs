@@ -5,10 +5,7 @@ use prost::Message;
 use crate::{
     cursor::protocol::proto::{agent::v1 as agent, aiserver::v1 as ai},
     cursor::transport::TransportRegistry,
-    model::{
-        reject_unconfigured_local_model, ModelDirectory, ModelSelection, Resolution,
-        SelectionParameters,
-    },
+    model::{ModelDirectory, ModelSelection},
     Error, Result,
 };
 
@@ -31,23 +28,7 @@ pub struct DecodedAppend {
 
 impl DecodedAppend {
     pub fn model_id(&self) -> Option<&str> {
-        let agent::agent_client_message::Message::RunRequest(request) =
-            self.message.message.as_ref()?
-        else {
-            return None;
-        };
-        request
-            .requested_model
-            .as_ref()
-            .map(|model| model.model_id.as_str())
-            .filter(|model| !model.is_empty())
-            .or_else(|| {
-                request
-                    .model_details
-                    .as_ref()
-                    .map(|model| model.model_id.as_str())
-                    .filter(|model| !model.is_empty())
-            })
+        submitted_model(self.run_request()?).map(|(id, _)| id)
     }
 
     pub fn conversation_id(&self) -> Option<&str> {
@@ -179,98 +160,36 @@ impl ResolvedTarget {
     }
 }
 
-/// Applies the requested-model wire parameters to the resolved selection.
+fn submitted_model(
+    request: &agent::AgentRunRequest,
+) -> Option<(&str, &[agent::requested_model::ModelParameterValue])> {
+    if let Some(model) = request
+        .requested_model
+        .as_ref()
+        .filter(|m| !m.model_id.trim().is_empty())
+    {
+        return Some((&model.model_id, &model.parameters));
+    }
+    let details = request
+        .model_details
+        .as_ref()
+        .filter(|m| !m.model_id.trim().is_empty())?;
+    Some((&details.model_id, &[]))
+}
+
 pub fn requested_selection(
     directory: &ModelDirectory,
     request: &agent::AgentRunRequest,
 ) -> Result<Option<ModelSelection>> {
-    if let Some(model) = request.requested_model.as_ref() {
-        if !model.model_id.trim().is_empty() {
-            let mut selection = match directory.resolve_exact(&model.model_id) {
-                Resolution::Matched { id, parts } => ModelSelection::matched(directory, id, parts),
-                Resolution::NotFound => {
-                    reject_unconfigured_local_model(&model.model_id)?;
-                    ModelSelection::Official {
-                        model: model.model_id.clone(),
-                        parameters: SelectionParameters::default(),
-                    }
-                }
-                Resolution::Ambiguous { candidates } => {
-                    return Err(Error::Config(format!(
-                        "model '{}' is ambiguous; use one of the model IDs: {}",
-                        model.model_id,
-                        candidates.join(", ")
-                    )));
-                }
-            };
-            apply_requested_parameters(&mut selection, model)?;
-            return Ok(Some(selection));
-        }
-    }
-    if let Some(details) = request.model_details.as_ref() {
-        if !details.model_id.trim().is_empty() {
-            let selection = match directory.resolve_exact(&details.model_id) {
-                Resolution::Matched { id, parts } => ModelSelection::matched(directory, id, parts),
-                Resolution::NotFound => {
-                    reject_unconfigured_local_model(&details.model_id)?;
-                    ModelSelection::Official {
-                        model: details.model_id.clone(),
-                        parameters: SelectionParameters::default(),
-                    }
-                }
-                Resolution::Ambiguous { candidates } => {
-                    return Err(Error::Config(format!(
-                        "model '{}' is ambiguous; use one of the model IDs: {}",
-                        details.model_id,
-                        candidates.join(", ")
-                    )));
-                }
-            };
-            return Ok(Some(selection));
-        }
-    }
-    Ok(None)
-}
-
-fn apply_requested_parameters(
-    selection: &mut ModelSelection,
-    model: &agent::RequestedModel,
-) -> Result<()> {
-    let parameters = selection.parameters_mut();
-    for parameter in &model.parameters {
-        let value = parameter.value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        match parameter.id.as_str() {
-            "context" => parameters.context = Some(parameter.value.clone()),
-            "effort" | "reasoning" => parameters.reasoning = Some(value.to_ascii_lowercase()),
-            "thinking" => {
-                if value.eq_ignore_ascii_case("false") {
-                    parameters.reasoning = Some("none".into());
-                } else if !value.eq_ignore_ascii_case("true") {
-                    return Err(Error::Protocol(format!(
-                        "invalid Cursor boolean model parameter {}={}",
-                        parameter.id, parameter.value
-                    )));
-                }
-            }
-            "fast" => {
-                parameters.fast = Some(match value.to_ascii_lowercase().as_str() {
-                    "true" => true,
-                    "false" => false,
-                    _ => {
-                        return Err(Error::Protocol(format!(
-                            "invalid Cursor boolean model parameter {}={}",
-                            parameter.id, parameter.value
-                        )));
-                    }
-                });
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+    let Some((model_id, submitted)) = submitted_model(request) else {
+        return Ok(None);
+    };
+    ModelSelection::from_submission(
+        directory,
+        model_id,
+        submitted.iter().map(|p| (p.id.as_str(), p.value.as_str())),
+    )
+    .map(Some)
 }
 
 async fn requested_target(

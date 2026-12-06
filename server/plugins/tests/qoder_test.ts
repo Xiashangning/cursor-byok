@@ -321,7 +321,7 @@ Deno.test("latestAccountData 在同资源换凭证或账号时丢弃旧缓存", 
   }
 });
 
-Deno.test("access-only 账号后台刷新不轮换也不失效,凭证拒绝与 refresh 过期语义不变", async () => {
+Deno.test("access-only 账号后台刷新不轮换,凭证拒绝标记失效", async () => {
   const calls: string[] = [];
   const patch = await refreshAccount(
     qoderSnapshot(
@@ -370,25 +370,62 @@ Deno.test("access-only 账号后台刷新不轮换也不失效,凭证拒绝与 r
     status: "invalid",
     message: "Qoder authorization expired; sign in again",
   });
+});
 
-  let expiredCalls = 0;
-  const expired = await refreshAccount(
+Deno.test("refreshAccount 未临期不轮换令牌,仍刷新用户信息与额度", async () => {
+  const calls: string[] = [];
+  const patch = await refreshAccount(
     qoderSnapshot(
-      account({ refresh_token_expires_at_ms: Date.now() - 1 }),
-      "qoder-refresh-expired",
+      account({ access_expires_at_ms: Date.now() + 30 * 60 * 1000 }),
+      "qoder-refresh-not-expiring",
     ),
     context({
-      fetch: () => {
-        expiredCalls += 1;
-        return response({});
+      fetch: (url, init) => {
+        calls.push(url);
+        assert(!url.endsWith("/deviceToken/refresh"));
+        assertEquals(init?.headers?.authorization, "Bearer access-old");
+        if (url.endsWith("/userinfo")) {
+          return response({ id: "user-1", name: "Ada" });
+        }
+        if (url.endsWith("/user/status")) {
+          return response({ userType: "teams", quota: 10 });
+        }
+        assertEquals(url, "https://openapi.qoder.sh/api/v2/quota/usage");
+        return response({
+          totalUsagePercentage: 25,
+          userQuota: { total: 100, used: 25, remaining: 75 },
+        });
       },
     }),
   );
-  assertEquals(expired.state, {
-    status: "invalid",
-    message: "Qoder authorization expired; sign in again",
-  });
-  assertEquals(expiredCalls, 0);
+  assertEquals(calls, [
+    "https://openapi.qoder.sh/api/v1/userinfo",
+    "https://openapi.qoder.sh/api/v3/user/status",
+    "https://openapi.qoder.sh/api/v2/quota/usage",
+  ]);
+  assertEquals(patch.state, { status: "ready" });
+  const data = patch.privateData as Record<string, JsonValue>;
+  assertEquals(data.security_oauth_token, "access-old");
+  assertEquals(data.refresh_token, "refresh-old");
+});
+
+Deno.test("readTokenBundle 按 30 天阈值区分相对过期时间的秒与毫秒", () => {
+  const now = Date.now();
+  const seconds = readTokenBundle({
+    device_token: "a",
+    expires_in: 3_600,
+    refresh_token_expires_in: 86_400,
+  }, now);
+  assertEquals(seconds?.accessExpiresAtMs, now + 3_600_000);
+  assertEquals(seconds?.refreshExpiresAtMs, now + 86_400_000);
+
+  const millis = readTokenBundle({
+    device_token: "b",
+    expires_in: 86_400_000,
+    refresh_token_expires_in: 172_800_000,
+  }, now);
+  assertEquals(millis?.accessExpiresAtMs, now + 86_400_000);
+  assertEquals(millis?.refreshExpiresAtMs, now + 172_800_000);
 });
 
 Deno.test("资源刷新归一滴令牌、轮换、缓存资料与积分额度,并映射耗尽/拒绝状态", async () => {
@@ -408,7 +445,10 @@ Deno.test("资源刷新归一滴令牌、轮换、缓存资料与积分额度,�
 
   let call = 0;
   const patch = await refreshAccount(
-    qoderSnapshot(account(), "qoder-refresh"),
+    qoderSnapshot(
+      account({ access_expires_at_ms: Date.now() + 5 * 60 * 1000 }),
+      "qoder-refresh",
+    ),
     context({
       fetch: (url, init) => {
         call += 1;
@@ -505,7 +545,10 @@ Deno.test("资源刷新归一滴令牌、轮换、缓存资料与积分额度,�
   assertEquals(quotaState(quota).status, "cooling");
 
   const rejected = await refreshAccount(
-    qoderSnapshot(account(), "qoder-refresh-rejected"),
+    qoderSnapshot(
+      account({ access_expires_at_ms: Date.now() - 1 }),
+      "qoder-refresh-rejected",
+    ),
     context({
       fetch: () =>
         response(

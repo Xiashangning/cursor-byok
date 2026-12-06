@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "vite";
 
-// Execute the real compiled CursorModelEditor and modelPresets, not source-text
-// matches. Only React hooks, the JSX runtime and presentation children are
-// mocked, following the existing component-harness pattern (no new framework).
+// Execute the real compiled CursorModelEditor, not source-text matches. Only
+// React hooks, the JSX runtime and presentation children are mocked, following
+// the existing component-harness pattern (no new framework).
 type Node = { type: string; props: Record<string, any> };
 const compiled = new Map<string, Promise<string>>();
 async function compile(path: string): Promise<string> {
@@ -49,7 +49,6 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
       // Presentation children stay as named nodes so tests can read the actual
       // props the editor passes and invoke their real callbacks. Every other
       // module id must be declared by the test: an unknown import fails loudly.
-      if (id.startsWith("../assets/")) return id;
       const leaves: Record<string, Record<string, string>> = {
         "../../shared/ui/Button": { Button: "Button" },
         "../../shared/ui/Checkbox": { Checkbox: "Checkbox" },
@@ -123,14 +122,11 @@ function editorHarness() {
 async function fixture(initialDraft?: any) {
   const modelDefaults = await import("../src/shared/utils/modelDefaults.ts");
   const modelAxes = await import("../src/features/models/modelAxes.ts");
-  const presets = await load("shared/utils/modelPresets.ts", { "./modelDefaults": modelDefaults }, {});
   const modelTooltip = await import("../src/features/models/modelTooltip.ts");
   const mocks = {
     "../../shared/utils/modelDefaults": modelDefaults,
-    "../../shared/utils/modelPresets": presets,
     "./modelAxes": modelAxes,
     "./modelTooltip": modelTooltip,
-    "./CursorPresetChips": { CursorPresetChips: "CursorPresetChips" },
   };
   const h = editorHarness();
   const module = await load("features/models/CursorModelEditor.tsx", mocks, h.hooks);
@@ -144,37 +140,8 @@ async function fixture(initialDraft?: any) {
       onDiscover: async () => false,
     });
   });
-  return { h, module, presets, current: () => latest };
+  return { h, module, current: () => latest };
 }
-
-test("Kimi preset uses the current Kimi Code CLI identity headers", async () => {
-  const f = await fixture();
-  const kimi = f.presets.modelPresets.find((preset: { key: string }) => preset.key === "kimi");
-  for (const endpoint of [kimi.endpoints.anthropic, kimi.endpoints.openai]) {
-    assert.equal(endpoint.customHeaders["User-Agent"], "kimi-code-cli/2.7.3");
-    assert.equal(endpoint.customHeaders["X-Msh-Platform"], "kimi_code_cli");
-    assert.equal(endpoint.customHeaders["X-Msh-Version"], "2.7.3");
-  }
-});
-
-test("preset writes the numeric window without forcing it into the context axis", async () => {
-  const f = await fixture();
-  const before = f.current().model;
-  assert.deepEqual([...before.context_options], ["200k", "356k", "800k", "1m"]);
-  assert.equal(before.default_context, null);
-  f.h.node("CursorPresetChips").props.onPick(f.presets.modelPresets[0]); // 智谱 GLM, glm-5.3, window 1000000
-  f.h.render();
-  const after = f.current().model;
-  assert.equal(after.context_window_tokens, 1_000_000);
-  assert.deepEqual([...after.context_options], [...before.context_options], "axis must not gain a forced window first option");
-  assert.equal(after.default_context, null, "preset must not rewrite the explicit default context");
-  assert.equal(after.model_id, "glm-5.3");
-  assert.equal(after.base_url, "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions", "openai-protocol endpoint of the preset");
-  f.h.render();
-  const select = f.h.node("Select", (node) => node.props.ariaLabel === "默认 Context");
-  assert.equal(select.props.value, "1m", "window-derived default matches the token-equal axis option");
-  assert.equal(select.props.disabled, true, "window has priority, so the named default is not user-selectable");
-});
 
 test("an off-axis window-derived default is displayed truthfully and disabled", async () => {
   const f = await fixture();

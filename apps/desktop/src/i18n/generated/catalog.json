@@ -19,7 +19,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 185,
+          "line": 131,
           "column": 84
         }
       ]
@@ -143,7 +143,7 @@
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 182,
+          "line": 193,
           "column": 82
         },
         {
@@ -216,7 +216,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 222,
+          "line": 168,
           "column": 16
         },
         {
@@ -325,12 +325,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 199,
+          "line": 145,
           "column": 27
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 199,
+          "line": 145,
           "column": 64
         },
         {
@@ -550,7 +550,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 209,
+          "line": 155,
           "column": 16
         },
         {
@@ -625,8 +625,8 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 187,
-          "column": 313
+          "line": 133,
+          "column": 310
         }
       ]
     },
@@ -637,12 +637,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 176,
+          "line": 122,
           "column": 59
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 176,
+          "line": 122,
           "column": 122
         }
       ]
@@ -848,17 +848,17 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 69,
+          "line": 73,
           "column": 97
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 188,
+          "line": 199,
           "column": 22
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 218,
+          "line": 229,
           "column": 56
         }
       ]
@@ -1025,12 +1025,12 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 125,
+          "line": 132,
           "column": 15
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 140,
+          "line": 148,
           "column": 15
         }
       ]
@@ -1145,7 +1145,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 204,
+          "line": 150,
           "column": 29
         },
         {
@@ -1219,7 +1219,7 @@
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 178,
+          "line": 189,
           "column": 79
         },
         {
@@ -1325,7 +1325,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 167,
+          "line": 178,
           "column": 15
         }
       ]
@@ -1806,7 +1806,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 195,
+          "line": 141,
           "column": 47
         },
         {
@@ -2231,7 +2231,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 182,
+          "line": 128,
           "column": 145
         }
       ]
@@ -2326,12 +2326,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 198,
+          "line": 144,
           "column": 27
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 198,
+          "line": 144,
           "column": 63
         },
         {
@@ -2449,7 +2449,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 176,
+          "line": 187,
           "column": 24
         }
       ]
@@ -2574,12 +2574,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 201,
+          "line": 147,
           "column": 58
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 203,
+          "line": 149,
           "column": 29
         },
         {
@@ -3002,7 +3002,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 72,
+          "line": 76,
           "column": 48
         }
       ]
@@ -3113,7 +3113,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 189,
+          "line": 135,
           "column": 42
         },
         {
@@ -3176,7 +3176,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 176,
+          "line": 122,
           "column": 76
         }
       ]
@@ -3270,7 +3270,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 204,
+          "line": 215,
           "column": 19
         }
       ]
@@ -3323,7 +3323,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 731,
+          "line": 704,
           "column": 43
         }
       ]
@@ -3383,7 +3383,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 216,
+          "line": 162,
           "column": 16
         },
         {
@@ -3412,12 +3412,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 188,
+          "line": 134,
           "column": 25
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 188,
+          "line": 134,
           "column": 106
         },
         {
@@ -3439,7 +3439,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 161,
+          "line": 171,
           "column": 83
         }
       ]
@@ -3526,7 +3526,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 643,
+          "line": 616,
           "column": 21
         }
       ]
@@ -3604,8 +3604,8 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 187,
-          "column": 325
+          "line": 133,
+          "column": 322
         }
       ]
     },
@@ -3715,7 +3715,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 182,
+          "line": 128,
           "column": 115
         }
       ]
@@ -3813,7 +3813,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 188,
+          "line": 134,
           "column": 135
         },
         {
@@ -3952,7 +3952,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 187,
+          "line": 133,
           "column": 42
         }
       ]
@@ -4075,7 +4075,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 201,
+          "line": 147,
           "column": 131
         },
         {
@@ -4344,7 +4344,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 60,
+          "line": 64,
           "column": 34
         }
       ]
@@ -4441,7 +4441,7 @@
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 179,
+          "line": 190,
           "column": 170
         },
         {
@@ -4638,7 +4638,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 183,
+          "line": 129,
           "column": 61
         }
       ]
@@ -4689,7 +4689,7 @@
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 189,
+          "line": 135,
           "column": 25
         },
         {
@@ -4720,12 +4720,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 195,
+          "line": 141,
           "column": 25
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 195,
+          "line": 141,
           "column": 98
         },
         {
@@ -4788,7 +4788,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 190,
+          "line": 136,
           "column": 122
         }
       ]
@@ -4800,7 +4800,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 696,
+          "line": 669,
           "column": 43
         }
       ]
@@ -5136,7 +5136,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 189,
+          "line": 135,
           "column": 102
         }
       ]
@@ -5273,12 +5273,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 196,
+          "line": 142,
           "column": 25
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 196,
+          "line": 142,
           "column": 112
         },
         {
@@ -5500,7 +5500,7 @@
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 187,
+          "line": 133,
           "column": 25
         },
         {
@@ -5517,7 +5517,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 188,
+          "line": 134,
           "column": 47
         }
       ]
@@ -5587,7 +5587,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 205,
+          "line": 216,
           "column": 19
         }
       ]
@@ -5681,7 +5681,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 182,
+          "line": 128,
           "column": 70
         },
         {
@@ -5759,18 +5759,6 @@
         }
       ]
     },
-    "d58c88688e1a949d": {
-      "source": "常用预设",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/models/CursorPresetChips.tsx",
-          "line": 8,
-          "column": 37
-        }
-      ]
-    },
     "d59e47070f7f358e": {
       "source": "可调用",
       "kind": "text",
@@ -5802,7 +5790,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 204,
+          "line": 150,
           "column": 124
         }
       ]
@@ -5866,7 +5854,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 190,
+          "line": 136,
           "column": 73
         },
         {
@@ -5936,12 +5924,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 134,
-          "column": 88
-        },
-        {
-          "file": "features/models/CursorModelEditor.tsx",
-          "line": 190,
+          "line": 136,
           "column": 58
         },
         {
@@ -6016,7 +5999,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 185,
+          "line": 131,
           "column": 58
         }
       ]
@@ -6242,7 +6225,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 182,
+          "line": 128,
           "column": 54
         }
       ]
@@ -6271,7 +6254,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 84,
+          "line": 88,
           "column": 17
         }
       ]
@@ -6329,12 +6312,12 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 175,
+          "line": 121,
           "column": 25
         },
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 175,
+          "line": 121,
           "column": 55
         }
       ]
@@ -6550,7 +6533,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 196,
+          "line": 142,
           "column": 48
         },
         {
@@ -6567,7 +6550,7 @@
       "refs": [
         {
           "file": "features/models/CursorModelEditor.tsx",
-          "line": 192,
+          "line": 138,
           "column": 64
         },
         {
@@ -6584,7 +6567,7 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 189,
+          "line": 200,
           "column": 21
         }
       ]
@@ -6974,7 +6957,7 @@
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 179,
+          "line": 190,
           "column": 158
         },
         {
@@ -6996,17 +6979,17 @@
       "refs": [
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 71,
+          "line": 75,
           "column": 63
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 202,
+          "line": 213,
           "column": 22
         },
         {
           "file": "features/settings/NetworkSettings.tsx",
-          "line": 219,
+          "line": 230,
           "column": 56
         }
       ]

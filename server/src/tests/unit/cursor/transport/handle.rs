@@ -198,6 +198,176 @@ async fn losing_the_last_output_consumer_releases_pending_blob_requests() {
     );
 }
 
+struct CatalogOnce(std::sync::atomic::AtomicUsize);
+impl crate::provider::Provider for CatalogOnce {
+    fn plugin_catalog(
+        &self,
+    ) -> futures_util::future::BoxFuture<'_, crate::Result<Vec<crate::plugin::PluginModelDescriptor>>>
+    {
+        Box::pin(async {
+            if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Ok(vec![])
+            } else {
+                Err(crate::Error::Config(
+                    "plugin unavailable after RunReady".into(),
+                ))
+            }
+        })
+    }
+    fn stream(
+        &self,
+        _: crate::model::ModelInvocation,
+        _: tokio_util::sync::CancellationToken,
+    ) -> crate::provider::ProviderStream {
+        panic!("no inference expected")
+    }
+}
+
+struct ReadySink(std::sync::Mutex<Vec<String>>);
+impl crate::local_loop::inference::FrameSink for ReadySink {
+    fn id(&self) -> &str {
+        "l"
+    }
+    fn send(
+        &self,
+        frame: crate::local_loop::OutboundFrame,
+    ) -> futures_util::future::BoxFuture<'_, Result<(), crate::local_loop::ipc::Error>> {
+        Box::pin(async move {
+            use crate::local_loop::{ipc, FrameType};
+            let frame = ipc::decode_frame(&frame.encode()?, ipc::Direction::RustToNode)?;
+            if frame.kind() == FrameType::InferenceRunReady {
+                let ready = crate::cursor::protocol::proto::inference::aiserver::v1::RunInferenceRunReady::decode(frame.binary().unwrap()).unwrap();
+                *self.0.lock().unwrap() = ready
+                    .prompt_model_metadata
+                    .unwrap()
+                    .subagent_model_config
+                    .unwrap()
+                    .models
+                    .into_iter()
+                    .map(|m| m.slug)
+                    .collect();
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn task_launch_uses_the_catalog_advertised_before_model_settings_changed() {
+    let store = crate::store::Store::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let config = crate::model::ModelConfig {
+        model_id: "normal".into(),
+        fast_model_id: "fast-upstream".into(),
+        base_url: "https://example.org".into(),
+        api_key: "test".into(),
+        display_name: "Child".into(),
+        tooltip_data: "Child model".into(),
+        context_options: vec!["200k".into(), "1m".into()],
+        effort_options: vec!["none".into(), "high".into()],
+        ..Default::default()
+    };
+    let config = store.create_model(&config.into_input()).await.unwrap();
+    let id = config.model_hash.clone();
+    let provider = Arc::new(CatalogOnce(Default::default()));
+    let service =
+        crate::local_loop::inference::InferenceService::new(store.clone(), provider.clone());
+    let registry = TransportRegistry::test_new(store.clone(), provider.clone());
+    let (turn, _frames) = crate::local_loop::bridge::test::turn(
+        registry.bridge().clone(),
+        "r",
+        "s",
+        "t",
+        Arc::new(|_| Box::pin(async { Ok(()) })),
+    );
+    use crate::local_loop::{ipc, FrameType, OutboundFrame};
+    let selection = crate::model::ModelSelection::Local {
+        id: id.clone(),
+        parameters: Default::default(),
+    };
+    let fingerprint =
+        crate::local_loop::metadata::ResolvedModel::builtin(selection.clone(), &config).fingerprint;
+    let frame = OutboundFrame::from_node(FrameType::InferenceRunRequest, "l")
+        .value("correlation_id", serde_json::json!(1))
+        .string("inference_run_id", "run")
+        .string("request_id", "r")
+        .string("session_id", "s")
+        .value("model_selection", serde_json::to_value(selection).unwrap())
+        .string("model_config_fingerprint", fingerprint)
+        .binary(
+            crate::cursor::protocol::proto::inference::aiserver::v1::RunInferenceRunRequest {
+                conversation_id: "s".into(),
+                agent_mode: Some("agent".into()),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        );
+    let ready = Arc::new(ReadySink(Default::default()));
+    service
+        .handle_run_request(
+            &ipc::decode_frame(&frame.encode().unwrap(), ipc::Direction::NodeToRust).unwrap(),
+            ready.clone(),
+            Some(&turn.model_directory),
+        )
+        .await
+        .unwrap();
+    let mut updated = config.into_input();
+    updated.context_options = vec!["200k".into()];
+    updated.effort_options = vec!["none".into()];
+    updated.fast_model_id.clear();
+    store.update_model(&id, &updated).await.unwrap();
+    for (model, resume, context, effort, fast) in [
+        (format!("{id}-1m-high-fast"), None, "1m", "high", "true"),
+        (
+            format!("{id}-200k-none"),
+            Some("child"),
+            "200k",
+            "none",
+            "false",
+        ),
+    ] {
+        assert!(ready.0.lock().unwrap().contains(&model));
+        let message = pb::AgentServerMessage {
+            message: Some(pb::agent_server_message::Message::ExecServerMessage(
+                pb::ExecServerMessage {
+                    message: Some(pb::exec_server_message::Message::SubagentArgs(
+                        pb::SubagentArgs {
+                            model_id: model,
+                            resume_agent_id: resume.map(str::to_owned),
+                            prompt: "keep this".into(),
+                            ..Default::default()
+                        },
+                    )),
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        };
+        let wire = super::encode_client_output(&turn, message).unwrap();
+        let decoded: pb::AgentServerMessage = connect::decode_unary(&wire).unwrap();
+        let Some(pb::agent_server_message::Message::ExecServerMessage(exec)) = decoded.message
+        else {
+            panic!("expected exec")
+        };
+        let Some(pb::exec_server_message::Message::SubagentArgs(child)) = exec.message else {
+            panic!("expected child")
+        };
+        assert_eq!(child.model_id, id);
+        assert_eq!(
+            child
+                .model_parameters
+                .iter()
+                .map(|p| (p.id.as_str(), p.value.as_str()))
+                .collect::<Vec<_>>(),
+            [("context", context), ("reasoning", effort), ("fast", fast)]
+        );
+        assert_eq!(child.resume_agent_id.as_deref(), resume);
+        assert_eq!(child.prompt, "keep this");
+    }
+    assert_eq!(provider.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 #[test]
 fn runtime_connect_errors_retain_category_and_details_on_the_client_stream() {
     use crate::local_loop::ipc::{decode_frame, Direction, FrameType, OutboundFrame};

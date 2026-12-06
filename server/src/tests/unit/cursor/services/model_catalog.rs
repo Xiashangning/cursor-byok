@@ -28,7 +28,9 @@ async fn registry_with_one_model() -> (crate::store::Store, TransportRegistry, S
     let store = crate::store::Store::connect("sqlite::memory:")
         .await
         .unwrap();
-    let configured = store.create_model(&model().into_input()).await.unwrap();
+    let mut input = model().into_input();
+    input.context_options = vec!["200k".into(), "1m".into()];
+    let configured = store.create_model(&input).await.unwrap();
     let registry = TransportRegistry::test_new(store.clone(), Arc::new(EmptyProvider));
     (store, registry, configured.model_hash)
 }
@@ -58,12 +60,6 @@ fn catalog_request(path: &str, authorization: Option<&str>) -> Request<Body> {
         builder = builder.header(header::AUTHORIZATION, authorization);
     }
     builder.body(Body::empty()).unwrap()
-}
-
-async fn available_model_names(response: Response<Body>) -> Vec<String> {
-    AvailableModelsAddition::decode(to_bytes(response.into_body(), 65536).await.unwrap())
-        .unwrap()
-        .model_names
 }
 
 async fn usable_model_names(response: Response<Body>) -> Vec<String> {
@@ -97,7 +93,13 @@ async fn local_identity_serves_the_local_catalog_without_contacting_official() {
         )
         .await
         .unwrap();
-        assert_eq!(available_model_names(response).await, vec![hash.clone()]);
+        let catalog =
+            AvailableModelsAddition::decode(to_bytes(response.into_body(), 65536).await.unwrap())
+                .unwrap();
+        assert_eq!(catalog.model_names, [hash.as_str()]);
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(catalog.models[0].name, hash);
+        assert_eq!(catalog.models[0].variants.len(), 2);
 
         let response = usable_models(
             axum::extract::State(registry.clone()),
@@ -737,72 +739,30 @@ fn maps_byok_model_to_local_catalog_fields() {
 }
 
 #[test]
-fn variant_resolution_models_keep_exact_slugs_out_of_the_picker_and_agent_defaults() {
+fn variant_fields_describe_the_same_nested_selection() {
     let mut model = model();
     model.model_hash = "33ceed20".into();
-    model.effort_options = vec!["low".into(), "high".into()];
+    model.effort_options = vec!["off".into(), "high".into()];
     model.context_options = vec!["200k".into(), "1m".into()];
-    let mapped = available_model(&model);
-
-    let resolved = variant_resolution_models(&mapped);
-    assert_eq!(resolved.len(), mapped.variants.len());
-    for variant in &mapped.variants {
-        let slug = variant.legacy_slug.as_ref().unwrap();
-        let entry = resolved.iter().find(|entry| &entry.name == slug).unwrap();
-        assert!(
-            entry.default_on,
-            "Cursor must not replace the selection as turned off"
-        );
-        assert_eq!(entry.supports_agent, Some(false));
-        assert_eq!(entry.is_hidden, Some(true));
-        assert_eq!(entry.server_model_name.as_ref(), Some(slug));
-        assert!(entry.parameter_definitions.is_empty());
-        assert!(entry.variants.is_empty());
-        assert!(entry.legacy_slugs.is_empty());
-        assert!(entry.named_model_section_index.is_none());
-    }
-}
-
-fn subagent_display_fixture() -> Vec<AvailableModel> {
-    let mut model = model();
-    model.model_hash = "33ceed20".into();
-    model.display_name = "DeepSeek V4 Flash".into();
-    model.effort_options = vec!["low".into(), "high".into()];
-    model.context_options = vec!["200k".into(), "1m".into()];
-    model.fast_model_id = "deepseek-fast".into();
-    let mapped = available_model(&model);
-    let mut catalog = vec![mapped.clone()];
-    catalog.extend(variant_resolution_models(&mapped));
-    catalog
-}
-
-fn cursor_resolved_model_id(model_name: &str, catalog: &[AvailableModel]) -> String {
-    // Mirror resolveToCatalogName + resolvePersistedModelIdForRead in the
-    // ordinary (non-private-inference) client path used by subagent fixup.
-    for model in catalog {
-        if model.name == model_name {
-            return model.name.clone();
-        }
-    }
-    for model in catalog {
-        if model.legacy_slugs.iter().any(|slug| slug == model_name) {
-            return model.name.clone();
-        }
-    }
-    if catalog.iter().any(|model| model.name != "default") {
-        "default".into()
-    } else {
-        model_name.into()
-    }
-}
-
-#[test]
-fn cursor_keeps_default_and_non_default_variant_slugs_for_dispatch() {
-    let catalog = subagent_display_fixture();
-    for slug in ["33ceed20-200k-low", "33ceed20-1m-high-fast"] {
-        assert_eq!(cursor_resolved_model_id(slug, &catalog), slug);
-    }
-    assert_eq!(cursor_resolved_model_id("33ceed20", &catalog), "33ceed20");
+    model.fast_model_id = "fast-model".into();
+    let base = available_model(&model);
+    let variant = base
+        .variants
+        .iter()
+        .find(|v| v.legacy_slug.as_deref() == Some("33ceed20-1m-high-fast"))
+        .unwrap();
+    assert_eq!(
+        variant.variant_string_representation.as_deref(),
+        Some("33ceed20[context=1m,reasoning=high,fast=true]")
+    );
+    assert_eq!(
+        variant
+            .parameter_values
+            .iter()
+            .map(|p| (p.id.as_str(), p.value.as_str()))
+            .collect::<Vec<_>>(),
+        [("context", "1m"), ("reasoning", "high"), ("fast", "true")]
+    );
 }
 
 #[test]

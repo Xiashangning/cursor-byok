@@ -760,6 +760,47 @@ fn hidden_shell_output(result: pb::ShellResult) -> Result<HiddenShellOutput> {
     }
 }
 
+fn encode_client_output(turn: &LocalTurn, mut message: pb::AgentServerMessage) -> Result<Bytes> {
+    if let Some(pb::agent_server_message::Message::ExecServerMessage(exec)) = &mut message.message {
+        if let Some(pb::exec_server_message::Message::SubagentArgs(args)) = &mut exec.message {
+            if let Some(directory) = turn.model_directory.get() {
+                project_child_variant(args, directory);
+            }
+        }
+    }
+    connect::encode_message(&message)
+}
+
+// The daemon dispatches a Task by slug. The workbench initializes and persists
+// its composer by catalog ID; it consumes model_parameters separately (tag 21).
+fn project_child_variant(args: &mut pb::SubagentArgs, directory: &crate::model::ModelDirectory) {
+    let crate::model::Resolution::Matched {
+        id,
+        parts: Some(parts),
+    } = directory.resolve_exact(&args.model_id)
+    else {
+        return;
+    };
+    let entry = directory
+        .get(&id)
+        .expect("resolved model exists in the same directory");
+    let supports_fast = match &entry.model {
+        crate::model::ConfiguredModel::Builtin(config) => !config.fast_model_id.trim().is_empty(),
+        crate::model::ConfiguredModel::Plugin(model) => model
+            .fast_model_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty()),
+    };
+    args.model_id = id;
+    args.model_parameters = parts
+        .parameter_values(supports_fast)
+        .map(|(id, value)| pb::requested_model::ModelParameterValue {
+            id: id.into(),
+            value: value.into(),
+        })
+        .collect();
+}
+
 fn spawn_pump(handle: Arc<TransportHandle>) {
     tokio::spawn(async move {
         let Some(turn) = handle.client_input.lock().turn.clone() else {
@@ -773,7 +814,7 @@ fn spawn_pump(handle: Arc<TransportHandle>) {
                         continue;
                     };
                     match pb::AgentServerMessage::decode(bytes.as_slice()) {
-                        Ok(message) => match connect::encode_message(&message) {
+                        Ok(message) => match encode_client_output(&turn, message) {
                             Ok(frame) => {
                                 handle.emit(frame);
                             }

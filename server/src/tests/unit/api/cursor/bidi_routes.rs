@@ -241,6 +241,68 @@ async fn variant_slug_resolves_to_canonical_id_and_parameters() {
 }
 
 #[tokio::test]
+async fn wire_selection_uses_exact_variant_or_bare_id_with_submitted_parameters() {
+    let (_temp, store, _, base) = setup().await;
+    let directory = ModelDirectory::new(&store.models().await.unwrap(), &[]).unwrap();
+    let variant = format!("{base}-1m-off");
+    for (id, details, expected_id, context, reasoning, fast) in [
+        (
+            variant.as_str(),
+            "official",
+            base.as_str(),
+            Some("1m"),
+            "off",
+            false,
+        ),
+        (
+            base.as_str(),
+            "official",
+            base.as_str(),
+            Some("1m"),
+            "high",
+            true,
+        ),
+        ("official", base.as_str(), "official", None, "high", true),
+        (
+            "",
+            variant.as_str(),
+            base.as_str(),
+            Some("1m"),
+            "off",
+            false,
+        ),
+    ] {
+        let request = agent::AgentRunRequest {
+            requested_model: Some(agent::RequestedModel {
+                model_id: id.into(),
+                parameters: [("reasoning", "high"), ("fast", "true")]
+                    .map(|(id, value)| agent::requested_model::ModelParameterValue {
+                        id: id.into(),
+                        value: value.into(),
+                    })
+                    .into(),
+                ..Default::default()
+            }),
+            model_details: Some(agent::ModelDetails {
+                model_id: details.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let selected = requested_selection(&directory, &request).unwrap().unwrap();
+        assert_eq!(selected.id(), expected_id, "{id} / {details}");
+        assert_eq!(
+            selected.parameters(),
+            &crate::model::SelectionParameters {
+                context: context.map(str::to_owned),
+                reasoning: Some(reasoning.into()),
+                fast: Some(fast)
+            }
+        );
+    }
+}
+
+#[tokio::test]
 async fn unconfigured_local_identity_is_rejected_without_official_fallback() {
     let (_directory, _store, registry, _model) = setup().await;
     for identity in ["0a1b2c", "0a1b2c-1m-low"] {

@@ -162,8 +162,8 @@ async function refreshBundle(
   return { accessToken, refreshToken: text(body.refresh_token) };
 }
 
-/** 令牌剩余寿命低于该值时提前刷新,避免每次会话开头都先吃一次 401。 */
-const EXPIRY_SKEW_MS = 60_000;
+/** 令牌剩余寿命低于该值时提前刷新,避免进入后台轮次后才吃 401。 */
+const EXPIRY_SKEW_MS = 10 * 60 * 1000;
 
 /** 访问令牌的过期时刻;JWT exp 声明缺失时返回 0(视为无已知过期)。 */
 export function tokenExpiryMs(data: AccountData): number {
@@ -395,15 +395,14 @@ export function presentAccount(resource: ResourceSnapshot): ResourceView {
   };
 }
 
-/** 先验证凭证(被拒时先尝试刷新令牌),再查订阅额度;额度查询失败不影响凭证结论。 */
+/** 只有访问令牌进入到期前 10 分钟或已过期时才尝试轮换,其余轮次只刷新额度。 */
 export async function refreshAccount(
   resource: ResourceSnapshot,
   context: PluginContext,
 ): Promise<ResourcePatch> {
   let data = latestAccountData(resource.id, accountData(resource));
   let rotated = false;
-  let response = await checkCredentials(data, context);
-  if (isRejected(response.status) && data.refreshToken) {
+  if (data.refreshToken && tokenExpiring(data)) {
     const refreshed = await sharedRefreshAccessToken(
       resource.id,
       data,
@@ -414,10 +413,13 @@ export async function refreshAccount(
     }
     data = refreshed;
     rotated = true;
-    response = await checkCredentials(data, context);
   }
+  let response = await checkCredentials(data, context);
   if (isRejected(response.status)) {
-    return { state: { status: "invalid", message: EXPIRED_MESSAGE } };
+    return {
+      ...(rotated ? { privateData: data } : {}),
+      state: { status: "invalid", message: EXPIRED_MESSAGE },
+    };
   }
   if (!isSuccess(response.status)) {
     throw new Error(

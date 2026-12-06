@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import type { ModelInput, ModelType } from "../../shared/api";
 import { defaultContextOptions, defaultCustomHeadersText, defaultEffortOptions, effectiveCustomHeaders, formatOptions, parseOptions } from "../../shared/utils/modelDefaults";
-import { modelPresets, presetEndpoint, trimTrailingSlash, type ModelPreset } from "../../shared/utils/modelPresets";
 import { effectiveContextDefault, effectiveEffortDefault } from "./modelAxes";
 import { modelTooltipMarkdown } from "./modelTooltip";
 import { Button } from "../../shared/ui/Button";
@@ -11,7 +10,6 @@ import { MarkdownInput } from "../../shared/ui/MarkdownInput";
 import { Combobox, Select, type ComboboxHandle } from "../../shared/ui/Select";
 import { ToggleJsonField } from "./ToggleJsonField";
 import { claudeIcon, openAiIcon } from "../../shared/ui/icons";
-import { CursorPresetChips } from "./CursorPresetChips";
 import styles from "./CursorSettings.module.scss";
 
 export type CursorModelDraft = {
@@ -72,77 +70,26 @@ export function CursorModelEditor({ draft, modelOptions, discovering, editingExi
   const [contextText, setContextText] = useState<string | null>(null);
   const setModel = (patch: Partial<ModelInput>) => onChange({ ...draft, model: { ...draft.model, ...patch } });
   const setType = (type: ModelType) => {
-    // 切换协议类型时，若当前地址命中某预设的另一协议端点，自动换到该预设对应协议的端点，
-    // 避免出现「类型是 Anthropic、URL 却是 OpenAI chat/completions」的错配
-    const other: ModelType = type === "anthropic" ? "openai" : "anthropic";
-    const preset = modelPresets.find((candidate) => trimTrailingSlash(presetEndpoint(candidate, other).baseUrl) === trimTrailingSlash(draft.model.base_url.trim()));
-    const endpoint = preset ? presetEndpoint(preset, type) : null;
     onChange({
       ...draft,
       providerId: `builtin/${type}`,
       model: {
         ...draft.model,
         type,
-        ...(endpoint ? {
-          base_url: endpoint.baseUrl,
-          use_full_url: endpoint.useFullUrl,
-          custom_headers_enabled: endpoint.customHeaders !== null,
-          custom_headers: endpoint.customHeaders ? { ...endpoint.customHeaders } : {},
-        } : {}),
-        openai_endpoint: type === "openai" ? (endpoint?.openaiEndpoint || draft.model.openai_endpoint || "/v1/responses") : "",
+        openai_endpoint: type === "openai" ? (draft.model.openai_endpoint || "/v1/responses") : "",
       },
       customHeadersText: JSON.stringify(effectiveCustomHeaders(
         type,
-        endpoint ? endpoint.customHeaders !== null : draft.model.custom_headers_enabled,
-        endpoint ? endpoint.customHeaders ?? {} : draft.model.custom_headers,
+        draft.model.custom_headers_enabled,
+        draft.model.custom_headers,
       ), null, 2),
     });
   };
   const numberValue = (value: string) => value === "" ? null : Math.trunc(Number(value));
   // 编辑已有模型时密钥在编辑器里是脱敏占位符,发现请求由服务端从存储回填
   const canDiscover = Boolean(draft.model.base_url.trim() && (draft.model.api_key.trim() || editingExisting));
-  // 选中预设后，把该服务商已知的模型 id 并入下拉，方便直接选（仍可用「获取模型」发现）
-  const presetModelOptions = modelPresets
-    .filter((preset) => trimTrailingSlash(presetEndpoint(preset, draft.model.type).baseUrl) === trimTrailingSlash(draft.model.base_url.trim()))
-    .flatMap((preset) => preset.models.map((item) => item.model_id));
-  const combinedOptions = [...new Set([...modelOptions, ...presetModelOptions])];
   const discoverModels = async () => {
     if (await onDiscover()) modelCombobox.current?.openAll();
-  };
-  const applyPreset = (preset: ModelPreset) => {
-    const endpoint = presetEndpoint(preset, draft.model.type);
-    const first = preset.models[0];
-    // 上下文窗口不是独立输入：预设窗口写入数值 context_window_tokens，
-    // 默认 Context 由窗口按服务端优先级派生，不强制入轴、不改写显式默认。
-    const presetContext = first?.context_window_tokens ?? null;
-    // 切到别家服务商时清空 API Key（不同家的 Key 不能串用）；同一家内切换协议则保留
-    const currentBase = trimTrailingSlash(draft.model.base_url.trim());
-    const sameProvider = [preset.endpoints.anthropic, preset.endpoints.openai]
-      .some((candidate) => trimTrailingSlash(candidate.baseUrl) === currentBase);
-    onChange({
-      ...draft,
-      model: {
-        ...draft.model,
-        base_url: endpoint.baseUrl,
-        use_full_url: endpoint.useFullUrl,
-        openai_endpoint: draft.model.type === "openai" ? endpoint.openaiEndpoint : draft.model.openai_endpoint,
-        custom_headers_enabled: endpoint.customHeaders !== null,
-        custom_headers: endpoint.customHeaders ? { ...endpoint.customHeaders } : {},
-        api_key: sameProvider ? draft.model.api_key : "",
-        model_id: first?.model_id ?? draft.model.model_id,
-        display_name: first?.display_name ?? draft.model.display_name,
-        tooltip_data: !draft.model.tooltip_data.trim() || draft.model.tooltip_data === t("备注") ? preset.name : draft.model.tooltip_data,
-        ...(presetContext !== null ? { context_window_tokens: presetContext } : {}),
-        ...(draft.model.type === "openai"
-          ? { max_completion_tokens: first?.max_output_tokens ?? draft.model.max_completion_tokens }
-          : { anthropic_max_tokens: first?.max_output_tokens ?? draft.model.anthropic_max_tokens }),
-      },
-      customHeadersText: JSON.stringify(effectiveCustomHeaders(
-        draft.model.type,
-        endpoint.customHeaders !== null,
-        endpoint.customHeaders ?? {},
-      ), null, 2),
-    });
   };
   const requestUrlPlaceholder = draft.model.use_full_url
     ? draft.model.type === "anthropic"
@@ -170,7 +117,6 @@ export function CursorModelEditor({ draft, modelOptions, discovering, editingExi
   };
 
   return <div className={styles.editor}>
-    <CursorPresetChips type={draft.model.type} baseUrl={draft.model.base_url} onPick={applyPreset} />
     <div className={styles.grid}>
       <FormField label={t("模型类型")}><Select ariaLabel={t("模型类型")} value={draft.providerId} options={providerOptions} onChange={setProvider} /></FormField>
       {draft.model.type === "openai" && <FormField label={t("请求协议")} hint={t("只改变请求与响应格式，不改变请求地址。")}> <Select ariaLabel={t("请求协议")} value={draft.model.openai_endpoint} options={[
@@ -184,7 +130,7 @@ export function CursorModelEditor({ draft, modelOptions, discovering, editingExi
       </div>
       <FormField label="API Key" hint={editingExisting ? t("占位符表示已保存；输入新值即可替换。") : t("访问模型服务所需的密钥。")}> <SecretTextInput placeholder="sk-xxxxxx" autoComplete="off" value={draft.model.api_key} onChange={(event) => setModel({ api_key: event.target.value })} /></FormField>
 
-      <FormField label={t("模型名称")} hint={t("可直接输入，或从接口读取模型列表。")}><Combobox ref={modelCombobox} value={draft.model.model_id} options={combinedOptions} placeholder="gpt-5" append={<Button className={styles.discoverButton} disabled={discovering || !canDiscover} onClick={() => void discoverModels()}>{discovering ? t("获取中…") : t("获取模型")}</Button>} onChange={(model_id) => setModel({ model_id, display_name: draft.model.display_name || model_id })} /></FormField>
+      <FormField label={t("模型名称")} hint={t("可直接输入，或从接口读取模型列表。")}><Combobox ref={modelCombobox} value={draft.model.model_id} options={modelOptions} placeholder="gpt-5" append={<Button className={styles.discoverButton} disabled={discovering || !canDiscover} onClick={() => void discoverModels()}>{discovering ? t("获取中…") : t("获取模型")}</Button>} onChange={(model_id) => setModel({ model_id, display_name: draft.model.display_name || model_id })} /></FormField>
       <FormField label={t("Fast 模型名称")} hint={t("Fast 请求使用该模型标识；留空则拒绝 Fast 请求。")}><TextInput aria-label={t("Fast 模型名称")} placeholder={t("留空表示不支持 Fast")} value={draft.model.fast_model_id} onChange={(event) => setModel({ fast_model_id: event.target.value })} /></FormField>
       <FormField label={t("显示名称")} hint={t("仅用于界面展示，不影响请求的模型名称。")}> <TextInput required placeholder={t("例如：主力模型")} value={draft.model.display_name} onChange={(event) => setModel({ display_name: event.target.value })} /></FormField>
       <MarkdownInput className={styles.fullWidth} label={t("备注")} hint={t("显示在 Cursor 模型说明中，支持 Markdown。")} placeholder={t("请输入模型备注")} value={draft.model.tooltip_data} previewValue={modelTooltipMarkdown(draft.model.display_name, draft.model.tooltip_data)} onChange={(tooltip_data) => setModel({ tooltip_data })} />

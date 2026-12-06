@@ -344,15 +344,17 @@ fn preserves_raw_base64_inference_images_and_repeated_history() {
 #[test]
 fn resolves_requested_subagent_preferences_and_rejects_unknown_models() {
     use inference_pb::run_inference_subagent_model_override::Selection;
-    let catalog = vec![CatalogModel {
-        id: "child-model".into(),
-        display_name: "Child".into(),
-        upstream_model_id: "upstream".into(),
-        aliases: vec![],
-        max_output_tokens: None,
-        axis: Default::default(),
-        supports_fast: false,
-    }];
+    let catalog = crate::model::ModelDirectory::new(
+        &[crate::model::ModelConfig {
+            model_hash: "child-model".into(),
+            model_id: "upstream".into(),
+            base_url: "https://example.org".into(),
+            api_key: "test".into(),
+            ..Default::default()
+        }],
+        &[],
+    )
+    .unwrap();
     let preference = |selection| inference_pb::RunInferenceSubagentModelOverride {
         subagent_type: "explore".into(),
         selection: Some(selection),
@@ -387,45 +389,56 @@ fn resolves_requested_subagent_preferences_and_rejects_unknown_models() {
 }
 
 #[test]
-fn explicit_subagent_default_variant_uses_the_full_advertised_slug() {
-    let catalog = vec![CatalogModel {
-        id: "child".into(),
-        display_name: "Child".into(),
-        upstream_model_id: "upstream".into(),
-        aliases: vec![],
-        max_output_tokens: None,
-        supports_fast: false,
-        axis: crate::model::ModelVariantAxis {
-            context_options: vec!["1m".into()],
-            effort_options: vec!["max".into()],
-            default_context: Some("1m".into()),
+fn subagent_preferences_resolve_exact_and_parameterized_models() {
+    let catalog = crate::model::ModelDirectory::new(
+        &[crate::model::ModelConfig {
+            model_hash: "child".into(),
+            fast_model_id: "upstream-fast".into(),
+            model_id: "upstream".into(),
+            base_url: "https://example.org".into(),
+            api_key: "test".into(),
+            context_options: vec!["200k".into(), "1m".into()],
+            effort_options: vec!["off".into(), "max".into()],
+            default_context: Some("200k".into()),
             default_effort: Some("max".into()),
-        },
-    }];
-    let resolved = resolve_subagent_model_overrides(
-        &[inference_pb::RunInferenceSubagentModelOverride {
-            subagent_type: "explore".into(),
-            selection: Some(
-                inference_pb::run_inference_subagent_model_override::Selection::Model(
-                    inference_pb::InferenceRequestedModel {
-                        model_id: "child".into(),
-                        parameters: vec![
-                            inference_pb::InferenceModelParameterValue {
-                                id: "context".into(),
-                                value: "1m".into(),
-                            },
-                            inference_pb::InferenceModelParameterValue {
-                                id: "reasoning".into(),
-                                value: "max".into(),
-                            },
-                        ],
-                        ..Default::default()
-                    },
-                ),
-            ),
+            ..Default::default()
         }],
-        &catalog,
+        &[],
     )
     .unwrap();
-    assert_eq!(resolved[0].model_id.as_deref(), Some("child-1m-max"));
+    for (requested, expected) in [
+        ("child", "child-1m-max-fast"),
+        ("child-200k-off", "child-200k-off"),
+    ] {
+        let resolved = resolve_subagent_model_overrides(
+            &[inference_pb::RunInferenceSubagentModelOverride {
+                subagent_type: "explore".into(),
+                selection: Some(
+                    inference_pb::run_inference_subagent_model_override::Selection::Model(
+                        inference_pb::InferenceRequestedModel {
+                            model_id: requested.into(),
+                            parameters: vec![
+                                inference_pb::InferenceModelParameterValue {
+                                    id: "context".into(),
+                                    value: "1m".into(),
+                                },
+                                inference_pb::InferenceModelParameterValue {
+                                    id: "fast".into(),
+                                    value: "true".into(),
+                                },
+                                inference_pb::InferenceModelParameterValue {
+                                    id: "reasoning".into(),
+                                    value: "max".into(),
+                                },
+                            ],
+                            ..Default::default()
+                        },
+                    ),
+                ),
+            }],
+            &catalog,
+        )
+        .unwrap();
+        assert_eq!(resolved[0].model_id.as_deref(), Some(expected));
+    }
 }

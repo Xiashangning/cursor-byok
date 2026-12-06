@@ -629,16 +629,7 @@ fn advertised_models(resolved: &ResolvedModel, metadata: &RunMetadata) -> Vec<Ad
         .iter()
         .any(|entry| entry.id == resolved.selection.id())
     {
-        let parts = resolved
-            .selection
-            .parameters()
-            .context
-            .as_ref()
-            .map(|context| ModelVariantParts {
-                context: context.clone(),
-                effort: resolved.selection.parameters().reasoning.clone(),
-                fast: resolved.selection.parameters().fast == Some(true),
-            });
+        let parts = resolved.selection.parameters().variant_parts();
         models.push(AdvertisedModel {
             policy: policy(resolved.selection.id().to_owned(), Vec::new()),
             label: variant_label(resolved.display_name(), parts.as_ref(), false),
@@ -671,11 +662,7 @@ fn parent_requested_model_name(
         .iter()
         .find(|entry| entry.id == resolved.selection.id())
         .and_then(|entry| {
-            let parts = ModelVariantParts {
-                context: parameters.context.clone()?,
-                effort: parameters.reasoning.clone(),
-                fast: parameters.fast == Some(true),
-            };
+            let parts = parameters.variant_parts()?;
             let slug = entry.axis.bake_slug(&entry.id, &parts);
             (entry.axis.parse_slug(&entry.id, &slug).as_ref() == Some(&parts)).then_some(slug)
         });

@@ -246,19 +246,11 @@ impl InferenceService {
         }
     }
 
-    pub async fn handle_run_request(
-        &self,
-        frame: &ipc::Frame,
-        lifecycle: Arc<Lifecycle>,
-    ) -> Result<()> {
-        let sink: Arc<dyn FrameSink> = lifecycle;
-        self.handle_run_request_with_sink(frame, sink).await
-    }
-
-    pub(crate) async fn handle_run_request_with_sink(
+    pub(crate) async fn handle_run_request(
         &self,
         frame: &ipc::Frame,
         sink: Arc<dyn FrameSink>,
+        turn_directory: Option<&tokio::sync::OnceCell<crate::model::ModelDirectory>>,
     ) -> Result<()> {
         let correlation = correlation(frame)?;
         let run_id = required(frame, "inference_run_id")?;
@@ -309,7 +301,21 @@ impl InferenceService {
             )
             .await;
         }
-        let directory = match self.model_directory().await {
+        let Some(turn_directory) = turn_directory else {
+            return send_error(
+                sink.as_ref(),
+                correlation,
+                Some(&request_id),
+                "protocol-error",
+                "never",
+                "inference run has no active parent turn",
+            )
+            .await;
+        };
+        let directory = match turn_directory
+            .get_or_try_init(|| self.model_directory())
+            .await
+        {
             Ok(directory) => directory,
             Err(error) => {
                 return send_error(
@@ -395,7 +401,7 @@ impl InferenceService {
         }
         let catalog = Self::catalog(&directory);
         let subagent_model_overrides =
-            match resolve_subagent_model_overrides(&request.subagent_model_overrides, &catalog) {
+            match resolve_subagent_model_overrides(&request.subagent_model_overrides, &directory) {
                 Ok(overrides) => overrides,
                 Err(error) => {
                     return send_error(
@@ -853,60 +859,45 @@ impl InferenceService {
 
 fn resolve_subagent_model_overrides(
     overrides: &[inference_pb::RunInferenceSubagentModelOverride],
-    catalog: &[CatalogModel],
+    directory: &crate::model::ModelDirectory,
 ) -> Result<Vec<inference_pb::RunInferenceResolvedSubagentModelOverride>> {
     use inference_pb::run_inference_subagent_model_override::Selection;
-    overrides
-        .iter()
-        .filter_map(|entry| {
-            let (kind, model_id) = match entry.selection.as_ref()? {
-                Selection::Inherit(true) => ("inherit", None),
-                Selection::Disabled(true) => ("disabled", None),
-                Selection::Model(requested) => {
-                    let Some(model) = catalog.iter().find(|model| {
-                        model.id == requested.model_id
-                            || model
-                                .axis
-                                .parse_slug(&model.id, &requested.model_id)
-                                .is_some()
-                    }) else {
-                        return Some(Err(Error::Protocol(format!(
-                            "subagent model is not configured: {}",
-                            requested.model_id
-                        ))));
-                    };
-                    let mut parts = model
-                        .axis
-                        .parse_slug(&model.id, &requested.model_id)
-                        .or_else(|| model.axis.default_parts());
-                    if let Some(parts) = parts.as_mut() {
-                        for parameter in &requested.parameters {
-                            match parameter.id.as_str() {
-                                "context" => parts.context = parameter.value.clone(),
-                                "effort" | "reasoning" => {
-                                    parts.effort = Some(parameter.value.clone())
-                                }
-                                "fast" => parts.fast = parameter.value == "true",
-                                _ => {}
-                            }
-                        }
-                    }
-                    let slug = parts
-                        .map(|parts| model.axis.bake_slug(&model.id, &parts))
-                        .unwrap_or_else(|| model.id.clone());
-                    ("model", Some(slug))
-                }
-                _ => return None,
-            };
-            Some(Ok(
-                inference_pb::RunInferenceResolvedSubagentModelOverride {
-                    subagent_type: entry.subagent_type.clone(),
-                    kind: kind.into(),
-                    model_id,
-                },
-            ))
-        })
-        .collect()
+    let mut resolved = Vec::new();
+    for entry in overrides {
+        let (kind, model_id) = match entry.selection.as_ref() {
+            Some(Selection::Inherit(true)) => ("inherit", None),
+            Some(Selection::Disabled(true)) => ("disabled", None),
+            Some(Selection::Model(requested)) => {
+                let selection = ModelSelection::from_submission(
+                    directory,
+                    &requested.model_id,
+                    requested
+                        .parameters
+                        .iter()
+                        .map(|p| (p.id.as_str(), p.value.as_str())),
+                )?;
+                let ModelSelection::Local { id, parameters } = selection else {
+                    return Err(Error::Protocol(format!(
+                        "subagent model is not configured: {}",
+                        requested.model_id
+                    )));
+                };
+                let entry = directory.require_available(&id)?;
+                let slug = parameters
+                    .variant_parts()
+                    .map(|parts| entry.axis.bake_slug(&id, &parts))
+                    .unwrap_or(id);
+                ("model", Some(slug))
+            }
+            _ => continue,
+        };
+        resolved.push(inference_pb::RunInferenceResolvedSubagentModelOverride {
+            subagent_type: entry.subagent_type.clone(),
+            kind: kind.into(),
+            model_id,
+        });
+    }
+    Ok(resolved)
 }
 
 fn validate_invoke_identity(

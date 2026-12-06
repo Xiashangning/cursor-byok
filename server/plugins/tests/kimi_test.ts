@@ -210,7 +210,7 @@ Deno.test("用量解析兼容新旧套餐形状、字符串数值与损坏字段
 });
 
 Deno.test("refreshAccount 轮换过期令牌、容忍额度失败并识别失效凭证", async () => {
-  // 过期 JWT:刷新授予换新令牌,/models 探针先旧后新;额度查询失败不影响凭证结论。
+  // 过期 JWT:先轮换令牌,再用新令牌探测;额度查询失败不影响凭证结论。
   const expired = jwt({
     sub: "user-1",
     exp: Math.floor(Date.now() / 1000) - 60,
@@ -248,7 +248,7 @@ Deno.test("refreshAccount 轮换过期令牌、容忍额度失败并识别失效
   );
   assertEquals(
     requests.filter((entry) => entry.url.endsWith("/models")).map((entry) => entry.authorization),
-    [`Bearer ${expired}`, "Bearer token-new"],
+    ["Bearer token-new"],
   );
   const data = rotated.privateData as Record<string, unknown>;
   assertEquals(data.accessToken, "token-new");
@@ -279,6 +279,40 @@ Deno.test("refreshAccount 轮换过期令牌、容忍额度失败并识别失效
   );
   assertEquals(usageFailure.state, { status: "ready" });
   assertEquals(usageFailure.privateData, undefined);
+});
+
+Deno.test("refreshAccount 未临期不轮换令牌,仍刷新额度", async () => {
+  const token = jwt({
+    sub: "user-1",
+    exp: Math.floor((Date.now() + 60 * 60_000) / 1000),
+  });
+  const draft = await credentialDraft({
+    accessToken: token,
+    refreshToken: "refresh-old",
+    displayName: null,
+  });
+  const calls: string[] = [];
+  const patch = await refreshAccount(
+    kimiSnapshot(draft.privateData, "kimi-refresh-not-expiring"),
+    context({
+      fetch: (url) => {
+        calls.push(url);
+        assert(!url.endsWith("/oauth/token"));
+        if (url.endsWith("/models")) return response('{"data":[]}');
+        if (url.endsWith("/usages")) return response({ usages: [] });
+        assertEquals(url, "https://api.kimi.com/coding/v1/me");
+        return response({ data: { user_level_name: "Allegro" } });
+      },
+    }),
+  );
+  assertEquals(calls, [
+    "https://api.kimi.com/coding/v1/models",
+    "https://api.kimi.com/coding/v1/usages",
+    "https://api.kimi.com/coding/v1/me",
+  ]);
+  const data = patch.privateData as Record<string, unknown>;
+  assertEquals(data.accessToken, token);
+  assertEquals(data.refreshToken, "refresh-old");
 });
 
 Deno.test("refreshAccount 保存额度、冷却耗尽账号并投影指标", async () => {
@@ -422,11 +456,11 @@ Deno.test("refreshAccessToken 轮换或拒绝刷新授予,tokenExpiring 跟随 J
       await data({ sub: "user-1", exp: (now + 30_000) / 1000 }),
       now,
     ),
-    "within the 60s skew counts as expiring",
+    "within the 10-minute skew counts as expiring",
   );
   assert(
     !tokenExpiring(
-      await data({ sub: "user-1", exp: (now + 120_000) / 1000 }),
+      await data({ sub: "user-1", exp: (now + 11 * 60_000) / 1000 }),
       now,
     ),
   );

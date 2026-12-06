@@ -69,6 +69,7 @@ pub struct LocalTurn {
     pub request_id: String,
     pub session_id: String,
     pub turn_id: String,
+    pub(crate) model_directory: Arc<tokio::sync::OnceCell<crate::model::ModelDirectory>>,
     frames: Mutex<mpsc::Receiver<Frame>>,
     bridge: Bridge,
     cancelled: CancellationToken,
@@ -104,6 +105,7 @@ impl LocalTurn {
 
 #[derive(Clone)]
 struct TurnSink {
+    model_directory: Arc<tokio::sync::OnceCell<crate::model::ModelDirectory>>,
     session_id: String,
     turn_id: String,
     sender: mpsc::Sender<Frame>,
@@ -214,6 +216,7 @@ impl Bridge {
     pub async fn start_turn(&self, request: StartTurn) -> ServerResult<LocalTurn> {
         let process = self.ensure_process().await?;
         let (sender, receiver) = mpsc::channel(TURN_QUEUE);
+        let model_directory = Arc::new(tokio::sync::OnceCell::new());
         {
             let mut turns = process.turns.lock().await;
             if self.shutting_down.load(Ordering::Acquire) {
@@ -225,6 +228,7 @@ impl Bridge {
             turns.insert(
                 request.request_id.clone(),
                 TurnSink {
+                    model_directory: Arc::clone(&model_directory),
                     session_id: request.session_id.clone(),
                     turn_id: request.turn_id.clone(),
                     sender,
@@ -253,6 +257,7 @@ impl Bridge {
             return Err(ServerError::Protocol(error.to_string()));
         }
         Ok(LocalTurn {
+            model_directory,
             request_id: request.request_id,
             session_id: request.session_id,
             turn_id: request.turn_id,
@@ -738,8 +743,19 @@ fn spawn_dispatcher(
                     publish_exec(&exec_subscribers, event).await;
                 }
                 FrameType::InferenceRunRequest => {
+                    let turn = process
+                        .turns
+                        .lock()
+                        .await
+                        .get(frame.string("request_id").unwrap_or_default())
+                        .filter(|turn| Some(turn.session_id.as_str()) == frame.string("session_id"))
+                        .cloned();
                     if let Err(error) = inference
-                        .handle_run_request(&frame, Arc::clone(&lifecycle))
+                        .handle_run_request(
+                            &frame,
+                            lifecycle.clone(),
+                            turn.as_ref().map(|turn| turn.model_directory.as_ref()),
+                        )
                         .await
                     {
                         tracing::warn!(
@@ -1073,6 +1089,7 @@ pub(crate) mod test {
         let (sender, receiver) = mpsc::channel(1);
         (
             LocalTurn {
+                model_directory: Default::default(),
                 request_id: request_id.into(),
                 session_id: session_id.into(),
                 turn_id: turn_id.into(),
