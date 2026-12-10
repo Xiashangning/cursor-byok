@@ -68,8 +68,9 @@ pub(super) async fn fixture() -> Fixture {
     .await;
     write_search_db(&support.join("User/globalStorage/conversation-search.db")).await;
     write_files(&dot_cursor, &support);
+    let stores = support.join("AgentStores/cursor_agent_stores");
     Fixture {
         directory,
-        paths: CursorPaths::at(dot_cursor, support),
+        paths: CursorPaths::at(dot_cursor, support, stores),
     }
 }

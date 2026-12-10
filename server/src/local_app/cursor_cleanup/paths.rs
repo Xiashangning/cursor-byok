@@ -32,6 +32,7 @@ const UUID_LEN: usize = 36;
 pub struct CursorPaths {
     dot_cursor: PathBuf,
     support: PathBuf,
+    stores: PathBuf,
     local_loop: PathBuf,
 }
 
@@ -55,10 +56,12 @@ impl CursorPaths {
                 )))
             }
         };
-        Ok(Self::at(home.join(".cursor"), support))
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let stores = stores_directory(&support, runtime.as_deref());
+        Ok(Self::at(home.join(".cursor"), support, stores))
     }
 
-    pub(crate) fn at(dot_cursor: PathBuf, support: PathBuf) -> Self {
+    pub(crate) fn at(dot_cursor: PathBuf, support: PathBuf, stores: PathBuf) -> Self {
         let local_loop = dot_cursor
             .parent()
             .map(|parent| parent.join(".cursor-byok"))
@@ -66,6 +69,7 @@ impl CursorPaths {
         Self {
             dot_cursor,
             support,
+            stores,
             local_loop,
         }
     }
@@ -99,10 +103,10 @@ impl CursorPaths {
         Ok(roots)
     }
 
-    /// `AgentStores/cursor_agent_stores/<conversation id>` directories.
+    /// `cursor_agent_stores/<conversation id>` directories.
     pub(super) fn store_roots(&self) -> HashMap<String, PathBuf> {
         let mut roots = HashMap::new();
-        for entry in read_dir(&self.support.join("AgentStores/cursor_agent_stores")) {
+        for entry in read_dir(&self.stores) {
             let name = entry.file_name().to_string_lossy().into_owned();
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) && is_uuid(&name) {
                 roots.insert(name, entry.path());
@@ -194,6 +198,19 @@ impl CursorPaths {
             .then_some(path)
             .into_iter()
             .collect()
+    }
+}
+
+/// Cursor puts per-conversation agent stores in its user-data directory on
+/// macOS and Windows, but in the session runtime directory on Linux.
+pub(super) fn stores_directory(support: &Path, runtime: Option<&Path>) -> PathBuf {
+    if cfg!(target_os = "linux") {
+        runtime
+            .map(Path::to_path_buf)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("cursor_agent_stores")
+    } else {
+        support.join("AgentStores/cursor_agent_stores")
     }
 }
 

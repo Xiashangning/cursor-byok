@@ -108,11 +108,24 @@ fn build_session(id: &str, kind: SessionKind, inventory: &Inventory) -> Session 
         .find_map(|directory| first_user_message(directory, id))
         .unwrap_or_default();
     let title = header
-        .map(|header| header.name.as_str())
+        .map(|header| header.name.trim())
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
-        .or_else(|| inventory.search_titles.get(id).cloned())
-        .or_else(|| preview.lines().next().map(str::to_owned))
+        .or_else(|| {
+            inventory
+                .search_titles
+                .get(id)
+                .map(|title| title.trim())
+                .filter(|title| !title.is_empty())
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            preview
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| "无标题会话".to_owned());
     Session {
         id: id.to_owned(),

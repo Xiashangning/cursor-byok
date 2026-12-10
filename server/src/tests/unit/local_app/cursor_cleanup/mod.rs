@@ -186,6 +186,7 @@ async fn cleanup_does_not_follow_linked_cache_or_support_ancestors() {
     let paths = CursorPaths::at(
         fixture.root().join(".cursor"),
         link.join("Application Support/Cursor"),
+        link.join("Application Support/Cursor/AgentStores/cursor_agent_stores"),
     );
     let cache = support.join("Cache");
     std::fs::create_dir(&cache).unwrap();
@@ -420,6 +421,9 @@ async fn missing_global_database_is_a_configuration_error() {
     let paths = CursorPaths::at(
         directory.path().join(".cursor"),
         directory.path().join("Library/Application Support/Cursor"),
+        directory
+            .path()
+            .join("Library/Application Support/Cursor/AgentStores/cursor_agent_stores"),
     );
     let error = scan_at(&paths, false).await.unwrap_err();
     assert!(matches!(error, crate::Error::Config(_)), "{error:?}");
@@ -458,4 +462,24 @@ async fn resolved_paths_stay_under_the_configured_roots() {
         .unwrap();
     apply_at(&fixture.paths, &preview, stopped).await.unwrap();
     assert_eq!(std::fs::read(outside).unwrap(), b"outside");
+}
+
+#[test]
+fn agent_stores_use_the_platform_directory() {
+    let support = std::path::Path::new("/support");
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            super::paths::stores_directory(support, Some(std::path::Path::new("/run/user/1000"))),
+            std::path::PathBuf::from("/run/user/1000/cursor_agent_stores")
+        );
+        assert_eq!(
+            super::paths::stores_directory(support, None),
+            std::env::temp_dir().join("cursor_agent_stores")
+        );
+    } else {
+        assert_eq!(
+            super::paths::stores_directory(support, None),
+            support.join("AgentStores/cursor_agent_stores")
+        );
+    }
 }

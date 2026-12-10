@@ -249,6 +249,9 @@ async fn kv_cleanup_requires_a_known_format_and_exact_owner() {
 fn process_listings_check_executable_names_and_fail_closed() {
     use super::super::process::listing_blocks_cleanup as blocks;
     assert!(blocks(Some("/opt/cursor/cursor\n"), false));
+    // Linux `ps -axo comm=` reports the bare, 15-byte-truncated executable name.
+    assert!(blocks(Some("cursor\n"), false));
+    assert!(blocks(Some("/usr/share/cursor/cursor\n"), false));
     assert!(blocks(
         Some("/Applications/Cursor.app/Contents/MacOS/Cursor Helper (GPU)"),
         false
