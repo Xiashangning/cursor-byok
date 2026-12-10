@@ -1523,6 +1523,17 @@ export function createDurableStorageBackend(options) {
     } catch {}
     registry.releaseSession(sessionId);
     closedSessions.add(sessionId);
+    try {
+      const swept = await compactSession(sessionId);
+      if (swept.deleted > 0) {
+        log.info(
+          `[storage] compacted session ${sessionId}: removed ${swept.deleted} unreachable blob(s), ` +
+            `${swept.before} -> ${swept.after} bytes`,
+        );
+      }
+    } catch (error) {
+      log.warn(`[storage] compaction for session ${sessionId} skipped: ${error.message}`);
+    }
   }
 
   async function restoreListing(sessionId, oldMeta) {
@@ -1688,6 +1699,58 @@ export function createDurableStorageBackend(options) {
     return { committed: true };
   }
 
+  // Only the latest root makes a blob reachable. Superseded message/step blobs
+  // stay behind after live checkpoints, so a quiescent session is swept back to
+  // its committed closure. The sweep is skipped unless that closure itself can
+  // be verified, and the root blob is always kept.
+  async function compactSession(sessionId) {
+    const host = readHostRootSync(storage, sessionId);
+    if (host.kind !== "ok") return { sessionId, skipped: host.kind };
+    const reader = createHostBlobReader(storage, sessionId);
+    let blobs;
+    try {
+      blobs = await collectBlobClosure(closureContext, host.bytes, (hash) => {
+        const found = reader.get(hash);
+        if (found === undefined) {
+          throw new StorageError("checkpoint-blob-missing", `compact blob ${hash} is missing`);
+        }
+        return found;
+      }, "compact");
+    } finally {
+      reader.close();
+    }
+    const keep = new Set(blobs.map((blob) => blob.hash));
+    keep.add(hashHex(host.bytes));
+    if (host.manifest?.latestRootBlobIdHex) keep.add(host.manifest.latestRootBlobIdHex);
+    return { sessionId, ...sweepUnreachableBlobs(sessionId, keep) };
+  }
+
+  function sweepUnreachableBlobs(sessionId, keep) {
+    const dbPath = path.join(sessionsDir, sessionId, SESSION_DB);
+    if (!fs.existsSync(dbPath)) return { deleted: 0, before: 0, after: 0 };
+    const before = fs.statSync(dbPath).size;
+    let db;
+    try {
+      db = new DatabaseSync(dbPath);
+      db.exec("PRAGMA busy_timeout = 5000;");
+      db.exec("CREATE TEMP TABLE keep_blob (key TEXT PRIMARY KEY);");
+      const insert = db.prepare("INSERT OR IGNORE INTO keep_blob (key) VALUES (?)");
+      db.exec("BEGIN IMMEDIATE;");
+      for (const hash of keep) insert.run(BLOB_PREFIX + hash);
+      const deleted = db
+        .prepare("DELETE FROM cursorDiskKV WHERE key LIKE 'agentKv:blob:%' AND key NOT IN (SELECT key FROM keep_blob)")
+        .run().changes;
+      db.exec("COMMIT;");
+      if (deleted > 0) db.exec("VACUUM;");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      return { deleted, before, after: fs.statSync(dbPath).size };
+    } finally {
+      try {
+        db?.close();
+      } catch {}
+    }
+  }
+
   async function recoverNow() {
     fs.mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
     const committed = [];
@@ -1804,9 +1867,22 @@ export function createDurableStorageBackend(options) {
       }
     }
     const sessions = storage.listSessionIds();
+    const compacted = [];
     for (const sessionId of sessions) {
       const stillPending = entries.some((entry) => entry.sessionId === sessionId && fs.existsSync(entry.directory));
       if (stillPending) continue;
+      try {
+        const swept = await compactSession(sessionId);
+        if (swept.deleted > 0) {
+          compacted.push(swept);
+          log.info(
+            `[storage] compacted session ${sessionId}: removed ${swept.deleted} unreachable blob(s), ` +
+              `${swept.before} -> ${swept.after} bytes`,
+          );
+        }
+      } catch (error) {
+        log.warn(`[storage] compaction for session ${sessionId} skipped: ${error.message}`);
+      }
       try {
         fs.rmSync(path.join(sessionsDir, sessionId, MARKER_FILE), { force: true });
       } catch {}
@@ -1816,6 +1892,7 @@ export function createDurableStorageBackend(options) {
       committed: [...new Set(committed)].sort(),
       rolledBack: [...new Set(rolledBack)].sort(),
       failures,
+      compacted,
     };
   }
 

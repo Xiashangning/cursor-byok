@@ -11,6 +11,7 @@ import { appStore, useAppStore } from "../../shared/store/appStore";
 import { formatTimeInput, parseTimeInput } from "../../shared/utils/parseTimeInput";
 import { modelProviderName } from "../../shared/utils/modelProvider";
 import { claudeIcon, flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
+import row from "../../shared/ui/CardRow.module.scss";
 import { useI18n } from "../../i18n/store";
 import styles from "./HomePage.module.scss";
 
@@ -244,7 +245,7 @@ export function HomePage() {
       key: "metrics",
       estimatedHeight: rangeError || (rangeBusy && !rangeOverview) ? 158 : 130,
       content: <div className={styles.metricsSection} aria-busy={rangeBusy}>
-        {rangeError && <p className={styles.error} role="alert">{t("错误：{error}", { error: rangeError })}</p>}
+        {rangeError && <p className={row.error} role="alert">{t("错误：{error}", { error: rangeError })}</p>}
         {!rangeError && rangeBusy && !rangeOverview && <p className={styles.loading} role="status">{t("正在加载…")}</p>}
         <HomeMetrics data={metrics} refreshVersion={refreshVersion} />
       </div>,
@@ -262,7 +263,7 @@ export function HomePage() {
       key: "activity",
       estimatedHeight: activityError ? 270 : 240,
       content: <div className={styles.activitySection}>
-        {activityError && <p className={styles.error} role="alert">{t("错误：{error}", { error: activityError })}</p>}
+        {activityError && <p className={row.error} role="alert">{t("错误：{error}", { error: activityError })}</p>}
         <ContributionCalendarChart
           unit={activityUnit}
           onUnitChange={setActivityUnit}

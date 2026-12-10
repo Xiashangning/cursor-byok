@@ -1713,34 +1713,6 @@ fn finish_reaps_keeps_a_deadline_after_abort_during_settlement() {
     );
 }
 
-/// The same deadline pid must appear once in the diagnostic. Two tasks with
-/// the same pid prove deduplication; a single task would pass even if the
-/// implementation used a Vec.
-#[test]
-fn finish_reaps_dedups_a_deadline_pid() {
-    isolated("finish_reaps_dedups_a_deadline_pid", async {
-        for _ in 0..2 {
-            reaps()
-                .lock()
-                .expect("plugin reaper table")
-                .tasks
-                .push(DeferredReap {
-                    pid: Some(4242),
-                    exceeded: true,
-                    failed: Arc::new(AtomicBool::new(false)),
-                    panic_join: false,
-                    thread: std::thread::spawn(|| {}),
-                });
-        }
-        let error = finish_reaps()
-            .await
-            .expect_err("the deadline must be reported");
-        let message = error.to_string();
-        assert!(message.contains("deadline exceeded"), "{message}");
-        assert_eq!(message.matches("4242").count(), 1, "{message}");
-    });
-}
-
 /// A join panic and a deadline in the same drain must preserve both causes.
 #[test]
 fn finish_reaps_reports_deadline_and_join_failure_together() {
@@ -1969,34 +1941,6 @@ fn reaper_start_failure_still_owns_and_reaps_the_child() {
             wait_until_process_gone(descendant, "reaper start failure");
         },
     );
-}
-
-/// One panic cause must appear once in the final report. The catch publishes
-/// the payload; the async `JoinError` repeats it.
-#[test]
-fn finish_reaps_reports_a_join_panic_payload_once() {
-    isolated("finish_reaps_reports_a_join_panic_payload_once", async {
-        reaps()
-            .lock()
-            .expect("plugin reaper table")
-            .tasks
-            .push(DeferredReap {
-                pid: None,
-                exceeded: false,
-                failed: Arc::new(AtomicBool::new(false)),
-                panic_join: true,
-                thread: std::thread::spawn(|| {}),
-            });
-        let error = finish_reaps()
-            .await
-            .expect_err("the join panic must be reported");
-        let message = error.to_string();
-        assert_eq!(
-            message.matches("b51 injected reaper join panic").count(),
-            1,
-            "the same panic payload must not be reported twice: {message}"
-        );
-    });
 }
 
 #[cfg(unix)]

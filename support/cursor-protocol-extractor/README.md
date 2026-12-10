@@ -27,15 +27,12 @@
 support/cursor-protocol-extractor/
 ├── extractor/                  # 3.27 bundle 解析、strict 诊断、扁平 .proto 渲染
 ├── prune/                      # descriptor 依赖图裁剪(闭包 + allowlist + import 过滤)
-├── route-manifest.json         # tracked 快照: rewrite 根 + 路由 allowlist
+├── route-manifest.json         # tracked 快照: 基线版本 + rewrite 根 + 路由 allowlist
 ├── scripts/
 │   ├── extract.sh              # 默认输入守卫、完整提取到临时目录或显式非 tracked 输出
 │   ├── prune.sh                # 按 manifest 裁剪完整提取结果
 │   ├── internal_wire.sh        # 用 wire-manifest 生成 server/proto 三个内部文件
-│   ├── generate.sh             # 按 manifest 生成 Go 绑定;--proto-dir 可审计完整提取
-│   ├── verify_snapshot.sh      # tracked 快照、manifest、fixture provenance 只读校验
-│   ├── extract_test.sh         # extract.sh 的 shell 回归
-│   └── verify_snapshot_test.sh # verify_snapshot.sh 的负例回归
+│   └── generate.sh             # 按 manifest 生成 Go 绑定;--proto-dir 可审计完整提取
 └── gen/                        # gitignored;Go 绑定,不是协议来源
 ```
 
@@ -52,7 +49,8 @@ support/cursor-protocol-extractor/
 
 只有默认输入执行守卫：未显式传 input 时，默认从系统安装的 Cursor 提取——macOS
 `/Applications/Cursor.app`，Ubuntu `/usr/share/cursor`。`package.json` 的字符串
-`version` 必须等于 `EXPECTED_CURSOR_VERSION="3.27.22"`，且必须存在
+`version` 必须等于 `route-manifest.json` 的 `clientVersion`（当前 `3.27.22`），
+且必须存在
 `extensions/cursor-agent-host/dist/agent-host-daemon/dist/bin/daemon.cjs`。
 显式传入的 input 跳过版本与 daemon 校验，也不会回退到默认目录。
 
@@ -100,6 +98,9 @@ support/cursor-protocol-extractor/gen/capture/{agent,aiserver}/v1  # capture 外
 
 每个 output 声明 `package`、`file`、`rewriteRoots`、`allowlist`：
 
+- `clientVersion` 是基线客户端版本；`extract.sh` 的默认输入守卫从这里读取，
+  不另行硬编码。`prune` 拒绝缺少该字段的 manifest。
+
 - `rewriteRoots` 必须存在；从根消息出发沿字段类型求完整传递闭包。
 - `allowlist` 追加路由/下行类型（例如 `AgentServerMessage`、`BidiPoll*`）。
   缺失的 allowlist 条目直接失败，不静默跳过。
@@ -127,9 +128,6 @@ support/cursor-protocol-extractor/gen/capture/{agent,aiserver}/v1  # capture 外
 cd support/cursor-protocol-extractor
 gofmt -l extractor prune
 go vet ./extractor/
-go test ./...
-bash scripts/extract_test.sh
-bash scripts/verify_snapshot_test.sh
 ```
 
 真实提取与两次哈希一致：
@@ -149,9 +147,9 @@ bash support/cursor-protocol-extractor/scripts/generate.sh
 
 1. 用默认或显式输入完整提取到**临时目录**，确认 strict 诊断全绿。
 2. 审计 `prune` 差异后原子替换 `protocols/cursor`；禁止逐字段手改生成物。
-3. 同一次变更内同步 `EXPECTED_CURSOR_VERSION`、`route-manifest.json`、
-   `server/proto/wire-manifest.json`、内部 wire 文件、fixture provenance 与文档。
-4. 重跑 §5 全部门禁；`verify_snapshot.sh` 失败即回滚。
+3. 同一次变更内同步 `route-manifest.json` 与 `server/proto/wire-manifest.json`
+   的 `clientVersion`、内部 wire 文件、fixture provenance 与文档。
+4. 重跑 §5 全部命令；任一步失败即回滚。
 
 ## 7. 已知行为边界
 

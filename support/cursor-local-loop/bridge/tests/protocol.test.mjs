@@ -42,6 +42,7 @@ function runRequest(overrides = {}) {
     },
     workspace_override: null,
     switch_revision: null,
+    generate_image_enabled: false,
     ...overrides,
   };
 }
@@ -112,6 +113,7 @@ test("rejects unknown, missing, null, wrong-typed, and prototype frame types", (
   assert.throws(() => validateFrame(missing), /missing .*field/);
   assert.throws(() => validateFrame(runRequest({ model_selection: null })), /must not be null/);
   assert.throws(() => validateFrame(runRequest({ switch_revision: "1" })), /integer/);
+  assert.throws(() => validateFrame(runRequest({ generate_image_enabled: 1 })), /must be boolean/);
   assert.throws(() => validateFrame(runRequest({ conversation_identity: { subagent_kind: "child" } })), /missing object field/);
   assert.throws(() => validateFrame({ ...runRequest(), type: "toString" }), /unknown frame type/);
   assert.throws(() => validateFrame({ ...runRequest(), type: "made-up" }), /unknown frame type/);

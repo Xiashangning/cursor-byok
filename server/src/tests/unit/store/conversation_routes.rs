@@ -70,3 +70,68 @@ async fn unknown_conversation_has_no_projection() {
         .unwrap()
         .is_none());
 }
+
+#[tokio::test]
+async fn replace_updates_route_and_model_but_keeps_an_existing_child_kind() {
+    let store = store().await;
+    let mut original = route("conversation-replace", "model-a");
+    original.subagent_kind = Some("explore".into());
+    store.claim_conversation_route(&original).await.unwrap();
+
+    let mut replaced = route("conversation-replace", "gpt-5");
+    replaced.route = RouteKind::Official;
+    replaced.model_selection = ModelSelection::Official {
+        model: "gpt-5".into(),
+        parameters: SelectionParameters::default(),
+    };
+    replaced.subagent_kind = Some("generalPurpose".into());
+    store.replace_conversation_route(&replaced).await.unwrap();
+
+    let loaded = store
+        .conversation_route("conversation-replace")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.route, RouteKind::Official);
+    assert_eq!(loaded.model_selection.id(), "gpt-5");
+    assert_eq!(
+        loaded.subagent_kind.as_deref(),
+        Some("explore"),
+        "an existing child kind is never overwritten"
+    );
+}
+
+#[tokio::test]
+async fn replace_fills_a_missing_child_kind() {
+    let store = store().await;
+    store
+        .claim_conversation_route(&route("conversation-kind", "model-a"))
+        .await
+        .unwrap();
+
+    let mut replaced = route("conversation-kind", "model-b");
+    replaced.subagent_kind = Some("generalPurpose".into());
+    store.replace_conversation_route(&replaced).await.unwrap();
+
+    let loaded = store
+        .conversation_route("conversation-kind")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.model_selection.id(), "model-b");
+    assert_eq!(loaded.subagent_kind.as_deref(), Some("generalPurpose"));
+}
+
+#[tokio::test]
+async fn replace_of_an_unknown_conversation_changes_nothing() {
+    let store = store().await;
+    store
+        .replace_conversation_route(&route("conversation-missing", "model-a"))
+        .await
+        .unwrap();
+    assert!(store
+        .conversation_route("conversation-missing")
+        .await
+        .unwrap()
+        .is_none());
+}

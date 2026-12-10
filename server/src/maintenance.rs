@@ -27,10 +27,9 @@ use crate::{
 /// The one data-root allowlist shared by reset statistics and reset deletion.
 /// Cursor's own directories (`plugins`, `ca`, `ca.previous-*`, database and
 /// lock files) are intentionally absent.
-const RESET_TARGETS: [(&str, ResetTargetKind); 8] = [
+const RESET_TARGETS: [(&str, ResetTargetKind); 7] = [
     ("local-loop", ResetTargetKind::Directory),
     ("local-loop.pid", ResetTargetKind::File),
-    ("service.runtime.json", ResetTargetKind::File),
     ("cursor-state.vscdb", ResetTargetKind::File),
     ("cache", ResetTargetKind::Directory),
     ("rules", ResetTargetKind::Directory),

@@ -115,13 +115,6 @@ async fn calls_list_has_only_provider_invocations() {
         assert_eq!(row["invocation_id"], "invocation");
         assert_eq!(row["provider_type"], "plugin");
     }
-    let legacy_tables: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'cursor_run_traces'",
-    )
-    .fetch_one(store.pool())
-    .await
-    .unwrap();
-    assert_eq!(legacy_tables, 0);
     store.pool().close().await;
 }
 

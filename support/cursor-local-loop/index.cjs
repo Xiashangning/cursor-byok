@@ -14,7 +14,8 @@ try {
 }
 
 // Fixed BYOK surface: web tools are advertised and proxied to Rust search/,
-// GenerateImage, Connect SCM and XSearch are disabled. The client surface owns background wakeups and goal
+// Connect SCM and XSearch are disabled. GenerateImage availability is resolved
+// for each turn. The client surface owns background wakeups and goal
 // continuation, so the host never starts a continuation turn of its own.
 const BYOK_TOOL_AVAILABILITY = Object.freeze({
   webSearch: true,
@@ -39,7 +40,12 @@ function createByokAgentClient(options) {
     inferenceClient: options.inferenceClient,
     agentToolsClient: options.agentToolsClient,
     agentModule: options.agentModule,
-    toolAvailability: BYOK_TOOL_AVAILABILITY,
+    toolAvailability: {
+      ...BYOK_TOOL_AVAILABILITY,
+      get generateImage() {
+        return options.generateImageEnabled?.() === true;
+      },
+    },
     hostContinuesGoals: false,
     metricTags: options.metricTags,
     retryLogging: options.retryLogging,

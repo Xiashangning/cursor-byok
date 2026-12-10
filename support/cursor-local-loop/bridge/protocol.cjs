@@ -146,6 +146,7 @@ const FRAMES = {
       conversation_identity: field(OBJECT, { validate: validateConversationIdentity }),
       workspace_override: field(NULLABLE_OBJECT, { validate: validateWorkspaceOverride }),
       switch_revision: field(SWITCH_REVISION, { nullable: true }),
+      generate_image_enabled: field("bool"),
     },
   },
   client_message: {

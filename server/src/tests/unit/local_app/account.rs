@@ -477,7 +477,6 @@ async fn clearing_a_missing_cached_server_config_db_is_a_noop() {
 
     clear_cached_server_config_at(&path).await.unwrap();
 
-    assert!(!path.exists());
     assert!(!path.parent().unwrap().exists());
 }
 

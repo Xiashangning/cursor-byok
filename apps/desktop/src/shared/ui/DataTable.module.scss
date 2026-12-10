@@ -8,6 +8,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  // 固定列背景:前景色与表底色混合成不透明浅灰,行悬停时也保持不变。
+  --oa-table-pinned-background: color-mix(in srgb, var(--vscode-foreground) 6%, var(--vscode-editorWidget-background));
+  --oa-table-sticky-width: 56px;
 }
 
 .tableRegion {
@@ -22,6 +25,18 @@
   border-radius: var(--oa-card-radius);
 }
 
+.hasStickyRight::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  right: var(--oa-table-sticky-width);
+  bottom: 0;
+  width: 10px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, rgb(0 0 0 / 12%));
+}
+
 .viewport {
   position: relative;
   flex: 1 1 auto;
@@ -29,10 +44,6 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-}
-
-.tableViewport {
-  overflow-x: auto;
 }
 
 .tableContent {
@@ -68,7 +79,8 @@
     height: 32px;
     padding: 0 12px;
     overflow: hidden;
-    text-align: left;
+    text-align: center;
+    vertical-align: middle;
     text-overflow: ellipsis;
     white-space: nowrap;
     border-bottom: 1px solid var(--vscode-sideBar-border);
@@ -88,21 +100,23 @@
   tbody tr:hover td {
     background: var(--vscode-list-hoverBackground);
   }
+
+  // 固定列不跟随行悬停变色,保持不透明。
+  tbody tr:hover .stickyRight {
+    background: var(--oa-table-pinned-background);
+  }
 }
 
 .stickyRight {
   position: sticky;
   right: 0;
   z-index: 1;
-  width: 72px;
-  min-width: 72px;
-  background: var(--vscode-editor-background);
+  width: var(--oa-table-sticky-width);
+  min-width: var(--oa-table-sticky-width);
+  background: var(--oa-table-pinned-background);
 }
 
 thead .stickyRight {
   z-index: 3;
-}
-
-tbody .stickyRight {
-  background: var(--vscode-editorWidget-background);
+  background: var(--oa-table-pinned-background);
 }

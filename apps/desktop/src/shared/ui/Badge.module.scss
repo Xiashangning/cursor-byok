@@ -1,0 +1,70 @@
+@use "../../styles/typography" as type;
+
+// Boxed label. The pill and the box are the same shape; only the radius differs
+// by intent, so both read from one place.
+.badge {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  color: var(--vscode-badge-foreground);
+  font-size: type.$font-size-2xs;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--vscode-badge-background) 40%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vscode-sideBar-border) 40%, transparent);
+  border-radius: 4px;
+}
+
+.truncating {
+  overflow: hidden;
+}
+
+.truncate {
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill {
+  border-radius: 999px;
+}
+
+// Bare text with a status dot, for dense lists where a box would add noise.
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  font-size: type.$font-size-2xs;
+  font-weight: 500;
+  white-space: nowrap;
+
+  &::before {
+    width: 5px;
+    height: 5px;
+    flex: 0 0 5px;
+    content: "";
+    background: currentColor;
+    border-radius: 50%;
+  }
+}
+
+.neutral { color: var(--vscode-descriptionForeground); }
+.info { color: var(--vscode-textLink-foreground); }
+.success { color: var(--vscode-testing-iconPassed); }
+.warning { color: var(--vscode-editorWarning-foreground); }
+.danger { color: var(--vscode-errorForeground); }
+
+.badge.info,
+.badge.success,
+.badge.warning,
+.badge.danger {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-color: color-mix(in srgb, currentColor 26%, transparent);
+}

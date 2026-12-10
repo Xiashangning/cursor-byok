@@ -61,6 +61,23 @@ function fetchError(message, isTimeout) {
   return field(2, Buffer.concat([stringField(1, message), Buffer.from([0x10, isTimeout ? 1 : 0])]));
 }
 
+function varintField(number, value) {
+  return Buffer.concat([varint(number * 8), varint(value)]);
+}
+
+function imageSuccess(imageData, mimeType) {
+  return field(1, Buffer.concat([stringField(1, imageData), stringField(2, mimeType)]));
+}
+
+function imageError({ error, modelRestricted = false, providerStatusCode, contentSafetyBlocked = false }) {
+  return field(2, Buffer.concat([
+    stringField(1, error),
+    varintField(2, modelRestricted ? 1 : 0),
+    ...(providerStatusCode === undefined ? [] : [varintField(3, providerStatusCode)]),
+    varintField(4, contentSafetyBlocked ? 1 : 0),
+  ]));
+}
+
 function toolClient(responseFor) {
   const calls = [];
   const client = createAgentToolsClient({
@@ -135,11 +152,58 @@ test("a bridge error rejects the web tool call instead of fabricating a result",
   );
 });
 
-test("fixed tools never send a frame", async () => {
+test("GenerateImage decodes the exact RPC success, error, and empty result", async () => {
+  const request = { toBinary: () => Buffer.from([0x0a, 0x04, 0x64, 0x72, 0x61, 0x77]) };
+  const success = toolClient(() => ({
+    data_base64: imageSuccess("aGVhZA==", "image/png").toString("base64"),
+    error: null,
+  }));
+  assert.deepEqual(await success.client.runGenerateImage(request), {
+    result: { case: "success", value: { imageData: "aGVhZA==", mimeType: "image/png" } },
+  });
+  assert.equal(success.calls[0].fields.tool, "generate_image");
+  assert.equal(success.calls[0].fields.data_base64, request.toBinary().toString("base64"));
+
+  const failure = toolClient(() => ({
+    data_base64: imageError({
+      error: "provider rejected the image",
+      modelRestricted: true,
+      providerStatusCode: 400,
+      contentSafetyBlocked: true,
+    }).toString("base64"),
+    error: null,
+  }));
+  assert.deepEqual(await failure.client.runGenerateImage(request), {
+    result: {
+      case: "error",
+      value: {
+        error: "provider rejected the image",
+        modelRestricted: true,
+        providerStatusCode: 400,
+        contentSafetyBlocked: true,
+      },
+    },
+  });
+
+  const withoutStatus = toolClient(() => ({
+    data_base64: imageError({ error: "restricted", modelRestricted: true }).toString("base64"),
+    error: null,
+  }));
+  assert.deepEqual(await withoutStatus.client.runGenerateImage(request), {
+    result: {
+      case: "error",
+      value: { error: "restricted", modelRestricted: true, contentSafetyBlocked: false },
+    },
+  });
+
+  const empty = toolClient(() => ({ data_base64: "", error: null }));
+  assert.deepEqual(await empty.client.runGenerateImage(request), { result: { case: undefined } });
+});
+
+test("fixed XSearch never sends a frame", async () => {
   const { client, calls } = toolClient(() => {
     throw new Error("transport must not be called");
   });
-  await assert.rejects(client.runGenerateImage(), (error) => codeOf(error) === "unsupported-tool");
   await assert.rejects(client.runXSearch(), (error) => codeOf(error) === "unsupported-tool");
   assert.equal(calls.length, 0);
 });

@@ -1,4 +1,5 @@
 import type { CallDetail } from "../../shared/api";
+import { EmptyState } from "../../shared/ui/EmptyState";
 import { JsonEditor } from "../../shared/ui/JsonEditor";
 import { Tabs, type TabItem } from "../../shared/ui/Tabs";
 import styles from "./CallDetails.module.scss";
@@ -52,15 +53,15 @@ export function CallDetails({ detail }: { detail: CallDetail }) {
     { value: "request", label: t("请求"), content: <section>
       {request ? <>
         <div className={styles.meta}>{t("字节数")}：{request.byte_count}</div>
-        <h4>{t("请求头")}</h4><JsonEditor ariaLabel={t("请求头")} value={JSON.stringify(request.headers)} readOnly />
-        <h4>{t("请求体")}</h4><JsonEditor ariaLabel={t("请求体")} value={JSON.stringify(request.body)} readOnly detail />
-      </> : <div className={styles.empty}>{t("未记录请求内容，请开启详细记录后重试。")}</div>}
+        <h4>{t("请求头")}</h4><JsonEditor ariaLabel={t("请求头")} value={JSON.stringify(request.headers)} readOnly preview />
+        <h4>{t("请求体")}</h4><JsonEditor ariaLabel={t("请求体")} value={JSON.stringify(request.body)} readOnly preview detail />
+      </> : <EmptyState compact>{t("未记录请求内容，请开启详细记录后重试。")}</EmptyState>}
     </section> },
     { value: "response", label: t("响应流"), content: <section>
       {chunks.length > 0 ? <>
         <div className={styles.meta}><span>{t("分块数")}：{chunks.length}</span><span>{t("字节数")}：{responseBytes}</span></div>
-        <JsonEditor ariaLabel={t("响应流")} value={responseBody} readOnly detail />
-      </> : <div className={styles.empty}>{t("未记录响应内容，请开启详细记录后重试。")}</div>}
+        <JsonEditor ariaLabel={t("响应流")} value={responseBody} readOnly preview detail />
+      </> : <EmptyState compact>{t("未记录响应内容，请开启详细记录后重试。")}</EmptyState>}
     </section> },
   ];
 

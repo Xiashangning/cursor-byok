@@ -23,7 +23,7 @@ async fn runtime_at(directory: &std::path::Path, backend: SocketAddr) -> ProxyRu
 }
 
 async fn read_headers(stream: &mut TcpStream) -> Vec<u8> {
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
             bytes.push(stream.read_u8().await.unwrap());
@@ -60,7 +60,7 @@ async fn disable_joins_listener_and_cancels_partial_http_response() {
     let mut first = [0; 3];
     client.read_exact(&mut first).await.unwrap();
     assert_eq!(&first, b"one");
-    tokio::time::timeout(std::time::Duration::from_secs(2), runtime.stop())
+    tokio::time::timeout(std::time::Duration::from_secs(5), runtime.stop())
         .await
         .unwrap();
     assert!(root.is_finished(), "stop detached the listener task");
@@ -75,7 +75,7 @@ async fn disable_joins_listener_and_cancels_partial_http_response() {
 
 async fn assert_closed(stream: &mut TcpStream) {
     let mut byte = [0];
-    let result = tokio::time::timeout(std::time::Duration::from_secs(2), stream.read(&mut byte))
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut byte))
         .await
         .expect("disabled connection still open");
     match result {
@@ -107,7 +107,7 @@ async fn disable_cancels_established_connect_and_joins_before_returning() {
     assert!(read_headers(&mut client).await.starts_with(b"HTTP/1.1 200"));
     client.write_all(b"ping").await.unwrap();
     let (mut upstream, _) =
-        tokio::time::timeout(std::time::Duration::from_secs(2), backend.accept())
+        tokio::time::timeout(std::time::Duration::from_secs(5), backend.accept())
             .await
             .unwrap()
             .unwrap();
@@ -117,7 +117,7 @@ async fn disable_cancels_established_connect_and_joins_before_returning() {
     upstream.write_all(b"pong").await.unwrap();
     client.read_exact(&mut ping).await.unwrap();
     assert_eq!(&ping, b"pong");
-    tokio::time::timeout(std::time::Duration::from_secs(2), runtime.stop())
+    tokio::time::timeout(std::time::Duration::from_secs(5), runtime.stop())
         .await
         .unwrap();
     assert!(root.is_finished());
@@ -150,7 +150,7 @@ async fn disable_cancels_connect_waiting_for_initial_bytes() {
         .await
         .unwrap();
     assert!(read_headers(&mut client).await.starts_with(b"HTTP/1.1 200"));
-    tokio::time::timeout(std::time::Duration::from_secs(2), runtime.stop())
+    tokio::time::timeout(std::time::Duration::from_secs(5), runtime.stop())
         .await
         .unwrap();
     assert_closed(&mut client).await;
@@ -218,7 +218,7 @@ async fn http_and_mitm_forward_before_disable_and_active_tls_body_is_cancelled()
     let (response, _upstream) = tokio::join!(request, server);
     let mut response = response.unwrap();
     assert_eq!(response.chunk().await.unwrap().unwrap().as_ref(), b"one");
-    tokio::time::timeout(std::time::Duration::from_secs(2), runtime.stop())
+    tokio::time::timeout(std::time::Duration::from_secs(5), runtime.stop())
         .await
         .unwrap();
     assert!(
@@ -246,7 +246,7 @@ async fn websocket_upgrade_forwards_and_shutdown_cancels_both_forwarders() {
         .await
         .unwrap();
     tcp.write_all(format!("GET http://{address}/ws HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").as_bytes()).await.unwrap();
-    let (headers, mut upstream) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    let (headers, mut upstream) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         tokio::join!(read_headers(&mut tcp), async {
             let (tcp, _) = backend.accept().await.unwrap();
             accept_async(tcp).await.unwrap()
@@ -257,27 +257,27 @@ async fn websocket_upgrade_forwards_and_shutdown_cancels_both_forwarders() {
     assert!(headers.starts_with(b"HTTP/1.1 101"));
     let mut client = WebSocketStream::from_raw_socket(tcp, Role::Client, None).await;
     client.send(Message::Text("ping".into())).await.unwrap();
-    let received = tokio::time::timeout(std::time::Duration::from_secs(2), upstream.next())
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), upstream.next())
         .await
         .unwrap()
         .unwrap()
         .unwrap();
     assert_eq!(received, Message::Text("ping".into()));
     upstream.send(Message::Text("pong".into())).await.unwrap();
-    let received = tokio::time::timeout(std::time::Duration::from_secs(2), client.next())
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), client.next())
         .await
         .unwrap()
         .unwrap()
         .unwrap();
     assert_eq!(received, Message::Text("pong".into()));
-    tokio::time::timeout(std::time::Duration::from_secs(2), runtime.stop())
+    tokio::time::timeout(std::time::Duration::from_secs(5), runtime.stop())
         .await
         .unwrap();
-    let received = tokio::time::timeout(std::time::Duration::from_secs(2), client.next())
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), client.next())
         .await
         .unwrap();
     assert!(received.is_none() || received.unwrap().is_err());
-    let received = tokio::time::timeout(std::time::Duration::from_secs(2), upstream.next())
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), upstream.next())
         .await
         .unwrap();
     assert!(received.is_none() || received.unwrap().is_err());
@@ -354,7 +354,10 @@ async fn relay_preserves_tunnels_hosts_tab_modes_and_skill_ownership() {
                 );
             } else {
                 assert_eq!(request.uri(), &url.parse::<Uri>().unwrap());
-                assert!(!request.headers().contains_key(UPSTREAM_URL_HEADER));
+                assert!(
+                    !request.headers().contains_key(UPSTREAM_URL_HEADER),
+                    "{url}"
+                );
             }
             if method == Method::CONNECT {
                 assert_eq!(

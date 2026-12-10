@@ -1,5 +1,5 @@
 import { cloneElement, useCallback, useEffect, useId, useRef, useState, type FocusEventHandler, type PointerEventHandler, type ReactElement, type ReactNode } from "react";
-import { useTooltip, type TooltipAnchor } from "./Tooltip";
+import { useTooltip, type TooltipAnchor, type TooltipPlacement } from "./Tooltip";
 
 
 function anchorFor(element: HTMLElement): TooltipAnchor {
@@ -15,7 +15,7 @@ type TriggerProps = {
   onBlur?: FocusEventHandler<HTMLElement>;
 };
 
-export function TooltipTrigger({ label, children }: { label: ReactNode; children: ReactElement<TriggerProps> }) {
+export function TooltipTrigger({ label, children, placement = "top" }: { label: ReactNode; children: ReactElement<TriggerProps>; placement?: TooltipPlacement }) {
   const { show: showTooltip, hide: hideTooltip } = useTooltip();
   const [anchor, setAnchor] = useState<TooltipAnchor | null>(null);
   const tooltipId = useId();
@@ -53,7 +53,7 @@ export function TooltipTrigger({ label, children }: { label: ReactNode; children
       if (event.pointerType !== "touch" && event.buttons === 0 && !anchor) {
         const nextAnchor = anchorFor(event.currentTarget);
         setAnchor(nextAnchor);
-        showTooltip(nextAnchor, tooltipId, label);
+        showTooltip(nextAnchor, tooltipId, label, placement);
       }
     },
     onPointerLeave: (event) => {
@@ -70,7 +70,7 @@ export function TooltipTrigger({ label, children }: { label: ReactNode; children
       if (event.currentTarget.matches(":focus-visible")) {
         const nextAnchor = anchorFor(event.currentTarget);
         setAnchor(nextAnchor);
-        showTooltip(nextAnchor, tooltipId, label);
+        showTooltip(nextAnchor, tooltipId, label, placement);
       } else {
         setAnchor(null);
       }

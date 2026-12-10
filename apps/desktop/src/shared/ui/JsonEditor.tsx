@@ -103,12 +103,13 @@ function applyEditorTheme(monaco: MonacoApi) {
   monaco.editor.setTheme("cursor-byok");
 }
 
-export function JsonEditor({ value, onChange, readOnly = false, autoFormat = true, detail = false, ariaLabel }: {
+export function JsonEditor({ value, onChange, readOnly = false, autoFormat = true, detail = false, preview = false, ariaLabel }: {
   value: string;
   onChange?: (value: string) => void;
   readOnly?: boolean;
   autoFormat?: boolean;
   detail?: boolean;
+  preview?: boolean;
   ariaLabel: string;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -119,12 +120,14 @@ export function JsonEditor({ value, onChange, readOnly = false, autoFormat = tru
   const valueRef = useRef(value);
   const readOnlyRef = useRef(readOnly);
   const autoFormatRef = useRef(autoFormat);
+  const previewRef = useRef(preview);
   const ariaLabelRef = useRef(ariaLabel);
   const changingRef = useRef(false);
   onChangeRef.current = onChange;
   valueRef.current = value;
   readOnlyRef.current = readOnly;
   autoFormatRef.current = autoFormat;
+  previewRef.current = preview;
   ariaLabelRef.current = ariaLabel;
 
   const format = () => {
@@ -172,7 +175,7 @@ export function JsonEditor({ value, onChange, readOnly = false, autoFormat = tru
         renderLineHighlight: "none",
         scrollBeyondLastLine: false,
         smoothScrolling: true,
-        wordWrap: "off",
+        wordWrap: previewRef.current ? "on" : "off",
         padding: { top: 8, bottom: 16 },
         stickyScroll: { enabled: false },
         contextmenu: true,
@@ -220,13 +223,13 @@ export function JsonEditor({ value, onChange, readOnly = false, autoFormat = tru
   }, [autoFormat, readOnly, value]);
 
   useEffect(() => {
-    editorRef.current?.updateOptions({ readOnly, domReadOnly: readOnly, ariaLabel });
-  }, [ariaLabel, readOnly]);
+    editorRef.current?.updateOptions({ readOnly, domReadOnly: readOnly, ariaLabel, wordWrap: preview ? "on" : "off" });
+  }, [ariaLabel, preview, readOnly]);
 
   return <div ref={rootRef} className={[styles.root, detail && styles.detail].filter(Boolean).join(" ")}>
-    <div className={styles.toolbar}>
+    {!preview && <div className={styles.toolbar}>
       <button type="button" className={styles.formatButton} onClick={format}>{t("格式化")}</button>
-    </div>
+    </div>}
     <div ref={hostRef} className={styles.host} />
   </div>;
 }

@@ -1,10 +1,10 @@
-//! WebSearch/WebFetch agent tool proxy over the existing `search/` backend.
+//! WebSearch/WebFetch/GenerateImage agent tools for the Node local runtime.
 //!
-//! The Node runtime sends the real 3.27 `RunWebSearchRequest` /
-//! `RunWebFetchRequest` protobuf bytes and expects the matching response bytes.
-//! This module is the only owner of that small wire surface; it never
-//! fabricates a tool result and never truncates page content (the extracted
-//! runtime applies its own 100,000 UTF-16 inline limit once).
+//! The runtime sends the real 3.27 `RunWebSearchRequest`, `RunWebFetchRequest`,
+//! and `RunGenerateImageRequest` protobuf bytes and expects their matching
+//! response bytes. This module owns that small wire surface; image HTTP
+//! execution lives in `image_generation`, and the runtime owns workspace writes.
+//! WebFetch content stays complete for the runtime's own inline limit.
 
 use std::{sync::Arc, time::Duration};
 
@@ -17,14 +17,18 @@ use crate::{
     Error, Result,
 };
 
+mod image_generation;
+
 /// Tool names carried by the `agent_tool_request` frame.
 const WEB_SEARCH: &str = "web_search";
 const WEB_FETCH: &str = "web_fetch";
+const GENERATE_IMAGE: &str = "generate_image";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebTool {
     Search,
     Fetch,
+    GenerateImage,
 }
 
 impl WebTool {
@@ -32,6 +36,7 @@ impl WebTool {
         match name {
             WEB_SEARCH => Some(Self::Search),
             WEB_FETCH => Some(Self::Fetch),
+            GENERATE_IMAGE => Some(Self::GenerateImage),
             _ => None,
         }
     }
@@ -41,6 +46,10 @@ impl WebTool {
 /// bridge never invents a second JSON shape.
 pub trait AgentTools: Send + Sync {
     fn run(&self, tool: WebTool, arguments: Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>>>;
+
+    fn image_generation_enabled(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async { false })
+    }
 }
 
 /// The real web tools backed by the server search implementation.
@@ -48,6 +57,7 @@ pub trait AgentTools: Send + Sync {
 pub struct WebTools {
     search: WebSearch,
     fetch: WebFetch,
+    store: Option<Store>,
 }
 
 impl WebTools {
@@ -55,7 +65,8 @@ impl WebTools {
     pub fn managed(store: Store) -> Self {
         Self {
             search: WebSearch::managed(store.clone()),
-            fetch: WebFetch::managed(store),
+            fetch: WebFetch::managed(store.clone()),
+            store: Some(store),
         }
     }
 
@@ -64,13 +75,18 @@ impl WebTools {
         Self {
             search: WebSearch::built_in(),
             fetch: WebFetch::built_in(),
+            store: None,
         }
     }
 
     /// Builds a tool service around explicit backends. Used by the
     /// deterministic local fixture in the end-to-end tests.
     pub fn with_backends(search: WebSearch, fetch: WebFetch) -> Self {
-        Self { search, fetch }
+        Self {
+            search,
+            fetch,
+            store: None,
+        }
     }
 
     async fn search(&self, arguments: &[u8]) -> Result<Vec<u8>> {
@@ -98,6 +114,18 @@ impl WebTools {
         Ok(response.encode_to_vec())
     }
 
+    async fn generate_image(&self, arguments: &[u8]) -> Result<Vec<u8>> {
+        let request = RunGenerateImageRequest::decode(arguments).map_err(|error| {
+            Error::Protocol(format!("invalid GenerateImage arguments: {error}"))
+        })?;
+        let store = self
+            .store
+            .as_ref()
+            .ok_or_else(|| Error::Protocol("image generation is not configured".into()))?;
+        let response = image_generation::execute(store, request).await?;
+        Ok(response.encode_to_vec())
+    }
+
     async fn fetch(&self, arguments: &[u8]) -> Result<Vec<u8>> {
         let request = RunWebFetchRequest::decode(arguments)
             .map_err(|error| Error::Protocol(format!("invalid WebFetch arguments: {error}")))?;
@@ -121,12 +149,32 @@ impl WebTools {
 }
 
 impl AgentTools for WebTools {
+    fn image_generation_enabled(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async {
+            let Some(store) = self.store.as_ref() else {
+                return false;
+            };
+            match store.image_generation_settings_secret().await {
+                Ok(settings) => settings.enabled(),
+                Err(error) => {
+                    tracing::warn!(
+                        target: "cursor_server::local_loop",
+                        %error,
+                        "image generation settings could not be read"
+                    );
+                    false
+                }
+            }
+        })
+    }
+
     fn run(&self, tool: WebTool, arguments: Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>>> {
         let tools = self.clone();
         Box::pin(async move {
             match tool {
                 WebTool::Search => tools.search(&arguments).await,
                 WebTool::Fetch => tools.fetch(&arguments).await,
+                WebTool::GenerateImage => tools.generate_image(&arguments).await,
             }
         })
     }
@@ -165,6 +213,68 @@ pub(super) fn rpc_error(error: &Error) -> (&'static str, &'static str) {
 /// The bridge gives a tool call a bounded completion window even if a backend
 /// hangs; search/fetch already carry their own HTTP deadlines.
 pub const TOOL_DEADLINE: Duration = Duration::from_secs(60);
+
+// Complete mirrors of the 3.27 aiserver `RunGenerateImage*` messages. These
+// are the aiToolsClient execution wire, not the GenerateImage approval/UI
+// messages in agent.v1. The runtime owns workspace writes after receiving
+// image_data and mime_type.
+#[derive(Clone, PartialEq, Message)]
+struct GenerateImageReferenceImage {
+    #[prost(string, tag = "1")]
+    data: String,
+    #[prost(string, tag = "2")]
+    mime_type: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct RunGenerateImageRequest {
+    #[prost(string, tag = "1")]
+    description: String,
+    #[prost(message, repeated, tag = "2")]
+    reference_images: Vec<GenerateImageReferenceImage>,
+    #[prost(string, tag = "3")]
+    model_id: String,
+    #[prost(bool, tag = "4")]
+    max_mode: bool,
+    #[prost(string, optional, tag = "5")]
+    aspect_ratio: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct RunGenerateImageSuccess {
+    #[prost(string, tag = "1")]
+    image_data: String,
+    #[prost(string, tag = "2")]
+    mime_type: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct RunGenerateImageError {
+    #[prost(string, tag = "1")]
+    error: String,
+    #[prost(bool, tag = "2")]
+    model_restricted: bool,
+    #[prost(int32, optional, tag = "3")]
+    provider_status_code: Option<i32>,
+    #[prost(bool, tag = "4")]
+    content_safety_blocked: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct RunGenerateImageResponse {
+    #[prost(oneof = "run_generate_image_response::Result", tags = "1, 2")]
+    result: Option<run_generate_image_response::Result>,
+}
+
+mod run_generate_image_response {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Result {
+        #[prost(message, tag = "1")]
+        Success(super::RunGenerateImageSuccess),
+        #[prost(message, tag = "2")]
+        Error(super::RunGenerateImageError),
+    }
+}
 
 // Complete mirrors of the 3.27 aiserver `RunWeb*` request fields. The extracted
 // runtime does not export these classes, so the bridge owns this exact wire

@@ -4,15 +4,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import inference from "../inference.cjs";
-import agentTools from "../agent_tools.cjs";
 import protocol from "../protocol.cjs";
 import { createRequire } from "node:module";
 
 const runtime = createRequire(import.meta.url)("../../generated/runtime.cjs");
 
 const { createInferenceBridge } = inference;
-const { createAgentToolsClient } = agentTools;
-
 const runIdentity = {
   lifecycleId: "lifecycle-1",
   inferenceRunId: "run-1",
@@ -533,25 +530,4 @@ test("closeLifecycle clears cancel state for the next lifecycle", async () => {
   assert.equal(cancelCalls, 2);
   second.next().catch(() => {});
   await bridge.closeLifecycle();
-});
-
-test("fixed GenerateImage and XSearch never send an inference frame", async () => {
-  const calls = [];
-  const client = createAgentToolsClient({
-    transport: {
-      request: async (...args) => {
-        calls.push(args);
-        throw new Error("fixed tools must not reach the transport");
-      },
-    },
-  });
-  await assert.rejects(
-    client.runGenerateImage(),
-    (error) => codeOf(error) === "unsupported-tool",
-  );
-  await assert.rejects(
-    client.runXSearch(),
-    (error) => codeOf(error) === "unsupported-tool",
-  );
-  assert.equal(calls.length, 0);
 });

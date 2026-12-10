@@ -1,10 +1,4 @@
-@use "../../styles/typography" as type;
-
-.content {
-  display: grid;
-  gap: 10px;
-  padding: 12px 0 16px;
-}
+@use "../../styles/breakpoints" as bp;
 
 .tokenRow {
   min-width: 0;
@@ -18,24 +12,8 @@
   font-family: var(--oa-code-font);
 }
 
-.actions {
-  display: flex;
-  gap: 8px;
-}
-
-.hint {
-  max-width: 82ch;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-xs;
-  line-height: 1.5;
-}
-
-@media (max-width: 680px) {
+@media (max-width: bp.$stack) {
   .tokenRow {
     grid-template-columns: 1fr;
-  }
-
-  .actions {
-    justify-content: flex-end;
   }
 }

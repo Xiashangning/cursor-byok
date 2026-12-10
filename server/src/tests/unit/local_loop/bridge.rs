@@ -2,6 +2,16 @@
 
 use super::*;
 
+#[test]
+fn generate_image_has_a_longer_deadline_than_web_tools() {
+    assert_eq!(
+        tool_deadline(WebTool::GenerateImage),
+        Duration::from_secs(125)
+    );
+    assert_eq!(tool_deadline(WebTool::Search), Duration::from_secs(60));
+    assert_eq!(tool_deadline(WebTool::Fetch), Duration::from_secs(60));
+}
+
 fn exec_event(id: u8) -> ExecEvent {
     ExecEvent {
         session_id: "session-1".into(),

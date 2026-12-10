@@ -1,4 +1,5 @@
 import type { ModelConnectivityResult } from "../../shared/api";
+import { Badge } from "../../shared/ui/Badge";
 import { Icon } from "../../shared/ui/Icon";
 import { TooltipTrigger } from "../../shared/ui/TooltipTrigger";
 import { informationOutlineIcon } from "../../shared/ui/icons";
@@ -14,13 +15,13 @@ export function CursorModelTestResult({ state, testing = false }: {
   testing?: boolean;
 }) {
   if (testing) {
-    return <div className={`${styles.root} ${styles.testing}`}><span className={styles.summary}>{t("测试中…")}</span></div>;
+    return <div className={styles.root}><Badge tone="info">{t("测试中…")}</Badge></div>;
   }
   if (!state) {
-    return <div className={`${styles.root} ${styles.idle}`}><span className={styles.summary}>{t("未测试")}</span></div>;
+    return <div className={styles.root}><span className={styles.idle}>{t("未测试")}</span></div>;
   }
   if (state.status === "cancelled") {
-    return <div className={`${styles.root} ${styles.idle}`}><span className={styles.summary}>{t("测试已取消")}</span></div>;
+    return <div className={styles.root}><span className={styles.idle}>{t("测试已取消")}</span></div>;
   }
 
   const success = state.status === "success";
@@ -38,8 +39,8 @@ export function CursorModelTestResult({ state, testing = false }: {
     })
     : t("测试失败：{error}", { error: state.error });
 
-  return <div className={`${styles.root} ${success ? styles.success : styles.error}`}>
-    <span className={styles.summary}>{summary}</span>
+  return <div className={styles.root}>
+    <Badge tone={success ? "success" : "danger"} truncate>{summary}</Badge>
     <TooltipTrigger label={detail}><button type="button" className={styles.details}>{t("查看详情")}<Icon icon={informationOutlineIcon} size="1.1em" /></button></TooltipTrigger>
   </div>;
 }

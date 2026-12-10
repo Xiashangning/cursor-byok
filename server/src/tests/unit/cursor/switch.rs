@@ -33,7 +33,6 @@ async fn a_second_switch_conflicts_and_a_retry_reuses_the_id_with_a_new_revision
 
     coordinator.finish("conversation");
     assert!(coordinator.state("conversation").is_none());
-    assert!(!coordinator.retry_required("conversation"));
 }
 
 #[tokio::test]

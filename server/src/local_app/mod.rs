@@ -1,6 +1,7 @@
 //! Cursor takeover: CA trust, proxy and settings lifecycle, account state, and Remote SSH.
 mod account;
 mod ca;
+pub mod cursor_cleanup;
 mod process;
 mod proxy;
 mod remote_ssh;

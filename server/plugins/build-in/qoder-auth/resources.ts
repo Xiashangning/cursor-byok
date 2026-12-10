@@ -1,5 +1,6 @@
 import type { JsonValue, PluginContext } from "cursor-byok:plugin";
 import { isSuccess } from "cursor-byok:plugin";
+import { accountImportSupport } from "cursor-byok:credentials";
 import {
   boolean,
   clampPercent,
@@ -122,7 +123,8 @@ export function readTokenBundle(
   const root = object(body);
   if (!root) return null;
   const accessToken = text(
-    root.device_token ?? root.token ?? root.access_token,
+    root.device_token ?? root.deviceToken ?? root.token ?? root.access_token ??
+      root.accessToken,
   );
   if (!accessToken) return null;
   return {
@@ -136,7 +138,8 @@ export function readTokenBundle(
       nowMs,
     ),
     refreshExpiresAtMs: expiryMs(
-      root.refresh_token_expires_at ?? root.refreshTokenExpiresAt,
+      root.refresh_token_expires_at ?? root.refreshTokenExpiresAt ??
+        root.refresh_expires_at ?? root.refreshExpiresAt,
       root.refresh_token_expires_in ?? root.refreshTokenExpiresIn,
       nowMs,
     ),
@@ -175,6 +178,19 @@ export async function credentialDraft(
   };
 }
 
+/** 批量导出格式的对称导入:保留迁移前的资料、额度与账号类型缓存。 */
+export const credentialImport = accountImportSupport({
+  providerName: "Qoder",
+  restore: async (account) => {
+    const data = storedAccountData(account);
+    const identity = data.userId ?? await tokenFingerprint(data.accessToken);
+    return {
+      key: `qoder:${identity}`,
+      privateData: accountPrivateData(data),
+    };
+  },
+});
+
 function storedProfile(value: unknown): AccountProfile | null {
   const profile = object(value);
   if (!profile) return null;
@@ -209,8 +225,9 @@ function storedQuota(value: unknown): AccountQuota | null {
   };
 }
 
-export function accountData(resource: ResourceSnapshot): AccountData {
-  const data = object(resource.privateData);
+/** 校验并归一一条已持久化或批量导出的账号记录。 */
+export function storedAccountData(value: unknown): AccountData {
+  const data = object(value);
   const accessToken = text(data?.security_oauth_token ?? data?.access_token);
   if (!accessToken) {
     throw new Error("Qoder account resource is missing its access token");
@@ -227,6 +244,10 @@ export function accountData(resource: ResourceSnapshot): AccountData {
     quota: storedQuota(data?.quota),
     userType: text(data?.user_type),
   };
+}
+
+export function accountData(resource: ResourceSnapshot): AccountData {
+  return storedAccountData(resource.privateData);
 }
 
 function sameCredentials(left: AccountData, right: AccountData): boolean {
@@ -278,11 +299,6 @@ export function accessTokenExpiring(
     data.accessExpiresAtMs <= nowMs + ACCESS_REFRESH_SKEW_MS;
 }
 
-function refreshTokenExpired(data: AccountData, nowMs = Date.now()): boolean {
-  return data.refreshExpiresAtMs !== null && data.refreshExpiresAtMs > 0 &&
-    data.refreshExpiresAtMs <= nowMs;
-}
-
 function invalidTokenBody(
   body: Record<string, unknown>,
   rawBody = "",
@@ -304,11 +320,11 @@ function invalidTokenBody(
     " ",
   );
   return value.includes("invalid token") || value.includes("invalid grant") ||
-    value.includes("expired token") ||
+    value.includes("expired token") || value.includes("token expire") ||
     value.includes("refresh token expired") ||
     value.includes("invalid refresh token") ||
-    value.includes("refresh token invalid") ||
-    value.includes("login expired");
+    value.includes("refresh token invalid") || value.includes("login expired") ||
+    value.includes("offline user session") || value.includes("12153");
 }
 
 /** 刷新一次访问令牌;null 表示凭证被明确拒绝。 */
@@ -316,7 +332,7 @@ export async function refreshAccessToken(
   data: AccountData,
   context: PluginContext,
 ): Promise<AccountData | null> {
-  if (!data.refreshToken || refreshTokenExpired(data)) return null;
+  if (!data.refreshToken) return null;
   const request: Record<string, string> = { refresh_token: data.refreshToken };
   if (data.machineId) request.machine_id = data.machineId;
   const response = await context.network.fetch(REFRESH_URL, {
@@ -326,8 +342,8 @@ export async function refreshAccessToken(
   });
   const body = parseJsonObject(response.body);
   if (
-    response.status === 401 || response.status === 403 ||
-    invalidTokenBody(body, response.body)
+    response.status === 400 || response.status === 401 ||
+    (response.status === 403 && invalidTokenBody(body, response.body))
   ) return null;
   if (!isSuccess(response.status)) {
     throw new Error(
@@ -356,16 +372,12 @@ export function sharedRefreshAccessToken(
   context: PluginContext,
 ): Promise<AccountData | null> {
   const current = latestAccountData(resourceId, data, "request");
-  if (!current.refreshToken || refreshTokenExpired(current)) {
-    return Promise.resolve(null);
-  }
+  if (!current.refreshToken) return Promise.resolve(null);
   const key = `${resourceId}\u0000${current.refreshToken}`;
   const pending = pendingRefreshes.get(key);
   if (pending) return pending;
   const promise = refreshAccessToken(current, context)
-    .then((next) =>
-      next === null ? null : rememberAccountData(resourceId, next, current)
-    )
+    .then((next) => next === null ? null : rememberAccountData(resourceId, next, current))
     .finally(() => pendingRefreshes.delete(key));
   pendingRefreshes.set(key, promise);
   return promise;
@@ -614,11 +626,27 @@ export function presentAccount(resource: ResourceSnapshot): ResourceView {
   };
 }
 
-function invalidPatch(data?: AccountData): ResourcePatch {
+function invalidPatch(): ResourcePatch {
   return {
-    ...(data ? { privateData: accountPrivateData(data) } : {}),
     state: { status: "invalid", message: EXPIRED_MESSAGE },
   };
+}
+
+function accountPatch(data: AccountData): ResourcePatch {
+  return {
+    privateData: accountPrivateData(data),
+    state: quotaState(data.quota),
+  };
+}
+
+/** 轮换结果必须立即返回给宿主持久化;auxiliary 留到下一轮。 */
+async function rotateAccountPatch(
+  resourceId: string,
+  data: AccountData,
+  context: PluginContext,
+): Promise<ResourcePatch> {
+  const refreshed = await sharedRefreshAccessToken(resourceId, data, context);
+  return refreshed === null ? invalidPatch() : accountPatch(refreshed);
 }
 
 /** 刷新凭证,再尽力缓存用户信息与额度供展示。 */
@@ -629,13 +657,7 @@ export async function refreshAccount(
   let data = latestAccountData(resource.id, accountData(resource));
   // 后台每轮只读用户信息与额度;仅当访问令牌进入到期前 10 分钟或已过期时才轮换。
   if (data.refreshToken !== null && accessTokenExpiring(data)) {
-    const refreshed = await sharedRefreshAccessToken(
-      resource.id,
-      data,
-      context,
-    );
-    if (!refreshed) return invalidPatch();
-    data = refreshed;
+    return rotateAccountPatch(resource.id, data, context);
   }
 
   try {
@@ -647,7 +669,7 @@ export async function refreshAccount(
       },
     });
     if (userInfo.status === 401 || userInfo.status === 403) {
-      return invalidPatch(data);
+      return rotateAccountPatch(resource.id, data, context);
     }
     if (isSuccess(userInfo.status)) {
       const profile = parseUserInfo(JSON.parse(userInfo.body));
@@ -672,7 +694,7 @@ export async function refreshAccount(
       },
     });
     if (status.status === 401 || status.status === 403) {
-      return invalidPatch(data);
+      return rotateAccountPatch(resource.id, data, context);
     }
     if (isSuccess(status.status)) {
       const body = JSON.parse(status.body);
@@ -708,10 +730,7 @@ export async function refreshAccount(
     // 积分用量细化状态里的额度;状态值本身已经可用。
   }
   data = rememberAccountData(resource.id, data);
-  return {
-    privateData: accountPrivateData(data),
-    state: quotaState(data.quota),
-  };
+  return accountPatch(data);
 }
 
 /** COSY 签名器封进每个签名请求的身份字段。 */

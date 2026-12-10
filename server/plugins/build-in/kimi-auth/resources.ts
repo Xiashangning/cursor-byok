@@ -2,7 +2,7 @@ import { arch, hostname, release, type } from "node:os";
 import type { NetworkResponse, PluginContext } from "cursor-byok:plugin";
 import { isSuccess } from "cursor-byok:plugin";
 import type { CredentialCandidate } from "cursor-byok:credentials";
-import { credentialImportSupport, jwtAccountIdentity } from "cursor-byok:credentials";
+import { accountImportSupport, jwtAccountIdentity } from "cursor-byok:credentials";
 import {
   clampPercent,
   decodeJwtPayload,
@@ -486,7 +486,7 @@ async function fetchJson(
   }
 }
 
-export const credentialImport = credentialImportSupport({
+export const credentialImport = accountImportSupport({
   providerName: "Kimi",
   envKey: "KIMI_API_KEY",
   draft: credentialDraft,

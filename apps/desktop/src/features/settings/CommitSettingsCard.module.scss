@@ -1,48 +1,5 @@
 @use "../../styles/typography" as type;
 
-.content {
-  display: grid;
-  padding: 0 0 16px;
-}
-
-.row {
-  min-width: 0;
-  min-height: 32px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(200px, 300px);
-  align-items: center;
-  gap: 12px 24px;
-  padding: 12px 0;
-
-  & + & {
-    border-top: 1px solid var(--vscode-sideBar-border);
-  }
-
-  small {
-    max-width: 68ch;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    line-height: 1.5;
-  }
-}
-
-.details {
-  min-width: 0;
-  display: grid;
-  gap: 4px;
-}
-
-.select {
-  width: 100%;
-}
-
-.value {
-  min-width: 0;
-  color: var(--vscode-descriptionForeground);
-  overflow-wrap: anywhere;
-  text-align: right;
-}
-
 .promptEditor {
   width: 100%;
   flex: 1;
@@ -60,16 +17,5 @@
 
   &:focus {
     outline: 1px solid var(--vscode-focusBorder);
-  }
-}
-
-@media (max-width: 680px) {
-  .row {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .value {
-    text-align: left;
   }
 }

@@ -18,6 +18,7 @@ const DISABLED_PLUGIN_ACCOUNTS_KEY: &str = "disabled_plugin_accounts";
 const ACCESS_TOKEN_KEY: &str = "access_token";
 const PLUGIN_MODEL_OVERRIDES_KEY: &str = "plugin_model_overrides";
 const APP_API_SETTINGS_KEY: &str = "app_api";
+const IMAGE_GENERATION_SETTINGS_KEY: &str = "image_generation";
 
 /// Embedded default system prompts for commit message generation.
 pub const DEFAULT_COMMIT_PROMPT_ZH_CN: &str = include_str!("../../prompt/cursor/commit/zh-CN.md");
@@ -81,6 +82,80 @@ pub struct TabSettings {
     pub address: String,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct ImageGenerationSettingsInput {
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct ImageGenerationSettings {
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+}
+
+impl ImageGenerationSettings {
+    pub fn enabled(&self) -> bool {
+        !self.base_url.is_empty() && !self.model.is_empty() && !self.api_key.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub(crate) struct ImageGenerationSettingsSecret {
+    pub(crate) base_url: String,
+    pub(crate) model: String,
+    pub(crate) api_key: String,
+}
+
+impl ImageGenerationSettingsSecret {
+    pub(crate) fn enabled(&self) -> bool {
+        !self.base_url.is_empty() && !self.model.is_empty() && !self.api_key.is_empty()
+    }
+    fn from_input(input: ImageGenerationSettingsInput) -> Result<Self> {
+        let base_url = input.base_url.trim().trim_end_matches('/').to_owned();
+        let model = input.model.trim().to_owned();
+        let api_key = input.api_key.trim().to_owned();
+        if base_url.is_empty() && model.is_empty() && api_key.is_empty() {
+            return Ok(Self::default());
+        }
+        let parsed = url::Url::parse(&base_url).map_err(|error| {
+            crate::Error::Config(format!("invalid image generation server address: {error}"))
+        })?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.host_str().is_none()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(crate::Error::Config("image generation server address must be an http(s) base URL without a query or fragment".into()));
+        }
+        if model.is_empty() || api_key.is_empty() {
+            return Err(crate::Error::Config(
+                "image generation model and API key are required".into(),
+            ));
+        }
+        Ok(Self {
+            base_url,
+            model,
+            api_key,
+        })
+    }
+
+    fn view(&self) -> ImageGenerationSettings {
+        ImageGenerationSettings {
+            base_url: self.base_url.clone(),
+            model: self.model.clone(),
+            api_key: if self.api_key.is_empty() {
+                String::new()
+            } else {
+                crate::model::REDACTED_SECRET.into()
+            },
+        }
+    }
+}
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DesktopSettings {
     #[serde(default)]
@@ -481,6 +556,44 @@ impl Store {
         Ok(settings.into())
     }
 
+    pub(crate) async fn image_generation_settings_secret(
+        &self,
+    ) -> Result<ImageGenerationSettingsSecret> {
+        let value = self.read_setting(IMAGE_GENERATION_SETTINGS_KEY).await?;
+        value
+            .map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .unwrap_or_else(|| Ok(ImageGenerationSettingsSecret::default()))
+    }
+
+    pub async fn image_generation_settings(&self) -> Result<ImageGenerationSettings> {
+        Ok(self.image_generation_settings_secret().await?.view())
+    }
+
+    pub async fn set_image_generation_settings(
+        &self,
+        mut input: ImageGenerationSettingsInput,
+    ) -> Result<ImageGenerationSettings> {
+        let _write = self.writes.lock().await;
+        if input.api_key.trim() == crate::model::REDACTED_SECRET {
+            let saved = self.image_generation_settings_secret().await?;
+            if input.base_url.trim().trim_end_matches('/') != saved.base_url
+                || saved.api_key.is_empty()
+            {
+                return Err(crate::Error::Config(
+                    "re-enter the image generation API key for this server address".into(),
+                ));
+            }
+            input.api_key = saved.api_key;
+        }
+        let secret = ImageGenerationSettingsSecret::from_input(input)?;
+        Self::write_setting(
+            &self.pool,
+            IMAGE_GENERATION_SETTINGS_KEY,
+            &serde_json::to_string(&secret)?,
+        )
+        .await?;
+        Ok(secret.view())
+    }
     pub async fn tab_settings(&self) -> Result<TabSettings> {
         let value = self.read_setting(TAB_SETTINGS_KEY).await?;
         value

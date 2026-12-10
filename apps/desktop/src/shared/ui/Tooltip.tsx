@@ -4,9 +4,10 @@ import { createPortal } from "react-dom";
 import styles from "./Tooltip.module.scss";
 
 export type TooltipAnchor = VirtualElement;
+export type TooltipPlacement = "top" | "right";
 
 type TooltipContextValue = {
-  show: (anchor: TooltipAnchor, id: string | undefined, content: ReactNode) => void;
+  show: (anchor: TooltipAnchor, id: string | undefined, content: ReactNode, placement?: TooltipPlacement) => void;
   hide: () => void;
 };
 
@@ -19,7 +20,7 @@ export function useTooltip() {
 }
 
 export function TooltipProvider({ children }: { children: ReactNode }) {
-  const [active, setActive] = useState<{ anchor: TooltipAnchor; id?: string; content: ReactNode } | null>(null);
+  const [active, setActive] = useState<{ anchor: TooltipAnchor; id?: string; content: ReactNode; placement: TooltipPlacement } | null>(null);
   const hideTimer = useRef<number | null>(null);
   const clearHide = () => {
     if (hideTimer.current !== null) {
@@ -29,9 +30,9 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
   };
   useEffect(() => () => clearHide(), []);
   const context = useMemo(() => ({
-    show: (anchor: TooltipAnchor, id: string | undefined, content: ReactNode) => {
+    show: (anchor: TooltipAnchor, id: string | undefined, content: ReactNode, placement: TooltipPlacement = "top") => {
       clearHide();
-      setActive({ anchor, id, content });
+      setActive({ anchor, id, content, placement });
     },
     hide: () => {
       clearHide();
@@ -47,16 +48,19 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
     <Tooltip
       id={active?.id}
       anchor={active?.anchor ?? null}
+      placement={active?.placement}
       onPointerEnter={clearHide}
       onPointerLeave={context.hide}
     >{active?.content}</Tooltip>
   </TooltipContext.Provider>;
 }
 
-export function Tooltip({ id, anchor, children, onPointerEnter, onPointerLeave }: {
+export function Tooltip({ id, anchor, children, className, placement = "top", onPointerEnter, onPointerLeave }: {
   id?: string;
   anchor: TooltipAnchor | null;
   children: ReactNode;
+  className?: string;
+  placement?: TooltipPlacement;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }) {
@@ -76,7 +80,7 @@ export function Tooltip({ id, anchor, children, onPointerEnter, onPointerLeave }
     setAvailableHeight(null);
     const updatePosition = () => {
       void computePosition(anchor, tooltip, {
-        placement: "top",
+        placement,
         middleware: [
           offset(8),
           flip({ padding: 12 }),
@@ -92,7 +96,7 @@ export function Tooltip({ id, anchor, children, onPointerEnter, onPointerLeave }
     };
 
     return autoUpdate(anchor, tooltip, updatePosition);
-  }, [anchor]);
+  }, [anchor, placement]);
 
   if (!anchor) return null;
 
@@ -101,7 +105,7 @@ export function Tooltip({ id, anchor, children, onPointerEnter, onPointerLeave }
     <div
       ref={tooltipRef}
       id={id}
-      className={styles.root}
+      className={[styles.root, className].filter(Boolean).join(" ")}
       role="tooltip"
       style={{
         left: position?.left ?? 0,

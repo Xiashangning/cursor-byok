@@ -58,6 +58,11 @@ func run(inputDir, manifestPath, outputDir string) error {
 	if len(spec.Outputs) == 0 {
 		return fmt.Errorf("manifest declares no outputs")
 	}
+	// clientVersion is the baseline the extraction guard compares against;
+	// a manifest without it cannot describe a tracked snapshot.
+	if spec.ClientVersion == "" {
+		return fmt.Errorf("manifest declares no clientVersion")
+	}
 
 	parser := protoparse.Parser{ImportPaths: []string{inputDir}}
 	if err := os.MkdirAll(outputDir, 0755); err != nil {

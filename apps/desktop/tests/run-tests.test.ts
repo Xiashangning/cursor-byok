@@ -35,18 +35,18 @@ test("zero discovered files fails", () => {
   assert.match(result.stderr, /No desktop test files found/);
 });
 
-test("nested failures propagate across both roots and supported extensions", () => {
+test("nested failures propagate across nested directories and supported extensions", () => {
   const result = execute({
-    "tests/pass.test.mjs": passing("tests passes"),
+    "tests/pass.test.mjs": passing("mjs passes"),
     "tests/nested/failure.test.ts": failing,
-    "src/feature/pass.test.ts": passing("src passes"),
-    "src/feature/deep/failure.test.mjs": failing,
+    "tests/feature/pass.test.ts": passing("ts passes"),
+    "tests/feature/deep/failure.test.mjs": failing,
     "tests/node_modules/ignored.test.ts": failing.replaceAll("nested fails", "ignored dependency"),
-    "src/build/ignored.test.mjs": failing.replaceAll("nested fails", "ignored build"),
+    "tests/build/ignored.test.mjs": failing.replaceAll("nested fails", "ignored build"),
   });
   assert.equal(result.status, 1);
-  assert.match(result.stdout, /✔ tests passes/);
-  assert.match(result.stdout, /✔ src passes/);
+  assert.match(result.stdout, /✔ mjs passes/);
+  assert.match(result.stdout, /✔ ts passes/);
   assert.equal(result.stderr.match(/✘ nested fails/g)?.length, 2);
   assert.doesNotMatch(result.stderr, /ignored dependency|ignored build/);
 });
@@ -55,14 +55,14 @@ test("empty and skip-only files fail even alongside a passing test", () => {
   const result = execute({
     "tests/pass.test.ts": passing("real test"),
     "tests/empty.test.ts": "",
-    "src/empty.test.mjs": "",
+    "tests/empty.test.mjs": "",
     "tests/skipped.test.ts": 'import test from "node:test"; test.skip("skipped", () => {});',
-    "src/todo.test.mjs": 'import test from "node:test"; test.todo("todo");',
+    "tests/todo.test.mjs": 'import test from "node:test"; test.todo("todo");',
   });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /✔ real test/);
   assert.match(result.stderr, /Desktop test files ran no tests:/);
-  for (const file of ["tests/empty.test.ts", "src/empty.test.mjs", "tests/skipped.test.ts", "src/todo.test.mjs"]) {
+  for (const file of ["tests/empty.test.ts", "tests/empty.test.mjs", "tests/skipped.test.ts", "tests/todo.test.mjs"]) {
     assert.ok(result.stderr.includes(file), file);
   }
 });

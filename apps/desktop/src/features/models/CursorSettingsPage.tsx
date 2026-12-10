@@ -5,6 +5,7 @@ import { CursorModelCards, cursorModelGroups, type CursorModelGroup } from "./Cu
 import { CursorModelEditor, emptyCursorModelDraft, type CursorModelDraft } from "./CursorModelEditor";
 import { PluginModelEditor, type PluginModelEditorHandle } from "./PluginModelEditor";
 import { CursorModelTestResult, type CursorModelTestState } from "./CursorModelTestResult";
+import { CursorSettingsPanel } from "./CursorSettingsPanel";
 import styles from "./CursorSettings.module.scss";
 import { PageContent } from "../../shell/layout/PageContent";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
@@ -14,7 +15,7 @@ import { Icon } from "../../shared/ui/Icon";
 import { Modal } from "../../shared/ui/Modal";
 import { Switch } from "../../shared/ui/Switch";
 import { TooltipTrigger } from "../../shared/ui/TooltipTrigger";
-import { addIcon } from "../../shared/ui/icons";
+import { addIcon, gearIcon } from "../../shared/ui/icons";
 import { useMessage } from "../../shared/ui/message";
 import { PageActions } from "../../shell/PageActions";
 import { appStore, useAppStore } from "../../shared/store/appStore";
@@ -40,6 +41,7 @@ export function CursorSettingsPage() {
   const [savingAndTesting, setSavingAndTesting] = useState(false);
   const [batchTesting, setBatchTesting] = useState(false);
   const [settingsGroup, setSettingsGroup] = useState<CursorModelGroup | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [groupNameDraft, setGroupNameDraft] = useState("");
   const [groupBaseUrlDraft, setGroupBaseUrlDraft] = useState("");
   const [groupApiKeyDraft, setGroupApiKeyDraft] = useState("");
@@ -305,6 +307,18 @@ export function CursorSettingsPage() {
 
   const editorTestState = editing ? modelTestResults.get(editing.model_hash) : undefined;
   const editorTesting = Boolean(editing && testingModelHashes.has(editing.model_hash));
+  const pluginEditorTestState = pluginEditing ? modelTestResults.get(pluginEditing.id) : undefined;
+  const pluginEditorTesting = Boolean(pluginEditing && testingModelHashes.has(pluginEditing.id));
+  const testBanner = draft && (editorTesting || editorTestState)
+    ? <CursorModelTestResult state={editorTestState} testing={editorTesting} />
+    : pluginEditing && (pluginEditorTesting || pluginEditorTestState)
+      ? <CursorModelTestResult state={pluginEditorTestState} testing={pluginEditorTesting} />
+      : undefined;
+  const editorAction = draft
+    ? <button type="button" className={controls.secondary} disabled={cursorBusy || savingAndTesting || (!editorTesting && !draft.model.model_id.trim())} onClick={() => void (editorTesting && editing ? cancelModelTest(editing.model_hash) : saveAndTest())}>{savingAndTesting ? t("处理中…") : editorTesting ? t("取消测试") : t("保存并测试")}</button>
+    : pluginEditing
+      ? <button type="button" className={controls.secondary} disabled={cursorBusy || pluginSaving} onClick={() => void (pluginEditorTesting ? cancelModelTest(pluginEditing.id) : testModel({ model_hash: pluginEditing.id, display_name: pluginEditing.displayName }))}>{pluginEditorTesting ? t("取消测试") : t("测试")}</button>
+      : undefined;
   const providerCount = cursorModelGroups(models).length;
   const pluginCount = new Set(pluginModels.map((model) => model.pluginId)).size;
   const estimatedModelHeight = Math.max(
@@ -327,13 +341,17 @@ export function CursorSettingsPage() {
             }}
           />
         </TooltipTrigger>
-        {testTargets.length > 0 && <div className={styles.groupActions} role="group" aria-label={t("操作")}>
-          <button type="button" disabled={cursorBusy || (!batchTesting && testingModelHashes.size > 0)} onClick={() => void (batchTesting ? cancelAllModelTests() : testAllModels())}>{batchTesting ? t("取消全部测试") : t("一键测试")}</button>
+        {testTargets.length > 0 && <div role="group" aria-label={t("操作")}>
+          <button type="button" className={`${controls.secondary} ${controls.small}`} disabled={cursorBusy || (!batchTesting && testingModelHashes.size > 0)} onClick={() => void (batchTesting ? cancelAllModelTests() : testAllModels())}>{batchTesting ? t("取消全部测试") : t("一键测试")}</button>
         </div>}
       </div>
     </PageActions>
-    <PageActions><TooltipTrigger label={caReady ? t("添加模型") : t("请先初始化 CA")}><button className={controls.iconButton} aria-label={t("添加模型")} disabled={!caReady || cursorBusy} onClick={openNew}><Icon icon={addIcon} size="1.1em" /></button></TooltipTrigger></PageActions>
+    <PageActions>
+      <TooltipTrigger label={caReady ? t("添加模型") : t("请先初始化 CA")}><button className={controls.iconButton} aria-label={t("添加模型")} disabled={!caReady || cursorBusy} onClick={openNew}><Icon icon={addIcon} size="1.1em" /></button></TooltipTrigger>
+      <TooltipTrigger label={t("Cursor 设置")}><button className={controls.iconButton} aria-label={t("Cursor 设置")} onClick={() => setPanelOpen(true)}><Icon icon={gearIcon} size="1.1em" /></button></TooltipTrigger>
+    </PageActions>
     <PageContent title="Cursor" sections={[{ key: "cursor-settings", estimatedHeight: estimatedModelHeight, content }]} />
+    <CursorSettingsPanel open={panelOpen} onClose={() => setPanelOpen(false)} />
     <ConfirmDialog
       open={confirmDisableTakeover}
       title={t("关闭 Cursor 接管？")}
@@ -347,7 +365,13 @@ export function CursorSettingsPage() {
     >
       <p>{t("关闭后将移除 Cursor 本地代理配置。登录官方账号无需关闭，BYOK 模型可与官方模型同时使用。")}</p>
     </ConfirmDialog>
-    <Modal fullHeight open={draft !== null || pluginEditing !== null} title={editing || pluginEditing ? t("编辑模型") : t("添加模型")} banner={draft && (editorTesting || editorTestState) ? <CursorModelTestResult state={editorTestState} testing={editorTesting} /> : undefined} busy={cursorBusy || savingAndTesting || pluginSaving} onClose={() => { if (editing && editorTesting) void cancelModelTest(editing.model_hash); setDraft(null); setEditing(null); setPluginEditing(null); }} onSubmit={() => { if (draft) void save(); else { try { pluginEditorRef.current?.save(); } catch (cause) { message(errorText(cause)); } } }} submitLabel={t("保存")} secondaryAction={draft ? <button type="button" className={controls.secondary} disabled={cursorBusy || savingAndTesting || (!editorTesting && !draft.model.model_id.trim())} onClick={() => void (editorTesting && editing ? cancelModelTest(editing.model_hash) : saveAndTest())}>{savingAndTesting ? t("处理中…") : editorTesting ? t("取消测试") : t("保存并测试")}</button> : undefined}>
+    <Modal fullHeight open={draft !== null || pluginEditing !== null} title={editing || pluginEditing ? t("编辑模型") : t("添加模型")} banner={testBanner} busy={cursorBusy || savingAndTesting || pluginSaving} onClose={() => {
+      if (editing && editorTesting) void cancelModelTest(editing.model_hash);
+      if (pluginEditing && pluginEditorTesting) void cancelModelTest(pluginEditing.id);
+      setDraft(null);
+      setEditing(null);
+      setPluginEditing(null);
+    }} onSubmit={() => { if (draft) void save(); else { try { pluginEditorRef.current?.save(); } catch (cause) { message(errorText(cause)); } } }} submitLabel={t("保存")} secondaryAction={editorAction}>
       {draft && <>
         <CursorModelEditor draft={draft} modelOptions={modelOptions} discovering={discovering} editingExisting={editing !== null} onChange={setDraft} onDiscover={discover} />
       </>}

@@ -85,6 +85,8 @@ test("browser OAuth without authorizationHosts starts in the external browser", 
       if (id === "../../i18n/store") return { useI18n: () => ({ locale: "zh-CN" }) };
       if (id === "../../shared/store/appStore") return { appStore: { refreshPlugins: async () => {} } };
       if (id === "../../shared/ui/Button") return { Button: "Button" };
+      if (id === "../../shared/ui/Badge") return { Badge: "Badge", StateBadge: "StateBadge" };
+      if (id === "../../shared/ui/EmptyState") return { EmptyState: "EmptyState" };
       if (id === "../../shared/ui/Card") return { Card: "Card" };
       if (id === "../../shared/ui/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
       if (id === "../../shared/ui/FormControls") return { FormField: "FormField", TextInput: "TextInput" };
@@ -93,6 +95,7 @@ test("browser OAuth without authorizationHosts starts in the external browser", 
       if (id === "../../shared/ui/Modal") return { Modal: "Modal" };
       if (id === "../../shared/ui/Switch") return { Switch: "Switch" };
       if (id === "../../shared/ui/TooltipTrigger") return { TooltipTrigger: "TooltipTrigger" };
+      if (id === "../../shared/virtual/ScrollableContent") return { ScrollableContent: "ScrollableContent" };
       if (id === "../../shared/utils/numberFormat") return { formatInteger: String };
       if (id.endsWith(".scss")) return new Proxy({}, { get: (_target, key) => String(key) });
       throw new Error(`unmocked module import: ${id}`);

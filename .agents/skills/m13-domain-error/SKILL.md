@@ -59,7 +59,7 @@ To domain constraints (Layer 3):
 ```
 "How should I handle payment failures?"
     ↑ Ask: What are the business rules for retries?
-    ↑ Check: domain-fintech (transaction requirements)
+    ↑ Check: Business rules (transaction requirements)
     ↑ Check: SLA (availability requirements)
 ```
 

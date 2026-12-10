@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { PageContent } from "../../shell/layout/PageContent";
-import { Checkbox } from "../../shared/ui/Checkbox";
+import row from "../../shared/ui/CardRow.module.scss";
+import { Switch } from "../../shared/ui/Switch";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { appStore, useAppStore } from "../../shared/store/appStore";
 import { AppLifecycleSettingsCard } from "./AppLifecycleSettingsCard";
 import { CommitSettingsCard } from "./CommitSettingsCard";
 import { GeneralSettings } from "./GeneralSettings";
+import { ImageGenerationSettingsCard } from "./ImageGenerationSettingsCard";
 import { NetworkSettings } from "./NetworkSettings";
 import { StorageSettingsCard } from "./StorageSettingsCard";
 import styles from "./SettingsPage.module.scss";
@@ -37,31 +39,29 @@ export function SettingsPage() {
     },
     {
       key: "models",
-      estimatedHeight: 300,
+      estimatedHeight: 420,
       content: <SettingsGroup id="settings-models" title={t("模型功能")}>
         <CommitSettingsCard />
-      </SettingsGroup>,
-    },
-    {
-      key: "calls",
-      estimatedHeight: 180,
-      content: <SettingsGroup id="settings-calls" title={t("调用记录")}>
-        <TitledCard title={t("详细模式")}>
-          <div className={styles.toggleRow}>
-            <small>{t("关闭时只记录时间、状态与用量。")}</small>
-            <Checkbox
-              label={t("保存完整请求和响应流")}
-              checked={detailed}
-              onChange={(checked) => void appStore.updateDetailed(checked)}
-            />
-          </div>
-        </TitledCard>
+        <ImageGenerationSettingsCard />
       </SettingsGroup>,
     },
     {
       key: "storage",
-      estimatedHeight: 460,
+      estimatedHeight: 660,
       content: <SettingsGroup id="settings-storage" title={t("存储管理")}>
+        <TitledCard title={t("调用记录")}>
+          <div className={[row.row, row.auto].join(" ")}>
+            <div className={row.details}>
+              <strong>{t("详细模式")}</strong>
+              <small className={row.hint}>{detailed ? t("当前保存完整请求和响应流。") : t("当前只记录时间、状态与用量。")}</small>
+            </div>
+            <Switch
+              checked={detailed}
+              label={t("详细模式")}
+              onChange={(checked) => void appStore.updateDetailed(checked)}
+            />
+          </div>
+        </TitledCard>
         <StorageSettingsCard />
       </SettingsGroup>,
     },

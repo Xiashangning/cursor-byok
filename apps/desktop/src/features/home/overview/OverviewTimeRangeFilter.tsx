@@ -5,6 +5,7 @@ import { parseTimeInput } from "../../../shared/utils/parseTimeInput";
 import controls from "../../../shared/ui/Controls.module.scss";
 import { Icon } from "../../../shared/ui/Icon";
 import { ModelSelect, type ModelSelectOption } from "../../../shared/ui/ModelSelect";
+import { SegmentedControl, type SegmentedOption } from "../../../shared/ui/SegmentedControl";
 import { TooltipTrigger } from "../../../shared/ui/TooltipTrigger";
 import { refreshIcon } from "../../../shared/ui/icons";
 import styles from "./OverviewTimeRangeFilter.module.scss";
@@ -18,6 +19,8 @@ export type OverviewRangePreset =
   | "week"
   | "month"
   | "custom";
+
+type PresetValue = Exclude<OverviewRangePreset, "custom">;
 
 export function OverviewTimeRangeFilter({ value, granularity, customOpen, customStart, customEnd, modelOptions, selectedModels, busy, onSelect, onGranularitySelect, onCustomOpenChange, onCustomStartChange, onCustomEndChange, onSelectedModelsChange, onCustomApply, onRefresh }: {
   value: OverviewRangePreset;
@@ -37,7 +40,7 @@ export function OverviewTimeRangeFilter({ value, granularity, customOpen, custom
   onCustomApply: () => void;
   onRefresh: () => void;
 }) {
-  const presets: Array<{ value: Exclude<OverviewRangePreset, "custom">; label: string }> = [
+  const presets: SegmentedOption<PresetValue>[] = [
     { value: "hour", label: t("近1小时") },
     { value: "four-hours", label: t("近4小时") },
     { value: "twenty-four-hours", label: t("近24小时") },
@@ -115,14 +118,14 @@ export function OverviewTimeRangeFilter({ value, granularity, customOpen, custom
   const customValid = parsedStart !== null && parsedEnd !== null && parsedStart < parsedEnd;
   const selectedGranularity = granularityOptions.find((option) => option.bucketMs === granularity) ?? granularityOptions[0];
 
-  return <div className={styles.root} role="group" aria-label={t("概览时间范围")}>
-    <div className={styles.presets}>
-      {presets.map((preset) => <button
-        key={preset.value}
-        type="button"
-        aria-pressed={value === preset.value}
-        onClick={() => onSelect(preset.value)}
-      >{preset.label}</button>)}
+  return <div className={styles.root}>
+    <SegmentedControl
+      label={t("概览时间范围")}
+      value={value === "custom" ? null : value}
+      options={presets}
+      scroll
+      onChange={onSelect}
+    >
       <button
         ref={customButton}
         type="button"
@@ -132,7 +135,7 @@ export function OverviewTimeRangeFilter({ value, granularity, customOpen, custom
         aria-pressed={value === "custom"}
         onClick={() => onCustomOpenChange(!customOpen)}
       >{t("自定义")}</button>
-    </div>
+    </SegmentedControl>
     <button
       ref={granularityButton}
       type="button"

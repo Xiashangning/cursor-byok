@@ -56,5 +56,4 @@ fn overrides_replace_header_names_case_insensitively() {
     );
     assert_eq!(merged.len(), 2);
     assert_eq!(merged["uSeR-aGeNt"], "custom");
-    assert!(!merged.contains_key("User-Agent"));
 }

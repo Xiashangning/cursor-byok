@@ -9,9 +9,9 @@ use cursor_server::{
         model_request, replay_responses, response_info, StreamAccumulator,
     },
     model::{
-        AssistantPart, ModelConfigInput, ModelInvocation, ModelRequest, ModelSpec, ModelType,
-        OpenAiPhase, ProjectedContent, ProjectedMessage, PromptSpec, ProviderReplayState,
-        ReasoningPart, Role, ToolCallContent, ToolDefinition, ToolSource,
+        AssistantPart, ContentPart, ModelConfigInput, ModelInvocation, ModelRequest, ModelSpec,
+        ModelType, OpenAiPhase, ProjectedContent, ProjectedMessage, PromptSpec,
+        ProviderReplayState, ReasoningPart, Role, ToolCallContent, ToolDefinition, ToolSource,
         OPENAI_RESPONSES_ENDPOINT,
     },
     network::NetworkClients,
@@ -283,233 +283,6 @@ fn terminal(kind: ProviderKind, saw_tool: bool) -> Vec<Value> {
             json!({"type":"message_stop"}),
         ],
     }
-}
-
-fn assistant(parts: Vec<AssistantPart>, native: Option<String>) -> ProjectedMessage {
-    let text = parts
-        .iter()
-        .filter_map(|part| match part {
-            AssistantPart::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<String>();
-    let thinking = parts
-        .iter()
-        .filter_map(|part| match part {
-            AssistantPart::Reasoning(part) if !part.redacted => Some(part.text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let reasoning = parts
-        .iter()
-        .filter_map(|part| match part {
-            AssistantPart::Reasoning(part) => Some(part.clone()),
-            _ => None,
-        })
-        .collect();
-    let calls = parts
-        .iter()
-        .filter_map(|part| match part {
-            AssistantPart::ToolCall(call) => Some(call.clone()),
-            _ => None,
-        })
-        .collect();
-    ProjectedMessage {
-        message_id: "assistant".into(),
-        role: Role::Assistant,
-        content: ProjectedContent::Assistant {
-            text,
-            thinking,
-            replay_state: None,
-            calls,
-            parts,
-            reasoning,
-            provider_message_id: None,
-            openai_phase: OpenAiPhase::Unset,
-            anthropic_native_content: native,
-            lineage_tag: None,
-        },
-    }
-}
-
-fn read_call() -> ToolCallContent {
-    ToolCallContent {
-        index: 0,
-        call_id: "call-1".into(),
-        name: "Read".into(),
-        arguments: json!({"path": "a.rs"}),
-        raw_arguments: Some("{\"path\":\"a.rs\"}".into()),
-    }
-}
-
-#[tokio::test]
-async fn chat_projects_ordered_reasoning_and_raw_tool_arguments() {
-    let parts = vec![
-        AssistantPart::Reasoning(ReasoningPart {
-            text: "plan".into(),
-            ..Default::default()
-        }),
-        AssistantPart::Text {
-            text: "answer".into(),
-        },
-        AssistantPart::ToolCall(read_call()),
-    ];
-    let (events, body) = capture(
-        ProviderKind::OpenAiChat,
-        terminal(ProviderKind::OpenAiChat, true),
-        vec![assistant(parts, None)],
-        ModelSpec::new("gpt-5"),
-        Vec::new(),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(body["messages"][0]["role"], "system");
-    assert_eq!(body["messages"][1]["role"], "assistant");
-    assert_eq!(body["messages"][1]["reasoning_content"], "plan");
-    assert_eq!(body["messages"][1]["content"], "answer");
-    assert_eq!(
-        body["messages"][1]["tool_calls"][0]["function"]["arguments"],
-        "{\"path\":\"a.rs\"}"
-    );
-}
-
-#[tokio::test]
-async fn responses_projects_phase_and_redacted_reasoning_items() {
-    let mut message = assistant(
-        vec![
-            AssistantPart::Reasoning(ReasoningPart {
-                redacted: true,
-                redacted_data: Some(
-                    json!({"type": "reasoning", "encrypted_content": "enc"}).to_string(),
-                ),
-                ..Default::default()
-            }),
-            AssistantPart::Text {
-                text: "answer".into(),
-            },
-        ],
-        None,
-    );
-    if let ProjectedContent::Assistant { openai_phase, .. } = &mut message.content {
-        *openai_phase = OpenAiPhase::Value("commentary".into());
-    }
-    let (events, body) = capture(
-        ProviderKind::OpenAiResponses,
-        terminal(ProviderKind::OpenAiResponses, false),
-        vec![message],
-        ModelSpec::new("gpt-5"),
-        Vec::new(),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(body["input"][0]["type"], "reasoning");
-    assert_eq!(body["input"][0]["encrypted_content"], "enc");
-    assert_eq!(body["input"][1]["type"], "message");
-    assert_eq!(body["input"][1]["phase"], "commentary");
-    assert_eq!(body["input"][1]["content"], "answer");
-}
-
-#[tokio::test]
-async fn anthropic_prefers_native_content_and_rebuilds_signed_thinking() {
-    let native = json!([
-        {"type": "thinking", "thinking": "native plan", "signature": "native sig"},
-        {"type": "text", "text": "native answer"},
-    ])
-    .to_string();
-    let (events, body) = capture(
-        ProviderKind::Anthropic,
-        terminal(ProviderKind::Anthropic, false),
-        vec![assistant(
-            vec![AssistantPart::Text {
-                text: "unused".into(),
-            }],
-            Some(native),
-        )],
-        ModelSpec::new("claude"),
-        Vec::new(),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(body["messages"][0]["content"][0]["thinking"], "native plan");
-    assert_eq!(body["messages"][0]["content"][0]["signature"], "native sig");
-    assert_eq!(body["messages"][0]["content"][1]["text"], "native answer");
-    assert_eq!(body["messages"][0]["content"].as_array().unwrap().len(), 2);
-
-    let parts = vec![
-        AssistantPart::Reasoning(ReasoningPart {
-            text: "plan".into(),
-            signature: Some("sig".into()),
-            ..Default::default()
-        }),
-        AssistantPart::Text {
-            text: "answer".into(),
-        },
-        AssistantPart::ToolCall(read_call()),
-    ];
-    let (events, body) = capture(
-        ProviderKind::Anthropic,
-        terminal(ProviderKind::Anthropic, true),
-        vec![assistant(parts, None)],
-        ModelSpec::new("claude"),
-        Vec::new(),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(body["messages"][0]["content"][0]["type"], "thinking");
-    assert_eq!(body["messages"][0]["content"][0]["signature"], "sig");
-    assert_eq!(body["messages"][0]["content"][1]["type"], "text");
-    assert_eq!(body["messages"][0]["content"][2]["type"], "tool_use");
-    assert_eq!(body["messages"][0]["content"][2]["input"]["path"], "a.rs");
-}
-
-#[tokio::test]
-async fn wire_tool_schemas_stay_byte_preserved() {
-    let tools = (0..11)
-        .map(|index| ToolDefinition {
-            name: format!("Tool{index}"),
-            description: format!("tool {index}"),
-            parameters: json!({
-                "type": "object",
-                "properties": {"path": {"type": "string"}},
-                "required": ["path"],
-            }),
-            source: ToolSource::DynamicMcp,
-        })
-        .chain(std::iter::once(ToolDefinition {
-            name: "Shell".into(),
-            description: "run a command".into(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string"},
-                    "sandbox": {"type": "boolean"},
-                },
-                "additionalProperties": false,
-            }),
-            source: ToolSource::DynamicMcp,
-        }))
-        .collect::<Vec<_>>();
-    let (events, body) = capture(
-        ProviderKind::OpenAiChat,
-        terminal(ProviderKind::OpenAiChat, false),
-        Vec::new(),
-        ModelSpec::new("gpt-5"),
-        tools.clone(),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    let sent = body["tools"].as_array().unwrap();
-    assert_eq!(sent.len(), 12);
-    for (tool, sent) in tools.iter().zip(sent) {
-        assert_eq!(sent["function"]["name"], tool.name);
-        assert_eq!(sent["function"]["description"], tool.description);
-        assert_eq!(sent["function"]["parameters"], tool.parameters);
-    }
-    assert_eq!(
-        sent[11]["function"]["parameters"]["additionalProperties"],
-        false
-    );
 }
 
 #[tokio::test]
@@ -918,62 +691,131 @@ async fn two_real_router_streams_and_one_cancel_keep_calls_isolated() {
     server.abort();
 }
 
-#[tokio::test]
-async fn provider_request_bytes_and_prefix_are_stable() {
-    let history = vec![ProjectedMessage {
-        message_id: "user-1".into(),
-        role: Role::User,
-        content: ProjectedContent::Parts(vec![cursor_server::model::ContentPart::Text {
-            text: "hello".into(),
-        }]),
-    }];
-    let (first_events, first_body) = capture(
-        ProviderKind::OpenAiChat,
-        terminal(ProviderKind::OpenAiChat, false),
-        history.clone(),
-        ModelSpec::new("gpt-5"),
-        Vec::new(),
+async fn outbound(
+    kind: ProviderKind,
+    history: Vec<ProjectedMessage>,
+    tools: Vec<ToolDefinition>,
+) -> Value {
+    let model = if matches!(kind, ProviderKind::Anthropic) {
+        "claude"
+    } else {
+        "gpt-5"
+    };
+    let (events, body) = capture(
+        kind.clone(),
+        terminal(kind, false),
+        history,
+        ModelSpec::new(model),
+        tools,
     )
     .await;
-    let (second_events, second_body) = capture(
-        ProviderKind::OpenAiChat,
-        terminal(ProviderKind::OpenAiChat, false),
-        history.clone(),
-        ModelSpec::new("gpt-5"),
-        Vec::new(),
-    )
-    .await;
-    assert!(first_events.iter().all(Result::is_ok));
-    assert!(second_events.iter().all(Result::is_ok));
-    assert_eq!(
-        serde_json::to_vec(&first_body).unwrap(),
-        serde_json::to_vec(&second_body).unwrap()
-    );
-
-    let mut extended = history;
-    extended.push(ProjectedMessage {
-        message_id: "user-2".into(),
-        role: Role::User,
-        content: ProjectedContent::Parts(vec![cursor_server::model::ContentPart::Text {
-            text: "next".into(),
-        }]),
-    });
-    let (_, next_body) = capture(
-        ProviderKind::OpenAiChat,
-        terminal(ProviderKind::OpenAiChat, false),
-        extended,
-        ModelSpec::new("gpt-5"),
-        Vec::new(),
-    )
-    .await;
-    let first_messages = first_body["messages"].as_array().unwrap();
-    let next_messages = next_body["messages"].as_array().unwrap();
-    assert_eq!(&next_messages[..first_messages.len()], first_messages);
-    assert_eq!(
-        serde_json::to_vec(&first_body["tools"]).unwrap(),
-        serde_json::to_vec(&next_body["tools"]).unwrap()
-    );
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    body
 }
+
+#[tokio::test]
+async fn chat_preserves_tool_schemas_and_appends_the_next_turn() {
+    let tools: Vec<_> = [
+        ("Shell", "Run a command", json!({"type":"object", "properties":{"command":{"type":"string"},"sandbox":{"type":"boolean"}}, "additionalProperties":false})),
+        ("Read", "Read a file", json!({"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"]})),
+    ].into_iter().map(|(name, description, parameters)| ToolDefinition {
+        name: name.into(), description: description.into(), parameters, source: ToolSource::DynamicMcp,
+    }).collect();
+    let text = |role, text: &str| ProjectedMessage {
+        message_id: text.into(),
+        role,
+        content: ProjectedContent::Parts(vec![ContentPart::Text { text: text.into() }]),
+    };
+    let mut history = vec![text(Role::User, "hello")];
+    let chat = |history| outbound(ProviderKind::OpenAiChat, history, tools.clone());
+    let first = chat(history.clone()).await;
+    assert_eq!(first, chat(history.clone()).await);
+    let sent = first["tools"].as_array().unwrap();
+    assert_eq!(sent.len(), 2);
+    for (sent, tool) in sent.iter().zip(&tools) {
+        assert_eq!(
+            sent,
+            &json!({"type":"function", "function": {
+                "name":tool.name, "description":tool.description, "parameters":tool.parameters
+            }})
+        );
+    }
+    assert_eq!(
+        first["messages"],
+        json!([
+            {"role":"system","content":"instructions"}, {"role":"user","content":"hello"}
+        ])
+    );
+    history.extend([text(Role::Assistant, "answer"), text(Role::User, "next")]);
+    let next = chat(history).await;
+    let suffix = next["messages"]
+        .as_array()
+        .unwrap()
+        .strip_prefix(first["messages"].as_array().unwrap().as_slice())
+        .expect("first turn remains an exact prefix");
+    assert_eq!(
+        suffix,
+        [
+            json!({"role":"assistant","content":"answer"}),
+            json!({"role":"user","content":"next"})
+        ]
+    );
+    assert_eq!(next["tools"], first["tools"]);
+}
+
+#[tokio::test]
+async fn assistant_history_preserves_chat_raw_arguments_and_anthropic_blocks() {
+    let raw = r#"{ "path" : "a.rs" }"#;
+    let call = ToolCallContent {
+        index: 0,
+        call_id: "call-1".into(),
+        name: "Read".into(),
+        arguments: json!({"path":"a.rs"}),
+        raw_arguments: Some(raw.into()),
+    };
+    let reasoning = ReasoningPart {
+        text: "plan".into(),
+        signature: Some("sig".into()),
+        ..Default::default()
+    };
+    let assistant = |native| ProjectedMessage {
+        message_id: "assistant".into(),
+        role: Role::Assistant,
+        content: ProjectedContent::Assistant {
+            parts: vec![
+                AssistantPart::Text {
+                    text: "answer".into(),
+                },
+                AssistantPart::Reasoning(reasoning.clone()),
+                AssistantPart::ToolCall(call.clone()),
+            ],
+            text: "answer".into(),
+            thinking: "plan".into(),
+            calls: vec![call.clone()],
+            reasoning: vec![reasoning.clone()],
+            anthropic_native_content: native,
+            openai_phase: OpenAiPhase::Unset,
+            replay_state: None,
+            provider_message_id: None,
+            lineage_tag: None,
+        },
+    };
+    let chat = outbound(ProviderKind::OpenAiChat, vec![assistant(None)], vec![]).await;
+    assert_eq!(
+        chat["messages"][1],
+        json!({"role":"assistant", "content":"answer", "reasoning_content":"plan", "tool_calls":[{"id":"call-1","type":"function","function":{"name":"Read","arguments":raw}}]})
+    );
+    let native = json!([{"type":"thinking","thinking":"native plan","signature":"native sig"},{"type":"text","text":"native answer"}]);
+    let fallback = json!([{"type":"text","text":"answer"},{"type":"thinking","thinking":"plan","signature":"sig"},{"type":"tool_use","id":"call-1","name":"Read","input":{"path":"a.rs"}}]);
+    for (input, expected) in [(Some(native.to_string()), native), (None, fallback)] {
+        let body = outbound(ProviderKind::Anthropic, vec![assistant(input)], vec![]).await;
+        assert_eq!(
+            body["messages"],
+            json!([{"role":"assistant", "content":expected}])
+        );
+    }
+}
+
 #[tokio::test]
 async fn response_metadata_is_emitted_once_from_a_real_stream() {
     let (events, _) = capture(

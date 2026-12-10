@@ -156,5 +156,4 @@ To implementation (Layer 1):
 |------|-----|
 | Ownership patterns | m01-ownership |
 | Error handling | m06-error-handling |
-| Mental models | m14-mental-model |
 | Performance | m10-performance |

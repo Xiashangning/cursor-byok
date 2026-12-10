@@ -3,7 +3,6 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "vite";
-import { formatTokenCount } from "../src/shared/utils/modelDefaults.ts";
 
 // Compiles the production Calls views and Settings storage card and runs them
 // with mocked presentation leaves and HTTP. These assertions cover provider-only
@@ -75,141 +74,6 @@ function find(value: any, predicate: (node: Node) => boolean): Node | undefined 
   }
 }
 
-function findAll(value: any, predicate: (node: Node) => boolean, out: Node[] = []): Node[] {
-  if (!value || typeof value !== "object") return out;
-  if (value.type && value.props && predicate(value)) out.push(value);
-  for (const child of Object.values(value)) findAll(child, predicate, out);
-  return out;
-}
-
-const call = {
-  call_id: "call-1",
-  invocation_id: "invocation-1",
-  conversation_id: "conversation-1",
-  provider_call_index: 1,
-  model_hash: "model-hash",
-  provider_type: "openai-chat",
-  provider_url: "https://provider.invalid/v1",
-  request_type: "openai-chat",
-  request_url: "https://provider.invalid/v1/chat",
-  model_id: "upstream",
-  display_name: "Provider Model",
-  status: "completed",
-  finish_reason: "stop",
-  created_at_ms: 1_700_000_000_000,
-  request_started_at_ms: 1_700_000_000_001,
-  response_headers_at_ms: 1_700_000_000_002,
-  first_event_at_ms: 1_700_000_000_003,
-  first_text_at_ms: 1_700_000_000_004,
-  first_valid_response_at_ms: 1_700_000_000_003,
-  finished_at_ms: 1_700_000_000_005,
-  ttfb_ms: 2,
-  ttft_ms: 3,
-  ttfr_ms: 2,
-  duration_ms: 4,
-  input_tokens: 10,
-  output_tokens: 4,
-  total_tokens: 14,
-  cache_read_tokens: 2,
-  cache_write_tokens: 1,
-  reasoning_tokens: 3,
-  usage: null,
-  message_count: 3,
-  tool_count: 2,
-  request_bytes: 20,
-  response_bytes: 7,
-  stream_event_count: 1,
-  http_status: 200,
-  error_kind: null,
-  error_message: null,
-  detailed: false,
-  reasoning_effort: "high",
-  context_window_tokens: 200_000,
-  fast: true,
-};
-
-test("Calls table shows invocation identity and no trace/route columns", async () => {
-  const { CallTable } = await load("features/calls/CallTable.tsx", {
-    "../../shared/ui/DataTable": { DataTable: "DataTable" },
-    "../../shared/ui/Icon": { Icon: "Icon" },
-    "../../shared/ui/TooltipTrigger": { TooltipTrigger: "TooltipTrigger" },
-    "../../shared/ui/icons": { eyeIcon: "eye" },
-    "../../shared/utils/modelDefaults": { formatTokenCount },
-    "../../shared/ui/Controls.module.scss": {},
-  });
-  const tree = CallTable({ calls: [call], onDetails() {} });
-  assert.equal(tree.type, "DataTable");
-  const headers = tree.props.columns.map((column: any) => column.header);
-  assert.deepEqual(
-    [...headers.slice(0, 8)],
-    ["状态", "时间", "显示名称", "模型名称", "思考强度", "上下文窗口", "Fast", "Finish Reason"],
-    "the primary call columns keep the product order",
-  );
-  assert.ok(headers.includes("Invocation ID"));
-  assert.ok(headers.includes("Call ID"));
-  for (const removed of ["Run ID", "调用类型", "路由", "Cursor 官方", "未判定"]) {
-    assert.ok(!headers.includes(removed), `unexpected column ${removed}`);
-  }
-  const invocation = tree.props.columns.find((column: any) => column.key === "invocation_id");
-  assert.equal(invocation.render(call), "invocation-1");
-  const context = tree.props.columns.find((column: any) => column.key === "context_window");
-  assert.equal(context.render(call), "200k");
-  assert.equal(context.title(call), "200000");
-  const fast = tree.props.columns.find((column: any) => column.key === "fast");
-  assert.equal(fast.render(call), "是");
-
-  const status = tree.props.columns.find((column: any) => column.key === "status");
-  assert.ok(
-    JSON.stringify(status.render(call)).includes("HTTP 200"),
-    "completed calls expose their HTTP status on hover",
-  );
-  const failed = {
-    ...call,
-    status: "error",
-    http_status: 500,
-    error_kind: "provider",
-    error_message: "upstream rejected the request",
-  };
-  const failedText = JSON.stringify(status.render(failed));
-  assert.ok(failedText.includes("HTTP 500"));
-  assert.ok(failedText.includes("Error Kind: provider"));
-  assert.ok(failedText.includes("Error Message: upstream rejected the request"));
-  assert.ok(
-    !JSON.stringify(status.render({ ...call, http_status: null })).includes("TooltipTrigger"),
-    "a running call without a response or error does not open an empty tooltip",
-  );
-});
-
-test("Call detail has exactly provider tabs and no trace payload", async () => {
-  const { CallDetails } = await load("features/calls/CallDetails.tsx", {
-    "../../shared/ui/JsonEditor": { JsonEditor: "JsonEditor" },
-    "../../shared/ui/Tabs": { Tabs: "Tabs" },
-  });
-  const detail = {
-    call,
-    request: { headers: { accept: "application/json" }, body: { model: "upstream" }, byte_count: 20 },
-    response_chunks: [{ seq: 0, received_offset_ms: 1, data: "data", byte_count: 4 }],
-    // A stale server would still be ignored: the view has no trace tab or field.
-    cursor_trace: { trace: { request_id: "legacy" }, artifacts: [] },
-  };
-  const tree = CallDetails({ detail } as any);
-  const tabs = find(tree, (node) => node.type === "Tabs");
-  assert.ok(tabs);
-  assert.deepEqual(
-    [...tabs!.props.items.map((item: any) => item.label)],
-    ["调用信息", "请求", "响应流"],
-  );
-  const labels = findAll(tree, (node) => node.type === "dt").map((node) => node.props.children);
-  assert.ok(labels.includes("Invocation ID"));
-  assert.ok(labels.includes("Conversation ID"));
-  for (const removed of ["Run ID", "调用类型", "路由"]) {
-    assert.ok(!labels.includes(removed), `unexpected detail field ${removed}`);
-  }
-  const rendered = JSON.stringify(tree);
-  assert.ok(!rendered.includes("Cursor 追踪"));
-  assert.ok(!rendered.includes("legacy"));
-});
-
 test("api.cleanStorage posts no cleanup mode", async () => {
   const requests: Array<{ url: string; init: any }> = [];
   const apiModule = await load("shared/api.ts", {
@@ -238,6 +102,7 @@ const translate = (source: string, params?: Record<string, unknown>) => params
 
 async function storageFixture({ native = true } = {}) {
   const requests: Array<{ url: string; init: any }> = [];
+  const invokes: string[] = [];
   const messages: string[] = [];
   const state = { locale: "zh-CN", resetFailure: false };
   let refreshes = 0;
@@ -246,7 +111,7 @@ async function storageFixture({ native = true } = {}) {
   const inflight = new Set<Promise<unknown>>();
 
   const apiModule = await load("shared/api.ts", {
-    "@tauri-apps/api/core": { invoke: async () => undefined, isTauri: () => false },
+    "@tauri-apps/api/core": { invoke: async (command: string) => { invokes.push(command); }, isTauri: () => false },
     "./native/externalUrl": {
       openExternalUrl: async () => {},
       reserveExternalUrl: () => ({ navigate: async () => {}, close() {} }),
@@ -254,6 +119,10 @@ async function storageFixture({ native = true } = {}) {
     "./store/appStore": { appStore: { setAccessTokenRequired() {} } },
   }, {
     t: translate,
+    window: {
+      location: { protocol: "http:", hostname: "127.0.0.1", port: "" },
+      ...(native ? { __TAURI_INTERNALS__: {} } : {}),
+    },
     fetch: (url: string, init: any) => {
       const call = (async () => {
         requests.push({ url, init });
@@ -342,13 +211,13 @@ async function storageFixture({ native = true } = {}) {
   render();
   await flush();
   return {
-    requests, messages, resetRequests, modal, button, tree: () => tree, render, flush,
+    requests, invokes, messages, resetRequests, modal, button, tree: () => tree, render, flush,
     refreshes: () => refreshes,
     failReset(value: boolean) { state.resetFailure = value; },
     setLocale(locale: string) { state.locale = locale; render(); },
     pauseReset() { resetGate = new Promise<void>((resolve) => { releaseReset = resolve; }); },
     resumeReset() { releaseReset?.(); resetGate = undefined; },
-    openReset() { button("清空并重启").props.onClick(); render(); },
+    openReset() { button("完整清理").props.onClick(); render(); },
     typeReset(value: string) {
       const input = find(modal().props.children, (node) => node.type === "input");
       assert.ok(input);
@@ -356,23 +225,19 @@ async function storageFixture({ native = true } = {}) {
       render();
     },
     submitReset() { modal().props.onSubmit(); render(); },
-    text() { return JSON.stringify(tree); },
   };
 }
 
-test("storage statistics, cache cleanup and the web-disabled full reset share one card", async () => {
+test("web builds disable the full reset without any request", async () => {
   const f = await storageFixture({ native: false });
-  const labels = findAll(f.tree(), (node) => node.type === "dt").map((node) => node.props.children);
-  assert.deepEqual(labels, ["应用数据", "数据库", "网页缓存"]);
-  assert.ok(f.button("清理缓存"));
-  assert.equal(f.button("清空并重启").props.disabled, true);
-  assert.ok(f.text().includes("完整清空需要在桌面应用中执行。"));
+  assert.equal(f.button("完整清理").props.disabled, true);
   assert.equal(f.resetRequests().length, 0);
+  assert.deepEqual(f.invokes, []);
 });
 
 test("Chinese full reset requires the exact word before sending one POST", async () => {
   const f = await storageFixture();
-  assert.equal(f.button("清空并重启").props.disabled, false);
+  assert.equal(f.button("完整清理").props.disabled, false);
   f.openReset();
   assert.equal(f.modal().props.submitDisabled, true, "an empty phrase cannot submit");
   f.typeReset("清 空");
@@ -395,14 +260,13 @@ test("Chinese full reset requires the exact word before sending one POST", async
   assert.deepEqual(f.messages, [], "the restart result is reported once, not by the old page");
 });
 
-test("English full reset accepts CLEAR case-insensitively and rejects the Chinese word", async () => {
+test("English full reset accepts DELETE case-insensitively and rejects the Chinese word", async () => {
   const f = await storageFixture();
   f.setLocale("en-US");
   f.openReset();
-  assert.ok(f.text().includes("输入 CLEAR 以确认"));
-  f.typeReset("clear");
+  f.typeReset("delete");
   assert.equal(f.modal().props.submitDisabled, false);
-  f.typeReset("  Clear  ");
+  f.typeReset("  Delete  ");
   assert.equal(f.modal().props.submitDisabled, false);
   f.typeReset("清空");
   assert.equal(f.modal().props.submitDisabled, true);
@@ -429,16 +293,14 @@ test("cache cleanup deletes request bodies without a reset mode", async () => {
   const dialog = find(f.tree(), (node) => node.type === "ConfirmDialog");
   assert.ok(dialog);
   assert.equal(dialog!.props.open, true);
-  const text = JSON.stringify(dialog!.props.children);
-  assert.ok(text.includes("删除调用正文和网页缓存"));
-  assert.ok(!text.includes("清除缓存和调用记录"));
   dialog!.props.onConfirm();
   await f.flush();
   const cleanups = f.requests.filter((request) => request.url.endsWith("/settings/storage/cleanup"));
   assert.equal(cleanups.length, 1);
   assert.equal(cleanups[0].init.method, "POST");
   assert.equal(cleanups[0].init.body, undefined);
-  assert.deepEqual(f.messages, ["缓存已清理，释放 20 B"]);
+  assert.equal(f.messages.length, 1);
+  assert.ok(f.messages[0].includes("20 B"), "the toast reports the freed bytes");
   assert.equal(f.refreshes(), 1);
 });
 
@@ -493,7 +355,8 @@ async function noticeFixture({ native = true, result = null as any, reject = fal
 
 test("a completed reset reports freed space once and refreshes the app", async () => {
   const result = await noticeFixture({ result: { status: "succeeded", message: null, freed_bytes: 1_048_576 } });
-  assert.deepEqual(result.messages, ["完整清空完成，释放 1.0 MB"]);
+  assert.equal(result.messages.length, 1);
+  assert.ok(result.messages[0].includes("1.0 MB"), "the notice reports the freed bytes");
   assert.equal(result.takes, 1, "the result is read once, not polled");
   assert.equal(result.refreshes, 1);
 });

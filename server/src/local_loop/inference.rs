@@ -399,9 +399,9 @@ impl InferenceService {
             )
             .await;
         }
-        let catalog = Self::catalog(&directory);
+        let catalog = Self::catalog(directory);
         let subagent_model_overrides =
-            match resolve_subagent_model_overrides(&request.subagent_model_overrides, &directory) {
+            match resolve_subagent_model_overrides(&request.subagent_model_overrides, directory) {
                 Ok(overrides) => overrides,
                 Err(error) => {
                     return send_error(

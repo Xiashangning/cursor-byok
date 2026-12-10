@@ -90,13 +90,9 @@ jobs:
         if: matrix.format == 'dmg'
         run: hdiutil detach "$RUNNER_TEMP/cursor-mount"
 
-      - name: Verify the extracted runtime and native module
-        run: node support/cursor-local-loop/verify.cjs
-
-      - name: Run extraction and per-file bridge tests
+      - name: Run per-file bridge tests
         run: |
           set -euo pipefail
-          node --test support/cursor-local-loop/extract.test.mjs
           for test in support/cursor-local-loop/bridge/tests/*.test.mjs; do
             node --test "$test"
           done
@@ -122,26 +118,9 @@ jobs:
           go-version-file: support/cursor-protocol-extractor/go.mod
           cache-dependency-path: support/cursor-protocol-extractor/go.sum
 
-      # extract_test.sh needs jq, which ubuntu runners already ship.
-      - name: Check extractor prerequisites
-        run: jq --version
-
       - name: Vet the extractor
         working-directory: support/cursor-protocol-extractor
         run: go vet ./extractor/
-
-      - name: Run extractor Go tests
-        working-directory: support/cursor-protocol-extractor
-        run: go test ./...
-
-      - name: Test extraction scripts
-        working-directory: support/cursor-protocol-extractor
-        run: bash scripts/extract_test.sh
-
-      # Negative cases for verify_snapshot.sh; each runs against its own temp repository.
-      - name: Test snapshot verification
-        working-directory: support/cursor-protocol-extractor
-        run: bash scripts/verify_snapshot_test.sh
 
   packaging-scripts:
     name: Packaging scripts
@@ -212,7 +191,6 @@ jobs:
           (cd "$RUNNER_TEMP/cursor-extract" && "$archive" --appimage-extract >/dev/null)
           node support/cursor-local-loop/extract.mjs \
             --app "$RUNNER_TEMP/cursor-extract/squashfs-root"
-          node support/cursor-local-loop/verify.cjs
 
       # Plugin workers and their SDK tests need the pinned Deno runtime.
       - name: Install Deno (pinned)

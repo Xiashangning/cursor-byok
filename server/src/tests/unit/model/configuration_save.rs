@@ -565,11 +565,9 @@ fn explicit_disable_wins_over_invalid_saved_effort_and_budget() {
     let mut spec = ModelSpec::new("local");
     spec.reasoning.explicitly_disabled = true;
 
+    // A second configure must not let the saved effort or budget re-enable
+    // reasoning behind an explicit disable.
     model.configure(&mut spec);
-    assert!(spec.reasoning.explicitly_disabled);
-    assert!(!spec.reasoning.enabled);
-    assert_eq!(spec.reasoning.effort, None);
-
     model.configure(&mut spec);
     assert!(spec.reasoning.explicitly_disabled);
     assert!(!spec.reasoning.enabled);

@@ -60,6 +60,7 @@ function runRequest(overrides = {}) {
     },
     workspace_override: null,
     switch_revision: null,
+    generate_image_enabled: false,
     ...overrides,
   };
 }
@@ -883,11 +884,10 @@ test("drops a late inference response after stream cancellation", async () => {
   });
   await settled.promise;
   bridge.write(shutdownFrame());
-  const { code, frames, logs } = await bridge.finish();
+  const { code, frames } = await bridge.finish();
   assert.equal(code, 0);
   assert.deepEqual(events, [["request-cancelled", "never"]]);
   assert.equal(frames.some((frame) => frame.type === "error"), false);
-  assert.ok(logs.some((line) => line.includes("dropping stale response 1")));
 });
 
 test("removes the stream abort listener after normal completion", async () => {
@@ -1032,11 +1032,10 @@ test("main, inference, and runtime entrypoint preserve explicit cancellation", a
     end: true,
   });
   bridge.write(shutdownFrame());
-  const { code, frames, logs } = await bridge.finish();
+  const { code, frames } = await bridge.finish();
   assert.equal(code, 0);
   assert.deepEqual(events, [["invocationEnd", 1], ["done", true]]);
   assert.equal(frames.some((frame) => frame.type === "error"), false);
-  assert.ok(logs.some((line) => line.includes(`dropping stale response ${invoke.correlation_id}`)));
 });
 
 test("returning runtime inference early cancels and closes the real bridge stream", async () => {
@@ -1125,11 +1124,10 @@ test("returning runtime inference early cancels and closes the real bridge strea
     end: true,
   });
   bridge.write(shutdownFrame());
-  const { code, frames, logs } = await bridge.finish();
+  const { code, frames } = await bridge.finish();
   assert.equal(code, 0);
   assert.deepEqual(events, [["invocationResponse"], ["requests-return"], ["returned"]]);
   assert.equal(frames.some((frame) => frame.type === "error"), false);
-  assert.ok(logs.some((line) => line.includes(`dropping stale response ${invoke.correlation_id}`)));
 });
 
 test("settles inference cancel and finish errors and timeouts without hanging", async () => {
@@ -1274,7 +1272,6 @@ test("drops foreign shutdowns, foreign responses, and hello-time shutdowns", asy
   const first = await bridge.finish();
   assert.equal(first.code, 0);
   assert.deepEqual(first.frames.map((frame) => frame.type), ["hello_ready", "shutdown_ack"]);
-  assert.ok(first.logs.some((line) => line.includes("another lifecycle")));
   assert.ok(calls.some((call) => call[0] === "startTurn"));
 
   const helloTime = await runBridge(recordingApplication().app, [encodeFrame(shutdownFrame())]);

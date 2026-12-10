@@ -279,10 +279,16 @@ export function apply(source) {
   insert("suppressStdinLogging:args.suppressStdinLogging", "suppressStdinLogging:true");
   const managedFlags = "longRunningJobs:true,nalLoopDetection:true,outputNotificationLimit:1e3,";
   insert(managedFlags, managedFlags.replace("outputNotificationLimit:1e3", "outputNotificationLimit:100"));
+  const compactCommandGuidance = 'jsx("li",{children:"Run independent commands as parallel Shell calls. Chain dependent commands with `&&`."})';
+  insert(compactCommandGuidance, 'jsx("li",{children:"Run independent commands as parallel Shell calls. Chain dependent commands with `&&`. Prefer running one command per call for better readability."}),jsx("li",{children:"The shell is stateful - cwd & env vars persist for subsequent calls. Use the `working_directory` parameter to run commands in different directories rather than using `cd ... &&`."}),jsx("li",{children:"Always quote paths that contain spaces."})');
   const before = "const readPathsBefore=new Set(stateHandler.readPaths);const{";
   insert(before, "const shellStepOffset=turn.steps.length;" + before);
+  const queuedTurn = "if(!isLastIteration){const modeBeforeQueuedTurns=stateHandler.mode;";
+  // A steer can replace the turn before this boundary; retain the tool steps
+  // that backgrounded the shell so registration does not lose the old turn.
+  insert(queuedTurn, "const shellSteps=turn.steps.slice(shellStepOffset);" + queuedTurn);
   const end = "if(!hasEnded){this.responseComparisonCandidate=void 0}";
-  insert(end, "if(!hasEnded&&hasToolCall&&!hasQueuedUserTurn&&!ctx.signal.aborted){turn=await deliverFinishedShells(ctx,pendingShells,turn.steps.slice(shellStepOffset),turn,stateHandler,rootPromptExecutor,requestContext,currentMcpTools,this,onStateUpdate)}" + end);
+  insert(end, "if(!hasEnded&&hasToolCall&&!ctx.signal.aborted){turn=await deliverFinishedShells(ctx,pendingShells,shellSteps,turn,stateHandler,rootPromptExecutor,requestContext,currentMcpTools,this,onStateUpdate)}" + end);
   const prepare = "async prepareFollowupTurn(ctx,action,rootPromptExecutor,stateHandler,mcpTools,onStateUpdate){const completionAction=fromRedactedBackgroundTaskCompletionAction(action,PrivacyCapability.UNSAFE_ALWAYS_ALLOWED);";
   insert(prepare, "async prepareFollowupTurn(ctx,action,rootPromptExecutor,stateHandler,mcpTools,onStateUpdate,earlyReceiptIds){const completionAction=fromRedactedBackgroundTaskCompletionAction(action,PrivacyCapability.UNSAFE_ALWAYS_ALLOWED);recheckEarlyShellCompletionReceipts(completionAction.completions,stateHandler);");
   const messageId = "const messageId=(0,import_node_crypto13.randomUUID)();";

@@ -51,15 +51,15 @@ export function AppLayout() {
       </nav>
     </Card>
     <main className={styles.content}>
-      <div className={styles.actionRegion}>
-        <Card className={styles.actions}>
+      {location.pathname !== "/calls" && location.pathname !== "/settings" && <div className={styles.actionRegion}>
+        <Card className={[styles.actions, location.pathname === "/" && styles.filterActions].filter(Boolean).join(" ")}>
           <div ref={setLeftActionTarget} className={styles.pageActions} />
           {location.pathname !== "/" && <TooltipTrigger label={t("刷新")}><button className={controls.iconButton} aria-label={t("刷新")} disabled={busy} onClick={() => void appStore.refresh()}>
             <Icon className={busy ? controls.spin : ""} icon={refreshIcon} size="1.1em" />
           </button></TooltipTrigger>}
           <div ref={setRightActionTarget} className={styles.pageActions} />
         </Card>
-      </div>
+      </div>}
       <PageActionsTarget.Provider value={{ left: leftActionTarget, right: rightActionTarget }}>
         <KeepAliveRouteOutlet
           activeCacheKey={location.pathname}

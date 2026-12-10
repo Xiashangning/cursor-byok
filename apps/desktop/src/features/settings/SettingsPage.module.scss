@@ -16,37 +16,3 @@
   font-weight: 600;
   line-height: 1.4;
 }
-
-// The shared card header uses 10px horizontal padding and higher specificity.
-// The attribute selector raises this rule so every settings card has one inset.
-.group > section[class] > header {
-  padding-inline: 16px;
-}
-
-.group > section[class] > *:not(header) {
-  padding-inline: 16px;
-}
-
-.toggleRow {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 12px 0 16px;
-
-  > small {
-    max-width: 68ch;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    line-height: 1.5;
-  }
-}
-
-@media (max-width: 680px) {
-  .toggleRow {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 10px;
-  }
-}

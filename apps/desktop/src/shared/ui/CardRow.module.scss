@@ -1,0 +1,133 @@
+@use "../../styles/breakpoints" as bp;
+@use "../../styles/typography" as type;
+
+// TitledCard's body owns the outer inset. Each row owns its internal vertical
+// breathing room so descriptions and controls never touch adjacent separators.
+.row {
+  min-width: 0;
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 300px);
+  align-items: center;
+  gap: 12px 24px;
+  padding-block: 14px;
+
+  & + & {
+    border-top: 1px solid var(--vscode-sideBar-border);
+  }
+
+  // A row whose label is a bare <strong> still needs the label column to keep
+  // its share of the row; only the control column is sized by content.
+  > strong {
+    min-width: 0;
+  }
+}
+
+// A control with an intrinsic width (switch, checkbox, badge) keeps it instead of
+// being stretched into the control column; only fields and selects fill it.
+.auto {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+// Label plus optional description stacked in the label column.
+.details {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+// Read-only value in the control column.
+.value {
+  min-width: 0;
+  color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+// Interactive control in the control column.
+.control {
+  min-width: 0;
+  width: 100%;
+}
+
+// Secondary explanatory copy under a label or inside a card body.
+.hint {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  margin: 0;
+  color: var(--vscode-errorForeground);
+  font-size: type.$font-size-xs;
+  overflow-wrap: anywhere;
+}
+
+.row + .hint,
+.row + .error {
+  margin-top: 8px;
+}
+
+// A small heading and a three-up definition grid for structured card content.
+.subheading {
+  margin: 0;
+  font-size: type.$font-size-base;
+  font-weight: 600;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+
+  > div {
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+  }
+
+  dt {
+    font-weight: 600;
+  }
+
+  dd {
+    margin: 0;
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+// Vertical rhythm between blocks that are not rows (stats, danger zones, forms).
+.group {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  padding-block: 14px;
+}
+
+@media (max-width: bp.$stack) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .auto > [role="group"] {
+    justify-self: start;
+  }
+
+  .value {
+    text-align: left;
+  }
+
+  .stats {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}

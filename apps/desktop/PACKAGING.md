@@ -168,7 +168,7 @@ node --test apps/desktop/scripts/fetch-node.test.mjs apps/desktop/scripts/fetch-
 
 `.github/workflows/ci.yml` runs the four-target `local-loop-assets` matrix:
 download the pinned Cursor source, verify its SHA-256, run the real extraction,
-run `verify.cjs` and the per-file bridge suites, stage Node/Deno/local-loop, and
+run the per-file bridge suites, stage Node/Deno/local-loop, and
 re-verify the staged cache. A missing target, native module, bridge file,
 license, or hash fails; no target reuses another target's native assets.
 

@@ -5,29 +5,29 @@
 ## Example 1: Error Code with Domain Context
 
 ```
-User: "Why am I getting E0382 in my trading system?"
+User: "Why am I getting E0382 in my web service?"
 
 Analysis:
 1. Entry: Layer 1 (E0382 = ownership/move error)
 2. Load: m01-ownership skill
-3. Context: "trading system" → domain-fintech
+3. Context: "web service" → domain-web
 
 Trace UP ↑:
-- E0382 in trading context
-- Check domain-fintech: "immutable audit records"
-- Finding: Trading data should be shared, not moved
+- E0382 in web context
+- Check domain-web: "shared state must be thread-safe"
+- Finding: App state should be shared across handlers, not moved
 
 Response:
 "E0382 indicates a value was moved when still needed.
-In a trading system (domain-fintech), transaction records
-should be immutable and shareable for audit purposes.
+In a web service (domain-web), shared state must be
+shareable across handlers running on any thread.
 
 Instead of cloning, consider:
-- Arc<TradeRecord> for shared immutable access
-- This aligns with financial audit requirements
+- Arc<AppState> for shared immutable access
+- This aligns with axum State extractor requirements
 
 See: m01-ownership (Trace Up section),
-     domain-fintech (Audit Requirements)"
+     domain-web (State Management)"
 ```
 
 ## Example 2: Design Question

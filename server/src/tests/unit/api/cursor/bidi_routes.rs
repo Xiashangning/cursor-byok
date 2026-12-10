@@ -317,6 +317,74 @@ async fn unconfigured_local_identity_is_rejected_without_official_fallback() {
 }
 
 #[tokio::test]
+async fn cursor_auto_continuation_without_legacy_details_uses_the_saved_local_route() {
+    let (_directory, store, registry, model) = setup().await;
+    let route = crate::store::ConversationRoute {
+        conversation_id: "conversation-default-resume".into(),
+        route: crate::store::RouteKind::Local,
+        model_selection: crate::model::ModelSelection::Local {
+            id: model.clone(),
+            parameters: crate::model::SelectionParameters {
+                context: Some("400k".into()),
+                reasoning: Some("max".into()),
+                fast: Some(false),
+            },
+        },
+        subagent_kind: None,
+    };
+    store.claim_conversation_route(&route).await.unwrap();
+
+    let resumed = append("conversation-default-resume", Some("default"), None);
+    let target = resolve_target(&registry, &resumed).await.unwrap();
+
+    assert_eq!(target.route(), crate::store::RouteKind::Local);
+    assert_eq!(target.selection, route.model_selection);
+    assert!(matches!(target.dispatch, DispatchDecision::Ordinary(_)));
+}
+
+#[tokio::test]
+async fn auto_on_a_new_submission_remains_an_official_selection() {
+    let (_directory, _store, registry, _model) = setup().await;
+    let target = resolve_target(
+        &registry,
+        &append("conversation-new-auto", Some("default"), None),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(target.route(), crate::store::RouteKind::Official);
+    assert_eq!(target.selection.id(), "default");
+}
+
+#[tokio::test]
+async fn auto_on_a_concrete_official_route_remains_a_model_switch() {
+    let (_directory, store, registry, _model) = setup().await;
+    store
+        .claim_conversation_route(&crate::store::ConversationRoute {
+            conversation_id: "conversation-official-auto".into(),
+            route: crate::store::RouteKind::Official,
+            model_selection: crate::model::ModelSelection::Official {
+                model: "gpt-5".into(),
+                parameters: Default::default(),
+            },
+            subagent_kind: None,
+        })
+        .await
+        .unwrap();
+
+    let target = resolve_target(
+        &registry,
+        &append("conversation-official-auto", Some("default"), None),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(target.route(), crate::store::RouteKind::Official);
+    assert_eq!(target.selection.id(), "default");
+    assert!(matches!(target.dispatch, DispatchDecision::Switch(_)));
+}
+
+#[tokio::test]
 async fn saved_projection_continues_and_a_different_configured_model_is_a_switch() {
     let (_directory, store, registry, model) = setup().await;
     let claimed = crate::store::ConversationRoute {

@@ -23,6 +23,8 @@ impl Store {
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
+            // Keep the -wal file near 400 KiB instead of SQLite's default 4 MiB.
+            .pragma("wal_autocheckpoint", "100")
             .busy_timeout(Duration::from_secs(5));
         let database_path = options.get_filename().to_owned();
         let pool = SqlitePoolOptions::new()

@@ -1,9 +1,10 @@
 import type { EChartsCoreOption } from "echarts/core";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { TokenUsageGranularity } from "../../../shared/api";
 import { formatCompactInteger } from "../../../shared/utils/numberFormat";
 import { EChart } from "./EChart";
 import styles from "./DailyTokenUsageChart.module.scss";
+import { neutral, tokenSeries } from "./palette";
 
 export type DailyTokenUsage = {
   bucketStartMs: number;
@@ -17,14 +18,6 @@ type TooltipItem = {
   dataIndex: number;
 };
 
-const seriesColors = {
-  input: "#0091ff",
-  cacheRead: "#40c463",
-  cacheWrite: "#3A62BA",
-  output: "#E7B40B",
-} as const;
-const levelLineColor = "#E7B40B";
-const emptyBarColor = "rgba(139, 148, 158, 0.20)";
 const EMPTY_BAR_RATIO = 1;
 const DATA_HEIGHT_RATIO = 1;
 
@@ -32,6 +25,15 @@ const seriesFocus = {
   emphasis: { focus: "series" },
   blur: { itemStyle: { opacity: 0.2 } },
 } as const;
+
+/** Canvas cannot resolve `var()`, so the axis style is read from the theme once per theme change. */
+function readAxisTokens() {
+  const computed = getComputedStyle(document.documentElement);
+  return {
+    color: computed.getPropertyValue("--vscode-descriptionForeground").trim(),
+    fontFamily: computed.getPropertyValue("--oa-number-font").trim(),
+  };
+}
 
 function colorMark(color: string): string {
   return `<span style="display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background-color:${color};vertical-align:middle"></span>`;
@@ -76,6 +78,12 @@ export function DailyTokenUsageChart({
   loading?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
+  const [axisTokens, setAxisTokens] = useState(readAxisTokens);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setAxisTokens(readAxisTokens()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
   const maximumTotal = data.reduce((maximum, day) => Math.max(maximum, totalTokens(day)), 0);
   const axisMaximum = Math.max(1, maximumTotal / DATA_HEIGHT_RATIO);
   const emptyBarHeight = axisMaximum * EMPTY_BAR_RATIO;
@@ -97,7 +105,7 @@ export function DailyTokenUsageChart({
       extraCssText: "border-radius: 8px; box-shadow: 0 12px 32px rgb(0 0 0 / 30%); font-size: var(--daily-token-tooltip-font-size); line-height: 1.5;",
       axisPointer: {
         type: "shadow",
-        shadowStyle: { color: "rgba(139, 148, 158, 0.14)" },
+        shadowStyle: { color: neutral.shadow },
       },
       formatter: (params: unknown) => {
         const first = (params as TooltipItem[])[0];
@@ -105,10 +113,10 @@ export function DailyTokenUsageChart({
         return [
           formatTooltipTime(day.bucketStartMs, granularity),
           `${t("总请求")}：${formatCompactInteger(totalTokens(day))}`,
-          `${colorMark(seriesColors.input)}${t("输入（非缓存）")}：${formatCompactInteger(day.inputTokens)}`,
-          `${colorMark(seriesColors.cacheRead)}${t("缓存输入")}：${formatCompactInteger(day.cacheReadTokens)}`,
-          `${colorMark(seriesColors.cacheWrite)}${t("缓存写入")}：${formatCompactInteger(day.cacheWriteTokens)}`,
-          `${colorMark(seriesColors.output)}${t("模型输出")}：${formatCompactInteger(day.outputTokens)}`,
+          `${colorMark(tokenSeries.input)}${t("输入（非缓存）")}：${formatCompactInteger(day.inputTokens)}`,
+          `${colorMark(tokenSeries.cacheRead)}${t("缓存输入")}：${formatCompactInteger(day.cacheReadTokens)}`,
+          `${colorMark(tokenSeries.cacheWrite)}${t("缓存写入")}：${formatCompactInteger(day.cacheWriteTokens)}`,
+          `${colorMark(tokenSeries.output)}${t("模型输出")}：${formatCompactInteger(day.outputTokens)}`,
         ].join("<br/>");
       },
     },
@@ -116,13 +124,13 @@ export function DailyTokenUsageChart({
       type: "category",
       data: data.map(({ bucketStartMs }) => bucketStartMs),
       axisTick: { show: false },
-      axisLine: { lineStyle: { color: "rgba(139, 148, 158, 0.32)" } },
+      axisLine: { lineStyle: { color: neutral.line } },
       axisLabel: {
         interval: "auto",
         hideOverlap: true,
         formatter: (_value: string, index: number) => formatAxisLabel(data[index].bucketStartMs, granularity),
-        color: "#8c8c8c",
-        fontFamily: "HFKos",
+        color: axisTokens.color,
+        fontFamily: axisTokens.fontFamily,
         margin: 14,
       },
     },
@@ -141,7 +149,7 @@ export function DailyTokenUsageChart({
         barMaxWidth: 18,
         silent: true,
         z: 0,
-        itemStyle: { color: emptyBarColor, borderRadius: [2, 2, 0, 0] },
+        itemStyle: { color: neutral.empty, borderRadius: [2, 2, 0, 0] },
         emphasis: { disabled: true },
       },
       {
@@ -150,7 +158,7 @@ export function DailyTokenUsageChart({
         stack: "tokens",
         data: data.map(({ inputTokens }) => inputTokens),
         barMaxWidth: 18,
-        itemStyle: { color: seriesColors.input },
+        itemStyle: { color: tokenSeries.input },
         ...seriesFocus,
       },
       {
@@ -159,7 +167,7 @@ export function DailyTokenUsageChart({
         stack: "tokens",
         data: data.map(({ cacheReadTokens }) => cacheReadTokens),
         barMaxWidth: 18,
-        itemStyle: { color: seriesColors.cacheRead },
+        itemStyle: { color: tokenSeries.cacheRead },
         ...seriesFocus,
       },
       {
@@ -168,7 +176,7 @@ export function DailyTokenUsageChart({
         stack: "tokens",
         data: data.map(({ cacheWriteTokens }) => cacheWriteTokens),
         barMaxWidth: 18,
-        itemStyle: { color: seriesColors.cacheWrite },
+        itemStyle: { color: tokenSeries.cacheWrite },
         ...seriesFocus,
       },
       {
@@ -178,16 +186,16 @@ export function DailyTokenUsageChart({
         data: data.map(({ outputTokens }) => outputTokens),
         barMaxWidth: 18,
         barGap: "-100%",
-        itemStyle: { color: seriesColors.output, borderRadius: [2, 2, 0, 0] },
+        itemStyle: { color: tokenSeries.output, borderRadius: [2, 2, 0, 0] },
         markLine: {
           silent: true,
           symbol: "none",
-          lineStyle: { color: levelLineColor, opacity: hovered ? 1 : 0, type: "dashed", width: 2 },
+          lineStyle: { color: tokenSeries.output, opacity: hovered ? 1 : 0, type: "dashed", width: 2 },
           label: {
             show: hovered,
             position: "insideStartTop",
             formatter: t("平均"),
-            color: levelLineColor,
+            color: tokenSeries.output,
             distance: 8,
           },
           data: [{ yAxis: averageLevel }],
@@ -195,7 +203,7 @@ export function DailyTokenUsageChart({
         ...seriesFocus,
       },
     ],
-  }), [averageLevel, axisMaximum, data, emptyBarHeight, granularity, hovered]);
+  }), [averageLevel, axisMaximum, axisTokens, data, emptyBarHeight, granularity, hovered]);
 
   return <section className={styles.section} aria-label={t("Token 用量")}>
     <div className={styles.header}>
@@ -207,7 +215,7 @@ export function DailyTokenUsageChart({
           ["cacheWrite", t("缓存写入")],
           ["output", t("模型输出")],
         ] as const).map(([color, label]) => <li key={color}>
-          <span style={{ backgroundColor: seriesColors[color] }} aria-hidden="true" />{label}
+          <span style={{ backgroundColor: tokenSeries[color] }} aria-hidden="true" />{label}
         </li>)}
       </ul>
     </div>

@@ -37,6 +37,8 @@ interface ContentInsets {
 interface VirtualRowProps {
   index: number
   top: number
+  /** Changes whenever the range map is reset to estimates, so rows measure again. */
+  resetKey: string
   measure: (index: number, node: HTMLElement) => void
   children: ReactNode
 }
@@ -99,7 +101,7 @@ function isSameRange(left: RenderRange, right: RenderRange): boolean {
 }
 
 function VirtualRow(props: VirtualRowProps) {
-  const { index, top, measure, children } = props
+  const { index, top, resetKey, measure, children } = props
   const rowRef = useRef<HTMLDivElement | null>(null)
 
   useLayoutEffect(() => {
@@ -113,7 +115,7 @@ function VirtualRow(props: VirtualRowProps) {
     resizeObserver.observe(node)
 
     return () => resizeObserver.disconnect()
-  }, [index, measure])
+  }, [index, measure, resetKey])
 
   return (
     <div
@@ -382,6 +384,7 @@ export function VirtualList<TItem>(props: VirtualListProps<TItem>) {
               key={getKey(item, index)}
               index={index}
               top={rangeMap.positionAt(index)}
+              resetKey={itemSignature}
               measure={measure}
             >
               {renderItem(item, context)}

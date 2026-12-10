@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type PortSettingsPatch, type ProxySettings, type ProxySettingsInput, type TabSettings } from "../../shared/api";
+import { api, type PortSettingsPatch, type ProxySettings, type ProxySettingsInput } from "../../shared/api";
 import { appStore, useAppStore } from "../../shared/store/appStore";
 import { AccessTokenSettingsCard } from "./AccessTokenSettingsCard";
 import { AppApiSettingsCard } from "./AppApiSettingsCard";
@@ -8,7 +8,7 @@ import { FormField, TextInput } from "../../shared/ui/FormControls";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
 import { ProxySettingsCard } from "./ProxySettingsCard";
-import { TabSettingsCard } from "./TabSettingsCard";
+import row from "../../shared/ui/CardRow.module.scss";
 import controls from "../../shared/ui/Controls.module.scss";
 import styles from "./NetworkSettings.module.scss";
 
@@ -25,13 +25,7 @@ export function NetworkSettings() {
   const [proxyDraft, setProxyDraft] = useState<ProxySettingsInput>({ mode: "default", address: "", auth_enabled: false, username: "", password: "" });
   const [editingProxy, setEditingProxy] = useState(false);
   const [savingProxy, setSavingProxy] = useState(false);
-  const [tabSettings, setTabSettings] = useState<TabSettings | null>(null);
-  const [tabError, setTabError] = useState<string>();
-  const [tabDraft, setTabDraft] = useState<TabSettings>({ mode: "direct", address: "" });
-  const [editingTab, setEditingTab] = useState(false);
-  const [savingTab, setSavingTab] = useState(false);
   const proxyDraftDirty = useRef(false);
-  const tabDraftDirty = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -45,15 +39,6 @@ export function NetworkSettings() {
       })
       .catch((cause) => {
         if (active) setProxyError(errorText(cause));
-      });
-    void api.tabSettings()
-      .then((value) => {
-        if (!active) return;
-        setTabSettings(value);
-        if (!tabDraftDirty.current) setTabDraft(value);
-      })
-      .catch((cause) => {
-        if (active) setTabError(errorText(cause));
       });
     return () => { active = false; };
   }, []);
@@ -153,36 +138,6 @@ export function NetworkSettings() {
     }
   };
 
-  const editTab = () => {
-    if (!tabSettings) return;
-    tabDraftDirty.current = false;
-    setTabDraft(tabSettings);
-    setEditingTab(true);
-  };
-
-  const cancelTabEdit = () => {
-    tabDraftDirty.current = false;
-    if (tabSettings) setTabDraft(tabSettings);
-    setEditingTab(false);
-  };
-
-  const saveTab = async () => {
-    try {
-      if (tabDraft.mode === "custom" && !tabDraft.address.trim()) throw new Error(t("TAB 服务地址不能为空"));
-      setSavingTab(true);
-      const saved = await api.setTabSettings({ ...tabDraft, address: tabDraft.address.trim() });
-      setTabSettings(saved);
-      tabDraftDirty.current = false;
-      setTabDraft(saved);
-      setEditingTab(false);
-      message(t("TAB 设置已保存"));
-    } catch (cause) {
-      message(errorText(cause));
-    } finally {
-      setSavingTab(false);
-    }
-  };
-
   return <>
     <TitledCard title={t("端口设置")} action={editingPorts ? (
       <div className={controls.actionGroup}>
@@ -192,44 +147,48 @@ export function NetworkSettings() {
     ) : (
       <button type="button" className={controls.textButton} onClick={editPorts}>{t("编辑")}</button>
     )}>
-      <div className={styles.portSettings}>
-        <div className={styles.portFields}>
-          {editingPorts ? <>
-            <FormField
-              label={t("代理端口")}
-              hint={t("Cursor 使用的本地代理端口；0 表示随机；端口被占用时启动失败。")}
-            >
-              <TextInput
-                type="number"
-                min={0}
-                max={65535}
-                step={1}
-                value={portDraft.proxy_port ?? String(ports.proxy_port)}
-                disabled={savingPorts}
-                onChange={(event) => setPortDraft((draft) => ({ ...draft, proxy_port: event.target.value }))}
-              />
-            </FormField>
-            <FormField
-              label={t("服务端口")}
-              hint={servicePortFixed
-                ? t("由 CURSOR_LISTEN_ADDR 固定。")
-                : t("端口被占用时启动失败。")}
-            >
-              <TextInput
-                type="number"
-                min={1}
-                max={65535}
-                step={1}
-                value={portDraft.service_port ?? String(ports.service_port)}
-                disabled={savingPorts || servicePortFixed}
-                onChange={(event) => setPortDraft((draft) => ({ ...draft, service_port: event.target.value }))}
-              />
-            </FormField>
-          </> : <>
-            <div className={styles.portValue}><strong>{t("代理端口")}</strong><span>{ports.proxy_port}</span></div>
-            <div className={styles.portValue}><strong>{t("服务端口")}</strong><span>{ports.service_port || runtimeServicePort}</span></div>
-          </>}
-        </div>
+      <div className={styles.portFields}>
+        {editingPorts ? <>
+          <FormField
+            label={t("代理端口")}
+            hint={t("Cursor 使用的本地代理端口；0 表示随机；端口被占用时启动失败。")}
+          >
+            <TextInput
+              type="number"
+              min={0}
+              max={65535}
+              step={1}
+              value={portDraft.proxy_port ?? String(ports.proxy_port)}
+              disabled={savingPorts}
+              onChange={(event) => setPortDraft((draft) => ({ ...draft, proxy_port: event.target.value }))}
+            />
+          </FormField>
+          <FormField
+            label={t("服务端口")}
+            hint={servicePortFixed
+              ? t("由 CURSOR_LISTEN_ADDR 固定。")
+              : t("端口被占用时启动失败。")}
+          >
+            <TextInput
+              type="number"
+              min={1}
+              max={65535}
+              step={1}
+              value={portDraft.service_port ?? String(ports.service_port)}
+              disabled={savingPorts || servicePortFixed}
+              onChange={(event) => setPortDraft((draft) => ({ ...draft, service_port: event.target.value }))}
+            />
+          </FormField>
+        </> : <>
+          <div className={[row.row, row.auto, styles.portRow].join(" ")}>
+            <strong>{t("代理端口")}</strong>
+            <span className={row.value}>{ports.proxy_port}</span>
+          </div>
+          <div className={[row.row, row.auto, styles.portRow].join(" ")}>
+            <strong>{t("服务端口")}</strong>
+            <span className={row.value}>{ports.service_port || runtimeServicePort}</span>
+          </div>
+        </>}
       </div>
     </TitledCard>
     <AccessTokenSettingsCard />
@@ -248,20 +207,6 @@ export function NetworkSettings() {
       onEdit={editProxy}
       onCancel={cancelProxyEdit}
       onSave={() => void saveProxy()}
-    />
-    {tabError && <p className={styles.loadError} role="alert">{tabError}</p>}
-    <TabSettingsCard
-      settings={tabSettings}
-      draft={tabDraft}
-      editing={editingTab}
-      saving={savingTab}
-      onDraftChange={(draft) => {
-        tabDraftDirty.current = true;
-        setTabDraft(draft);
-      }}
-      onEdit={editTab}
-      onCancel={cancelTabEdit}
-      onSave={() => void saveTab()}
     />
   </>;
 }

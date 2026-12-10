@@ -378,8 +378,8 @@ function createTransportApplication(options) {
     assertLifecycleOpen("start a checkpoint barrier");
     if (frame.mode === "export_latest") {
       const session = frame.session_id === null ? null : openSessions.get(frame.session_id);
-      if (!session) throw protocolError("stale-request", "barrier target session is not open");
       try {
+        if (!session) throw protocolError("stale-request", "barrier target session is not open");
         const result = await barrier.checkpointBarrier({
           mode: "export_latest",
           session,

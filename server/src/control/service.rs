@@ -18,8 +18,9 @@ use crate::{
     plugin::{PluginRegistry, PluginRuntime},
     provider::Provider,
     store::{
-        AppApiSettings, CommitMode, CommitSettings, DesktopSettings, PortSettingsPatch,
-        ProxySettings, ProxySettingsInput, Store, TabSettings,
+        AppApiSettings, CommitMode, CommitSettings, DesktopSettings, ImageGenerationSettings,
+        ImageGenerationSettingsInput, PortSettingsPatch, ProxySettings, ProxySettingsInput, Store,
+        TabSettings,
     },
     Error, Result,
 };
@@ -398,6 +399,16 @@ impl ControlService {
         self.cursor_harness.set_tab_settings(settings).await
     }
 
+    pub async fn image_generation_settings(&self) -> Result<ImageGenerationSettings> {
+        self.store.image_generation_settings().await
+    }
+
+    pub async fn set_image_generation_settings(
+        &self,
+        settings: ImageGenerationSettingsInput,
+    ) -> Result<ImageGenerationSettings> {
+        self.store.set_image_generation_settings(settings).await
+    }
     pub async fn desktop_settings(&self) -> Result<DesktopSettings> {
         self.store.desktop_settings().await
     }

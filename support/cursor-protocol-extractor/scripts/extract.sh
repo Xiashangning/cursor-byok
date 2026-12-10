@@ -17,8 +17,9 @@ case "${OSTYPE:-}" in
     ;;
 esac
 INPUT_DEFAULT="$INSTALLED_CURSOR_DEFAULT"
-EXPECTED_CURSOR_VERSION="3.27.22"
-# 本地运行链路的 daemon bundle;缺少它就不是可提取的 3.27 local-loop 客户端。
+# 基线版本的唯一来源;默认输入守卫与 manifest 不再各自硬编码。
+MANIFEST="$PROJECT_DIR/route-manifest.json"
+# 本地运行链路的 daemon bundle;缺少它就不是可提取的基线 local-loop 客户端。
 DAEMON_MARKER="extensions/cursor-agent-host/dist/agent-host-daemon/dist/bin/daemon.cjs"
 
 if [[ $# -gt 2 ]]; then
@@ -77,6 +78,9 @@ if [[ "$INPUT_WAS_DEFAULT" == 1 ]]; then
   fi
   if ! command -v jq >/dev/null 2>&1; then
     refuse_default "jq is required to verify the Cursor version."
+  fi
+  if ! EXPECTED_CURSOR_VERSION="$(jq -er '.clientVersion | strings | select(length > 0)' "$MANIFEST" 2>/dev/null)"; then
+    refuse_default "cannot read a baseline clientVersion from $MANIFEST."
   fi
   if ! DETECTED_VERSION="$(jq -er '.version | strings' "$RESOURCES_APP/package.json" 2>/dev/null)"; then
     refuse_default "cannot read a string version from $RESOURCES_APP/package.json."

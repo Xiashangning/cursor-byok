@@ -35,6 +35,21 @@ export function ScrollableContent({ children, className, viewportClassName, cont
     update();
     return () => { observer.disconnect(); viewportNode.removeEventListener("scroll", update); };
   }, [horizontal]);
+  useEffect(() => {
+    if (!horizontal || !viewport.current) return;
+    const viewportNode = viewport.current;
+    // WebKit keeps bouncing a native horizontal scroller past its ends even with
+    // `overscroll-behavior`, so the viewport is not scrollable and the wheel is
+    // applied by hand; scrollLeft clamps at the first and last column.
+    const onWheel = (event: WheelEvent) => {
+      // ctrl+wheel is pinch zoom, not a horizontal swipe.
+      if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      viewportNode.scrollLeft += event.deltaX;
+    };
+    viewportNode.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewportNode.removeEventListener("wheel", onWheel);
+  }, [horizontal]);
   const moveHorizontal = (clientX: number, thumbOffset: number) => {
     const viewportNode = viewport.current;
     const trackNode = track.current;

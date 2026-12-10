@@ -686,6 +686,7 @@ function createRunService(options) {
             requestId: frame.request_id,
           },
           context: contextFromFrame(frame),
+          generateImageEnabled: frame.generate_image_enabled,
           io,
         };
         turn.inferenceRunId = inferenceRunId;

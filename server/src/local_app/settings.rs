@@ -98,6 +98,46 @@ pub(super) fn read_at(path: &Path) -> Result<BTreeMap<String, Value>> {
     parse(&read_text(path)?).map(|(_, values)| values)
 }
 
+/// A root member that stands alone on its line is removed together with the
+/// line's indentation and newline. Comments around the member stay untouched;
+/// when only the member itself can be removed safely, `None` is returned.
+fn line_removal(text: &str, member: Range, comma: Option<Range>) -> Option<Range> {
+    let bytes = text.as_bytes();
+    let line_start = bytes[..member.start]
+        .iter()
+        .rposition(|byte| matches!(byte, b'\n' | b'\r'))
+        .map_or(0, |index| index + 1);
+    if !bytes[line_start..member.start]
+        .iter()
+        .all(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        return None;
+    }
+    let end = match comma {
+        Some(comma) => {
+            if comma.start < member.end
+                || !bytes[member.end..comma.start]
+                    .iter()
+                    .all(|byte| matches!(byte, b' ' | b'\t'))
+            {
+                return None;
+            }
+            comma.end
+        }
+        None => member.end,
+    };
+    let mut line_end = end;
+    while matches!(bytes.get(line_end), Some(b' ' | b'\t')) {
+        line_end += 1;
+    }
+    line_end = match bytes.get(line_end) {
+        Some(b'\r') if bytes.get(line_end + 1) == Some(&b'\n') => line_end + 2,
+        Some(b'\r' | b'\n') => line_end + 1,
+        _ => return None,
+    };
+    Some(Range::new(line_start, line_end))
+}
+
 // CST insert/remove helpers reformat compact objects and consume adjacent comments.
 // Use the library's decoded root members and token ranges instead; never scan key text.
 fn edit_text(
@@ -119,8 +159,14 @@ fn edit_text(
         return if after.is_empty() {
             Ok(text.into())
         } else {
+            let text = if text.trim().is_empty() { "" } else { text };
+            let separator = if text.is_empty() || text.ends_with('\n') || text.ends_with('\r') {
+                ""
+            } else {
+                "\n"
+            };
             Ok(format!(
-                "{text}\n{}\n",
+                "{text}{separator}{}\n",
                 serde_json::to_string_pretty(after)?
             ))
         };
@@ -143,9 +189,17 @@ fn edit_text(
         });
         match after.get(key) {
             None => {
-                edits.push((property.range, String::new()));
-                if let Some(comma) = comma {
-                    edits.push((comma.range, String::new()));
+                // A member alone on its line is removed with that whole line;
+                // deleting only the member would leave a whitespace-only line
+                // that accumulates across enable/disable cycles.
+                match line_removal(text, property.range, comma.map(|token| token.range)) {
+                    Some(range) => edits.push((range, String::new())),
+                    None => {
+                        edits.push((property.range, String::new()));
+                        if let Some(comma) = comma {
+                            edits.push((comma.range, String::new()));
+                        }
+                    }
                 }
             }
             Some(value) => {
@@ -196,7 +250,16 @@ fn edit_text(
             ));
         }
         insertion.push_str(newline);
-        edits.push((Range::from_byte_index(object.end() - 1), insertion));
+        // Replace the existing whitespace before `}` instead of inserting in
+        // front of it; otherwise the closing brace gets a second blank line.
+        let close = object.end() - 1;
+        let mut anchor = close;
+        while anchor > object.start() + 1
+            && matches!(text.as_bytes()[anchor - 1], b' ' | b'\t' | b'\n' | b'\r')
+        {
+            anchor -= 1;
+        }
+        edits.push((Range::new(anchor, close), insertion));
     }
     // A kept member's existing final comma is valid JSONC, even after later members
     // are deleted. All trivia outside removed members remains byte-for-byte intact.

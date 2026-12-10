@@ -539,8 +539,8 @@ async fn begin(
     }
 }
 
-/// A no-model continuation still needs the runtime's own model details. The
-/// projection selection is injected into the request identity fields only;
+/// A no-model or Auto continuation still needs the runtime's own model details.
+/// The projection selection is injected into the request identity fields only;
 /// the conversation history payload stays the bytes the client sent.
 fn explicit_local_request(
     decoded: &bidi::DecodedAppend,
@@ -549,11 +549,10 @@ fn explicit_local_request(
     let Some(request) = decoded.run_request() else {
         return Ok(decoded.payload.clone());
     };
-    if request
-        .requested_model
-        .as_ref()
-        .is_some_and(|model| !model.model_id.trim().is_empty())
-    {
+    if request.requested_model.as_ref().is_some_and(|model| {
+        let id = model.model_id.trim();
+        !id.is_empty() && id != "default"
+    }) {
         return Ok(decoded.payload.clone());
     }
     crate::api::cursor::upstream::inject_local_model(&decoded.payload, selection.id())

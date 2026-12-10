@@ -140,6 +140,79 @@ export interface TabSettings {
   address: string;
 }
 
+/** Why a session is offered for deletion. */
+export type CursorSessionKind = "empty" | "orphan" | "archived" | "history";
+
+export interface CursorCleanupSession {
+  id: string;
+  kind: CursorSessionKind;
+  title: string;
+  preview: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+  message_count: number;
+}
+
+export interface CursorCleanupScan {
+  /** True while Cursor still holds its databases; deletion stays blocked. */
+  cursor_running: boolean;
+  sessions: CursorCleanupSession[];
+  cache_bytes: number;
+  orphan_database_rows: number;
+  orphan_database_bytes: number;
+  orphan_layout_rows: number;
+  orphan_layout_bytes: number;
+  recent_workspace_entries: number;
+  browser_bytes: number;
+  history_bytes: number;
+  ai_tracking_bytes: number;
+  stale_workspace_files: number;
+  stale_workspace_bytes: number;
+}
+
+export interface CursorCleanupRequest {
+  ids: string[];
+  include_cache: boolean;
+  include_browser: boolean;
+  include_history: boolean;
+  include_ai_tracking: boolean;
+}
+
+export interface CursorCleanupPlan {
+  selection: CursorCleanupRequest;
+  conversation_ids: string[];
+  sessions: number;
+  conversations: number;
+  files: number;
+  bytes: number;
+  database_rows: number;
+  orphan_database_rows: number;
+  orphan_database_bytes: number;
+  orphan_layout_rows: number;
+  orphan_layout_bytes: number;
+  recent_workspace_entries: number;
+  project_files: number;
+  project_bytes: number;
+  cache_files: number;
+  cache_bytes: number;
+  browser_files: number;
+  browser_bytes: number;
+  history_files: number;
+  history_bytes: number;
+  ai_tracking_files: number;
+  ai_tracking_bytes: number;
+  stale_workspace_files: number;
+  stale_workspace_bytes: number;
+}
+
+export interface ImageGenerationSettings {
+  base_url: string;
+  model: string;
+  api_key: string;
+}
+
+export type ImageGenerationSettingsInput = ImageGenerationSettings;
+
 export interface DesktopSettings {
   silent_start: boolean;
   show_dock_icon: boolean;
@@ -732,8 +805,13 @@ export const api = {
   proxySettings: () => request<ProxySettings>("/settings/proxy"),
   setProxySettings: (settings: ProxySettingsInput) => request<ProxySettings>("/settings/proxy", { method: "PUT", body: JSON.stringify(settings) }),
   replaceProxySettings: (settings: ProxySettingsInput) => request<ProxySettings>("/settings/proxy/replace", { method: "POST", body: JSON.stringify(settings) }),
+  imageGenerationSettings: () => request<ImageGenerationSettings>("/settings/image-generation"),
+  setImageGenerationSettings: (settings: ImageGenerationSettingsInput) => request<ImageGenerationSettings>("/settings/image-generation", { method: "PUT", body: JSON.stringify(settings) }),
   tabSettings: () => request<TabSettings>("/settings/tab"),
   setTabSettings: (settings: TabSettings) => request<TabSettings>("/settings/tab", { method: "PUT", body: JSON.stringify(settings) }),
+  cursorCleanupScan: () => request<CursorCleanupScan>("/cursor/cleanup/scan"),
+  cursorCleanupPlan: (input: CursorCleanupRequest) => request<CursorCleanupPlan>("/cursor/cleanup/plan", { method: "POST", body: JSON.stringify(input) }),
+  cursorCleanupApply: (input: CursorCleanupPlan) => request<CursorCleanupPlan>("/cursor/cleanup/apply", { method: "POST", body: JSON.stringify(input) }),
   desktopSettings: () => request<DesktopSettings>("/settings/desktop"),
   setDesktopSettings: (settings: DesktopSettings) => request<DesktopSettings>("/settings/desktop", { method: "PUT", body: JSON.stringify(settings) }),
   commitSettings: (locale: Locale) => request<CommitSettingsView>("/settings/commit", { headers: { "accept-language": locale } }),

@@ -107,6 +107,12 @@ function editorHarness() {
     node(type: string, predicate: (node: Node) => boolean = () => true): Node {
       const visit = (value: any): Node | undefined => {
         if (!value || typeof value !== "object") return;
+        // Detail fields live in a child component; render it for the search so
+        // tests inspect the fields the editor actually composes.
+        if (typeof value.type === "function") {
+          const found = visit(value.type(value.props));
+          if (found) return found;
+        }
         if (value.type === type && value.props && predicate(value)) return value;
         for (const child of Object.values(value)) {
           const found = visit(child);
@@ -131,12 +137,19 @@ async function fixture(initialDraft?: any) {
   const modelDefaults = await import("../src/shared/utils/modelDefaults.ts");
   const modelAxes = await import("../src/features/models/modelAxes.ts");
   const modelTooltip = await import("../src/features/models/modelTooltip.ts");
+  const h = editorHarness();
+  // The detail fields are a shared child component; execute the real one so
+  // tests read the props the editor actually passes to each field.
+  const modelDetails = await load("features/models/ModelDetailsFields.tsx", {
+    "../../shared/utils/modelDefaults": modelDefaults,
+    "./modelAxes": modelAxes,
+  }, h.hooks);
   const mocks = {
     "../../shared/utils/modelDefaults": modelDefaults,
     "./modelAxes": modelAxes,
     "./modelTooltip": modelTooltip,
+    "./ModelDetailsFields": modelDetails,
   };
-  const h = editorHarness();
   const module = await load("features/models/CursorModelEditor.tsx", mocks, h.hooks);
   let latest = initialDraft ?? module.emptyCursorModelDraft();
   h.mount(() => {

@@ -38,8 +38,8 @@ mod exit;
 use exit::DesktopExit;
 
 #[cfg(test)]
-#[path = "tests/desktop_oauth.rs"]
-mod oauth_tests;
+#[path = "tests/desktop_security.rs"]
+mod security_tests;
 
 struct DesktopRuntime {
     shutdown: CancellationToken,
@@ -107,11 +107,16 @@ struct OpenExternalUrlRequest {
     url: String,
 }
 
-fn open_external_url(app: &AppHandle, url: &str) -> std::result::Result<(), String> {
+fn validate_external_url(url: &str) -> std::result::Result<url::Url, String> {
     let parsed = url::Url::parse(url).map_err(|error| format!("invalid URL: {error}"))?;
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return Err("only absolute HTTP and HTTPS URLs are allowed".into());
     }
+    Ok(parsed)
+}
+
+fn open_external_url(app: &AppHandle, url: &str) -> std::result::Result<(), String> {
+    let parsed = validate_external_url(url)?;
 
     app.opener()
         .open_url(parsed.as_str(), None::<&str>)
@@ -283,8 +288,8 @@ fn create_main_window(
     let light = theme == "default-light";
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::External(url))
         .title("Cursor BYOK")
-        .inner_size(900.0, 650.0)
-        .min_inner_size(900.0, 650.0)
+        .inner_size(950.0, 680.0)
+        .min_inner_size(950.0, 680.0)
         .center()
         .background_color(if light {
             Color(252, 252, 252, 255)

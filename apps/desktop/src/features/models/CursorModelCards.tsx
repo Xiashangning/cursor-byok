@@ -2,7 +2,9 @@ import type { IconifyIcon } from "@iconify/react/offline";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import Sortable from "sortablejs";
 import type { Model, PluginModelDescriptor } from "../../shared/api";
+import { StateBadge } from "../../shared/ui/Badge";
 import { Card } from "../../shared/ui/Card";
+import controls from "../../shared/ui/Controls.module.scss";
 import { Icon } from "../../shared/ui/Icon";
 import { claudeIcon, dragIcon, editIcon, flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
 import { TruncatedButton } from "../../shared/ui/TruncatedButton";
@@ -255,7 +257,7 @@ function ModelGrid({
       >
         <button
           type="button"
-          className={styles.sortHandle}
+          className={`${controls.iconButton} ${styles.sortHandle}`}
           disabled={disabled}
           aria-label={t("拖动排序")}
           aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home End"
@@ -272,9 +274,9 @@ function ModelGrid({
               <span className={styles.modelCardModelId} title={model.model_id}>{model.model_id}</span>
             </div>
             <div className={styles.modelBadges}>
-              <span className={`${styles.configurationState} ${configured ? styles.configurationReady : ""}`}>
+              <StateBadge tone={configured ? "success" : "neutral"}>
                 {configured ? t("已配置") : t("未配置")}
-              </span>
+              </StateBadge>
               <span className={styles.modelTypeBadge}>
                 <Icon icon={model.type === "anthropic" ? claudeIcon : openAiIcon} />
                 {model.type === "anthropic" ? "Anthropic" : "OpenAI"}
@@ -288,7 +290,7 @@ function ModelGrid({
             <TruncatedButton className={styles.testAction} size="small" disabled={(disabled || !model.model_id.trim()) && !testing} label={testing ? t("取消测试") : t("测试")} onClick={() => onTest(model)} />
             <TruncatedButton size="small" disabled={disabled} label={t("编辑")} onClick={() => onEdit(model)} />
             <TruncatedButton size="small" disabled={disabled} label={t("复制")} onClick={() => onDuplicate(model)} />
-            <TruncatedButton size="small" className={styles.deleteButton} disabled={disabled} label={t("删除")} onClick={() => onDelete(model)} />
+            <TruncatedButton size="small" className={controls.danger} disabled={disabled} label={t("删除")} onClick={() => onDelete(model)} />
           </div>
         </div>
       </Card>;
@@ -311,7 +313,7 @@ function PluginModelCard({ model, disabled, testing, result, onTest, onEdit }: {
           <span className={styles.modelCardNameText} title={model.displayName}>{model.displayName}</span>
           <span className={styles.modelCardModelId} title={model.modelId}>{model.modelId}</span>
         </div>
-        <span className={`${styles.configurationState} ${styles.configurationReady}`}>{t("已配置")}</span>
+        <StateBadge tone="success">{t("已配置")}</StateBadge>
       </div>
       <div className={styles.modelCardTest} aria-live="polite">
         {(result || testing) && <CursorModelTestResult state={result} testing={testing} />}

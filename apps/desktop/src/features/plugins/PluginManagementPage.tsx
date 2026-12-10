@@ -5,10 +5,13 @@ import { PageContent } from "../../shell/layout/PageContent";
 import { PageActions } from "../../shell/PageActions";
 import { appStore, useAppStore } from "../../shared/store/appStore";
 import { ActionMenu, type ActionMenuItem } from "../../shared/ui/ActionMenu";
+import { StateBadge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import { Card } from "../../shared/ui/Card";
+import row from "../../shared/ui/CardRow.module.scss";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import controls from "../../shared/ui/Controls.module.scss";
+import { EmptyState } from "../../shared/ui/EmptyState";
 import { Icon } from "../../shared/ui/Icon";
 import { addIcon } from "../../shared/ui/icons";
 import { Modal } from "../../shared/ui/Modal";
@@ -148,14 +151,14 @@ export function PluginManagementPage() {
       sections={[
         ...(installSyncError ? [{
           key: "install-model-sync-error",
-          estimatedHeight: 140,
-          content: <Card className={styles.syncError} role="alert">
-            <p>{t("插件已安装，但模型同步失败：{error}", { error: installSyncError.error })}</p>
-            <div className={styles.cardActions}>
+          estimatedHeight: 220,
+          content: <EmptyState alert>
+            {t("插件已安装，但模型同步失败：{error}", { error: installSyncError.error })}
+            <span className={styles.gateAction}>
               <Button onClick={() => void appStore.refreshPlugins().then(() => setSelected({ pluginId: installSyncError.pluginId, mode: "settings" }))}>{t("同步模型")}</Button>
               <Button onClick={() => setInstallSyncError(null)}>{t("关闭")}</Button>
-            </div>
-          </Card>,
+            </span>
+          </EmptyState>,
         }] : []),
         { key: "installed-plugins", estimatedHeight, content },
       ]}
@@ -177,7 +180,6 @@ export function PluginManagementPage() {
       onClose={closeProgress}
     />
     <Modal
-      fullHeight
       open={selectedPlugin !== null}
       title={selected?.mode === "settings"
         ? t("{name} 账号管理", { name: selectedPlugin?.name ?? "" })
@@ -210,13 +212,14 @@ function RuntimeGate({ status, starting, onInitialize }: { status: PluginRuntime
       ? status.error ?? t("当前操作系统或 CPU 架构暂不受支持")
       : t("初始化将下载并安装插件运行时。");
 
-  return <div className={styles.gate} role={failed ? "alert" : "status"} aria-live="polite">
-    <strong>{title}</strong>
-    <span>{description}</span>
-    {!unsupported && <Button variant="primary" disabled={checking || initializing} onClick={onInitialize}>
-      {checking ? t("检查中…") : initializing ? t("初始化中…") : failed ? t("重新初始化插件") : t("初始化插件")}
-    </Button>}
-  </div>;
+  return <EmptyState alert={failed} role={failed ? "alert" : "status"} aria-live="polite" title={title}>
+    {description}
+    {!unsupported && <span className={styles.gateAction}>
+      <Button variant="primary" disabled={checking || initializing} onClick={onInitialize}>
+        {checking ? t("检查中…") : initializing ? t("初始化中…") : failed ? t("重新初始化插件") : t("初始化插件")}
+      </Button>
+    </span>}
+  </EmptyState>;
 }
 
 function PluginCards({ plugins, installing, canInstall, onAdd, onOpen }: {
@@ -227,12 +230,11 @@ function PluginCards({ plugins, installing, canInstall, onAdd, onOpen }: {
   onOpen: (pluginId: string, mode: "add" | "settings") => void;
 }) {
   if (plugins.length === 0) {
-    return <div className={styles.empty}>
-      <strong>{t("还没有安装插件")}</strong>
+    return <EmptyState title={t("还没有安装插件")}>
       <Button variant="primary" disabled={!canInstall} onClick={onAdd}>
         {installing ? t("处理中…") : t("添加插件")}
       </Button>
-    </div>;
+    </EmptyState>;
   }
   return <div className={styles.pluginGrid}>
     {plugins.map((plugin) => <PluginCard key={plugin.id} plugin={plugin} onOpen={onOpen} />)}
@@ -351,11 +353,10 @@ function PluginCard({ plugin, onOpen }: {
           <span className={styles.pluginName} title={plugin.name}>{plugin.name}</span>
           <span className={styles.pluginId} title={subtitle}>{subtitle}</span>
         </div>
-        <span
-          className={`${styles.stateBadge} ${configured && !cardBusy ? styles.stateReady : ""}`}
-          role="status"
-        >
-          {importing ? t("正在导入…") : clearing ? t("处理中…") : configured ? t("已配置") : t("未配置")}
+        <span role="status" className={styles.pluginState}>
+          <StateBadge tone={configured && !cardBusy ? "success" : "neutral"}>
+            {importing ? t("正在导入…") : clearing ? t("处理中…") : configured ? t("已配置") : t("未配置")}
+          </StateBadge>
         </span>
       </div>
       <div className={styles.pluginMeta}>
@@ -365,11 +366,8 @@ function PluginCard({ plugin, onOpen }: {
             models: modelCount,
           })}
         </span>
-        {plugin.author && (
-          <span className={styles.pluginAuthor}>{plugin.author}</span>
-        )}
       </div>
-      <div className={styles.cardActions}>
+      <div className={`${controls.actionGroup} ${styles.cardActions}`}>
         <TruncatedButton
           size="small"
           variant="primary"
@@ -449,12 +447,12 @@ function RuntimeProgressModal({ open, status, starting, onClose }: { open: boole
             style={{ width: `${percent ?? 35}%` }}
           />
         </div>
-        <span>
+        <span className={row.hint}>
           {total ? t("已下载 {downloaded} / {total}", { downloaded: formatBytes(downloaded), total: formatBytes(total) }) : t("已下载 {downloaded}", { downloaded: formatBytes(downloaded) })}
         </span>
       </>}
-      {status?.state === "failed" && <span className={styles.error} role="alert">{status.error || t("请重试初始化")}</span>}
-      {status?.state === "ready" && <span>{t("插件运行时 {version} 已安装，可以开始使用插件。", { version: status.version })}</span>}
+      {status?.state === "failed" && <span className={row.error} role="alert">{status.error || t("请重试初始化")}</span>}
+      {status?.state === "ready" && <span className={row.hint}>{t("插件运行时 {version} 已安装，可以开始使用插件。", { version: status.version })}</span>}
     </div>
   </Modal>;
 }

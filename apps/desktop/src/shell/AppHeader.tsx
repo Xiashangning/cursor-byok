@@ -25,7 +25,7 @@ export function AppHeader({ platform, nativeDesktop }: AppHeaderProps) {
   }, []);
 
   return <header className={styles.root}>
-    <div className={styles.dragLayer} data-tauri-drag-region aria-hidden="true" />
+    {nativeDesktop && <div className={styles.dragLayer} data-tauri-drag-region aria-hidden="true" />}
     <div className={styles.uiLayer}>
       {showMacTrafficLights && <MacTrafficLights />}
       {showNativeUi && <>

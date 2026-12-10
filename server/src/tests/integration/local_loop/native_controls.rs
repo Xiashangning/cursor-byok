@@ -114,24 +114,3 @@ async fn independent_run_tree_parent_and_child_own_cancel_paths() {
     .await
     .expect("independent Run lifecycle barriers did not settle");
 }
-
-#[test]
-fn cancel_subagent_wire_preserves_conversation_and_tool_call_targets() {
-    for id in ["child-a", "call-child-a"] {
-        let message = pb::AgentClientMessage {
-            message: Some(pb::agent_client_message::Message::ConversationAction(
-                pb::ConversationAction {
-                    action: Some(pb::conversation_action::Action::CancelSubagentAction(
-                        pb::CancelSubagentAction {
-                            subagent_id: id.into(),
-                        },
-                    )),
-                    ..Default::default()
-                },
-            )),
-        };
-        let bytes = message.encode_to_vec();
-        let decoded = pb::AgentClientMessage::decode(bytes.as_slice()).unwrap();
-        assert_eq!(decoded, message);
-    }
-}

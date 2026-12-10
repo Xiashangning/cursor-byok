@@ -1,0 +1,49 @@
+@use "../../styles/typography" as type;
+
+.root {
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  overflow-wrap: anywhere;
+  text-align: center;
+  border: 1px dashed var(--vscode-sideBar-border);
+  border-radius: var(--oa-overlay-radius);
+
+  > strong {
+    color: var(--vscode-foreground);
+    font-size: type.$font-size-base;
+  }
+
+  > * {
+    max-width: 500px;
+  }
+
+  &[role="alert"] {
+    color: var(--vscode-errorForeground);
+
+    strong { color: inherit; }
+  }
+
+  button {
+    margin-top: 6px;
+  }
+}
+
+// For inline card content that does not need a second frame.
+.plain {
+  min-height: 0;
+  padding: 24px 16px;
+  border: 0;
+}
+
+.compact {
+  min-height: 0;
+  padding: 24px 16px;
+  border-radius: 6px;
+}

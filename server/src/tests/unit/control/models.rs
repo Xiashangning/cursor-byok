@@ -328,10 +328,10 @@ async fn control_save_entries_reject_foreign_effort_axes_explicitly() {
 }
 
 /// The control model request/response contract carries the user-declared
-/// image capability; omitted input and a default config both mean false.
+/// image capability; a default config means false.
 #[test]
 fn model_json_round_trips_supports_images() {
-    let input: crate::model::ModelConfigInput = serde_json::from_value(serde_json::json!({
+    let mut request = serde_json::json!({
         "display_name": "Image Model",
         "type": "openai",
         "base_url": "https://example.com/v1/responses",
@@ -341,26 +341,13 @@ fn model_json_round_trips_supports_images() {
         "context_window_tokens": null,
         "max_completion_tokens": null,
         "anthropic_max_tokens": null,
-        "thinking_budget_tokens": null,
-        "supports_images": true
-    }))
-    .unwrap();
-    assert!(input.supports_images);
-
-    let omitted: crate::model::ModelConfigInput = serde_json::from_value(serde_json::json!({
-        "display_name": "Text Model",
-        "type": "openai",
-        "base_url": "https://example.com/v1/responses",
-        "api_key": "secret",
-        "tooltip_data": "Text Model",
-        "model_id": "model-text",
-        "context_window_tokens": null,
-        "max_completion_tokens": null,
-        "anthropic_max_tokens": null,
         "thinking_budget_tokens": null
-    }))
-    .unwrap();
+    });
+    let omitted: crate::model::ModelConfigInput = serde_json::from_value(request.clone()).unwrap();
     assert!(!omitted.supports_images);
+    request["supports_images"] = true.into();
+    let input: crate::model::ModelConfigInput = serde_json::from_value(request).unwrap();
+    assert!(input.supports_images);
 
     let response = serde_json::to_value(ModelConfig {
         supports_images: true,

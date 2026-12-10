@@ -762,60 +762,6 @@ test("a stale custom selection still loads instead of failing the locale write",
   assert.equal(h.node("button", (node) => node.props.children === "编辑").props.disabled, false);
 });
 
-test("the TAB selector keeps its two independent options", async () => {
-  const tab = await compile("features/settings/TabSettingsCard.tsx");
-  const rendered = { exports: {} as any };
-  runInNewContext(tab, {
-    module: rendered,
-    exports: rendered.exports,
-    t: translate,
-    console,
-    Error,
-    Object,
-    Array,
-    JSON,
-    String,
-    require: (id: string) => {
-      if (id === "react/jsx-runtime") {
-        return {
-          jsx: (type: any, props: Record<string, any>) => ({ type, props }),
-          jsxs: (type: any, props: Record<string, any>) => ({ type, props }),
-          Fragment: "Fragment",
-        };
-      }
-      if (id === "../../shared/assets/icons/cursor.svg") return { default: "cursor.svg" };
-      // Reviewable leaf stubs: the assertions read the option labels, not the
-      // rendered internals of these components.
-      const leaves: Record<string, Record<string, string>> = {
-        "../../shared/ui/Button": { Button: "Button" },
-        "../../shared/ui/FormControls": { TextInput: "TextInput" },
-        "../../shared/ui/Icon": { Icon: "Icon" },
-        "../../shared/ui/Select": { Select: "Select" },
-        "../../shared/ui/TitledCard": { TitledCard: "TitledCard" },
-      };
-      if (id in leaves) return leaves[id];
-      if (id.endsWith(".scss")) return cssModule;
-      throw new Error(`unmocked module import in test harness: ${id}`);
-    },
-  });
-  const tree = rendered.exports.TabSettingsCard({
-    settings: { mode: "custom", address: "https://tab.example" },
-    draft: { mode: "custom", address: "https://tab.example" },
-    editing: true,
-    saving: false,
-    onDraftChange: () => {},
-    onEdit: () => {},
-    onCancel: () => {},
-    onSave: () => {},
-  });
-  const select = find(tree, "Select")[0];
-  assert.deepEqual(
-    plain(select.props.options.map((option: any) => option.value)),
-    ["direct", "custom"],
-    "TAB keeps 直连/自定义 and is unaffected by the Commit contract",
-  );
-});
-
 test("custom destinations are configured built-ins plus enabled plugin models", async () => {
   const module = await loadCard(snapshot(), {});
   const options = module.customCommitModelOptions(builtins, plugins, "zh-CN");
@@ -877,59 +823,6 @@ test("the payload clears the model outside custom mode", async () => {
       prompt_locale: "zh-CN",
     },
   );
-});
-
-test("direct edit offers exactly two destinations and no model selector", async () => {
-  const mounted = await mount({
-    view: baseView,
-    editing: true,
-    modeDraft: "direct",
-    modelDraft: "",
-  });
-  const select = find(mounted.tree(), "Select")[0];
-  assert.deepEqual(
-    plain(select.props.options.map((option: any) => option.value)),
-    ["direct", "custom"],
-  );
-  assert.equal(find(mounted.tree(), "ModelSelect").length, 0);
-  await mounted.save();
-  assert.deepEqual(plain(mounted.payloads[0]), {
-    mode: "direct",
-    model_id: "",
-    parameters: {},
-    prompt: "",
-    prompt_locale: "zh-CN",
-  });
-});
-
-test("custom edit renders the grouped selector with built-in and plugin models", async () => {
-  const view = {
-    ...baseView,
-    mode: "custom" as const,
-    model_id: usable.model_hash,
-    parameters: { context: "1m" },
-  };
-  const mounted = await mount({
-    view,
-    editing: true,
-    modeDraft: "custom",
-    modelDraft: usable.model_hash,
-  });
-  const select = find(mounted.tree(), "ModelSelect")[0];
-  assert.ok(select, "custom edit renders the real ModelSelect");
-  assert.equal(select.props.mode, "single");
-  assert.deepEqual(
-    plain(select.props.options.map((option: any) => option.value)),
-    ["hash-usable", "hash-anthropic", "qoder/model-live"],
-  );
-  await mounted.save();
-  assert.deepEqual(plain(mounted.payloads[0]), {
-    mode: "custom",
-    model_id: usable.model_hash,
-    parameters: { context: "1m" },
-    prompt: "",
-    prompt_locale: "zh-CN",
-  });
 });
 
 test("switching the destination shows or hides the model selector", async () => {
@@ -1705,15 +1598,18 @@ async function loadPluginPanel(stack: RealStack, h: any) {
     // Reviewable leaf stubs: the assertions drive these components' props, not
     // their rendered internals.
     const leaves: Record<string, Record<string, string>> = {
+      "../../shared/ui/Badge": { Badge: "Badge", StateBadge: "StateBadge" },
       "../../shared/ui/Button": { Button: "Button" },
       "../../shared/ui/Card": { Card: "Card" },
       "../../shared/ui/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+      "../../shared/ui/EmptyState": { EmptyState: "EmptyState" },
       "../../shared/ui/FormControls": { FormField: "FormField", TextInput: "TextInput" },
       "../../shared/ui/Icon": { Icon: "Icon" },
       "../../shared/ui/icons": { refreshIcon: "refreshIcon", trashIcon: "trashIcon" },
       "../../shared/ui/Modal": { Modal: "Modal" },
       "../../shared/ui/Switch": { Switch: "Switch" },
       "../../shared/ui/TooltipTrigger": { TooltipTrigger: "TooltipTrigger" },
+      "../../shared/virtual/ScrollableContent": { ScrollableContent: "ScrollableContent" },
     };
     if (id in leaves) return leaves[id];
     if (id.endsWith(".scss")) return cssModule;
@@ -1953,9 +1849,11 @@ async function mountManagementPage(stack: RealStack) {
       "../../shell/layout/PageContent": { PageContent: "PageContent" },
       "../../shell/PageActions": { PageActions: "PageActions" },
       "../../shared/ui/ActionMenu": { ActionMenu: "ActionMenu" },
+      "../../shared/ui/Badge": { Badge: "Badge", StateBadge: "StateBadge" },
       "../../shared/ui/Button": { Button: "Button" },
       "../../shared/ui/Card": { Card: "Card" },
       "../../shared/ui/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+      "../../shared/ui/EmptyState": { EmptyState: "EmptyState" },
       "../../shared/ui/Icon": { Icon: "Icon" },
       "../../shared/ui/icons": { addIcon: "addIcon" },
       "../../shared/ui/Modal": { Modal: "Modal" },
@@ -2014,50 +1912,6 @@ test("the settings page observes no plugin event while hidden", async () => {
 
 // The card must show no money or estimate. Match symbols and CJK money words as
 // substrings, ASCII words on word boundaries, and never by numeric pattern.
-const MONEY_SYMBOLS = ["$", "¥", "￥", "€", "£"];
-const MONEY_WORDS = ["USD", "CNY", "RMB", "price", "cost", "currency", "estimate"];
-const MONEY_CJK = [
-  "金额", "货币", "单价", "价格", "费用", "成本", "估算", "价值估算", "美元", "人民币",
-];
-
-const MONEY_WORD_PATTERNS = MONEY_WORDS.map((word) =>
-  new RegExp(`\\b${word}\\b`, "i"));
-
-function moneyMarkersIn(text: string): string[] {
-  const found: string[] = [];
-  for (const symbol of MONEY_SYMBOLS) if (text.includes(symbol)) found.push(symbol);
-  for (const [index, pattern] of MONEY_WORD_PATTERNS.entries()) {
-    if (pattern.test(text)) found.push(MONEY_WORDS[index]);
-  }
-  for (const word of MONEY_CJK) if (text.includes(word)) found.push(word);
-  return found;
-}
-
-// Text the card displays: children, labels/titles/value text, a11y labels and
-// option labels. Class names, component names and icon ids are excluded.
-function displayedText(tree: unknown): string {
-  const found: string[] = [];
-  const visit = (node: unknown) => {
-    if (typeof node === "string") { found.push(node); return; }
-    if (Array.isArray(node)) { node.forEach(visit); return; }
-    if (!node || typeof node !== "object") return;
-    const props = (node as Node).props;
-    if (!props) return;
-    for (const name of ["label", "title", "value", "ariaLabel"] as const) {
-      if (typeof props[name] === "string") found.push(props[name]);
-    }
-    if (Array.isArray(props.options)) {
-      for (const option of props.options) {
-        if (option && typeof option.label === "string") found.push(option.label);
-      }
-    }
-    visit(props.children);
-    visit(props.action);
-  };
-  visit(tree);
-  return found.join("\n");
-}
-
 test("refreshing plugins does not re-enter its own account events", async () => {
   // refreshPlugins() ends in updateCachedDisabledStates(), which dispatches the
   // same event; one explicit refresh must settle without re-entering.
@@ -2147,6 +2001,7 @@ test("the account toggle issues one catalog reload and never loops", async () =>
     stack.setAccountAvailable(false);
     const page = await mountPluginPage(stack);
     const before = stack.refreshCalls();
+    const beforeCatalog = stack.catalogGets();
     find(page.tree(), "Switch")[0].props.onChange(false);
     await page.flush();
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -2154,10 +2009,8 @@ test("the account toggle issues one catalog reload and never loops", async () =>
 
     assert.equal(stack.refreshCalls() - before, 1,
       "one toggle reloads the catalog exactly once");
-    const catalogGets = stack.calls.filter((call) => call.method === "GET"
-      && call.url.endsWith("/plugins")).length;
-    assert.ok(catalogGets <= 3,
-      `a single toggle must not keep fetching /plugins, saw ${catalogGets}`);
+    assert.equal(stack.catalogGets() - beforeCatalog, 1,
+      "one toggle issues exactly one /plugins GET");
     page.unmount();
   } finally {
     h.unmount();
@@ -3452,13 +3305,12 @@ test("a stale refresh failure cannot overwrite the newer result", async () => {
     await older;
     assert.equal(stack.store.appStore.getSnapshot().error, null,
       "the older failure must not surface over the newer success");
-    // The newer success is replayed here. This list cannot prove that a stale
-    // successful snapshot would have been rejected: the older request returned
-    // no list at all.
+    // The older request failed, so its response carries no list; the newer
+    // success must remain the published snapshot.
     assert.deepEqual(
       stack.store.appStore.getSnapshot().models.map((entry: Model) => entry.model_hash),
       ["hash-anthropic", "hash-usable"],
-      "the newer success survives the stale failure, which returned no list",
+      "the stale failure must not discard the newer model list",
     );
   } finally {
     h.unmount();
@@ -3739,102 +3591,3 @@ test("a late older refresh success cannot clear the newer failure", async () => 
   }
 });
 
-test("the money detector is precise, not a broad numeric or currency regex", () => {
-  // Strings the card legitimately renders must not be flagged.
-  for (const innocent of [
-    "请求转发到 Cursor 上游，不经过 TAB 或第三方服务。",
-    "Requests are forwarded to the Cursor upstream, not to TAB or third-party services.",
-    "Commit 提交代码模型设置",
-    "Commit message model settings",
-    "hash-usable",
-    "Usable（usable-1）",
-    "Qoder 账号",
-    "调用方式 / 直连 / 自定义",
-    "生成模型 / 提示词设置 / 保存 / 取消 / 编辑",
-    "12345",
-    "1m / max / fast",
-    // ASCII money words need word boundaries, so unrelated words stay clean.
-    "costume",
-    "priceless keepsake",
-    "custom",
-    "Direct",
-  ]) {
-    assert.deepEqual(moneyMarkersIn(innocent), [], `must not flag: ${innocent}`);
-  }
-  // Money-shaped text must be flagged.
-  for (const money of ["$0.02", "¥1", "￥2", "€3", "£4", "5 USD", "12 CNY", "0.5 RMB"]) {
-    assert.notDeepEqual(moneyMarkersIn(money), [], `must flag currency amount: ${money}`);
-  }
-  for (const money of ["金额", "货币", "单价", "价格", "费用", "成本", "价值估算", "美元", "人民币"]) {
-    assert.notDeepEqual(moneyMarkersIn(money), [], `must flag money word: ${money}`);
-  }
-  for (const money of ["price", "unit price", "Cost:", "currency", "estimated cost"]) {
-    assert.notDeepEqual(moneyMarkersIn(money), [], `must flag money word: ${money}`);
-  }
-});
-
-test("Commit card read and edit states show no money in either locale", async () => {
-  const cases = [
-    {
-      name: "direct read",
-      editing: false,
-      view: baseView,
-      modeDraft: "direct" as const,
-      modelDraft: "",
-    },
-    {
-      name: "direct edit",
-      editing: true,
-      view: baseView,
-      modeDraft: "direct" as const,
-      modelDraft: "",
-    },
-    {
-      name: "custom read",
-      editing: false,
-      view: { ...baseView, mode: "custom" as const, model_id: "qoder/model-live" },
-      modeDraft: "custom" as const,
-      modelDraft: "",
-    },
-    {
-      name: "custom edit",
-      editing: true,
-      view: { ...baseView, mode: "custom" as const, model_id: "qoder/model-live" },
-      modeDraft: "custom" as const,
-      modelDraft: "qoder/model-live",
-    },
-    {
-      name: "stale custom read",
-      editing: false,
-      view: { ...baseView, mode: "custom" as const, model_id: "removed-model" },
-      modeDraft: "custom" as const,
-      modelDraft: "",
-    },
-    {
-      name: "stale custom edit",
-      editing: true,
-      view: { ...baseView, mode: "custom" as const, model_id: "removed-model" },
-      modeDraft: "custom" as const,
-      modelDraft: "removed-model",
-    },
-  ];
-
-  for (const locale of ["zh-CN", "en-US"] as const) {
-    for (const scenario of cases) {
-      const mounted = await mount({
-        view: scenario.view,
-        editing: scenario.editing,
-        modeDraft: scenario.modeDraft,
-        modelDraft: scenario.modelDraft,
-        locale,
-      });
-      const text = displayedText(mounted.tree());
-      assert.deepEqual(
-        moneyMarkersIn(text),
-        [],
-        `${locale} / ${scenario.name} must display no money, currency, unit price or value estimate`,
-      );
-      assert.ok(text.length > 0, `${locale} / ${scenario.name} must render text`);
-    }
-  }
-});

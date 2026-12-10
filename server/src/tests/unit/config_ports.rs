@@ -97,7 +97,6 @@ fn fixed_port_bind_error_names_the_environment_only() {
         .to_string();
     assert!(message.contains("4100"), "{message}");
     assert!(message.contains("CURSOR_LISTEN_ADDR"), "{message}");
-    assert!(!message.contains("/settings/ports"), "{message}");
     assert!(message.contains("does not fall back"), "{message}");
 }
 
@@ -107,6 +106,4 @@ fn os_assigned_port_bind_error_does_not_report_a_configured_conflict() {
         .service_bind_error("Permission denied")
         .to_string();
     assert!(message.contains("127.0.0.1:0"), "{message}");
-    assert!(!message.contains("service port"), "{message}");
-    assert!(!message.contains("/settings/ports"), "{message}");
 }

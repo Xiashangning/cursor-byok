@@ -1,5 +1,5 @@
 //! Settings endpoints: access token, observability, storage, ports, proxy,
-//! Tab, desktop, app API, and commit.
+//! Tab, desktop, app API, commit, and Cursor data cleanup.
 use crate::Result;
 use axum::{
     extract::State,
@@ -9,9 +9,11 @@ use axum::{
 };
 use serde::Serialize;
 
+use crate::local_app::cursor_cleanup::{self, CleanupRequest, Plan, Scan};
 use crate::store::{
     AppApiSettings, CommitMode, CommitPromptLocale, CommitSettings, DesktopSettings,
-    PortSettingsPatch, ProxySettings, ProxySettingsInput, TabSettings,
+    ImageGenerationSettings, ImageGenerationSettingsInput, PortSettingsPatch, ProxySettings,
+    ProxySettingsInput, TabSettings,
 };
 
 use super::{
@@ -88,6 +90,18 @@ pub async fn replace_proxy(
     Ok(Json(service.replace_proxy_settings(settings).await?))
 }
 
+pub async fn get_image_generation(
+    State(service): State<ControlService>,
+) -> Result<Json<ImageGenerationSettings>> {
+    Ok(Json(service.image_generation_settings().await?))
+}
+
+pub async fn update_image_generation(
+    State(service): State<ControlService>,
+    Json(settings): Json<ImageGenerationSettingsInput>,
+) -> Result<Json<ImageGenerationSettings>> {
+    Ok(Json(service.set_image_generation_settings(settings).await?))
+}
 pub async fn get_tab(State(service): State<ControlService>) -> Result<Json<TabSettings>> {
     Ok(Json(service.tab_settings().await?))
 }
@@ -97,6 +111,28 @@ pub async fn update_tab(
     Json(settings): Json<TabSettings>,
 ) -> Result<Json<TabSettings>> {
     Ok(Json(service.set_tab_settings(settings).await?))
+}
+
+/// Scanning, planning and applying run on the blocking pool: they walk whole
+/// directory trees and compact multi-gigabyte databases.
+pub async fn scan_cursor_cleanup() -> Result<Json<Scan>> {
+    Ok(Json(blocking(cursor_cleanup::scan()).await?))
+}
+
+pub async fn plan_cursor_cleanup(Json(request): Json<CleanupRequest>) -> Result<Json<Plan>> {
+    Ok(Json(blocking(cursor_cleanup::plan(request)).await?))
+}
+
+pub async fn apply_cursor_cleanup(Json(request): Json<Plan>) -> Result<Json<Plan>> {
+    Ok(Json(blocking(cursor_cleanup::apply(request)).await?))
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(move || tokio::runtime::Handle::current().block_on(work))
+        .await
+        .map_err(|error| crate::Error::Store(format!("Cursor cleanup task failed: {error}")))?
 }
 
 pub async fn get_desktop(State(service): State<ControlService>) -> Result<Json<DesktopSettings>> {

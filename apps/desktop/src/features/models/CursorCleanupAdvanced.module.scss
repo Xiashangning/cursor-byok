@@ -1,0 +1,32 @@
+@use "../../styles/typography" as type;
+
+.menu {
+  position: fixed;
+  z-index: 14000;
+  width: 320px;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border);
+  border-radius: var(--oa-overlay-radius);
+  box-shadow: var(--oa-dropdown-shadow);
+}
+
+.title {
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+}
+
+.options {
+  display: grid;
+  gap: 8px;
+
+  label {
+    font-size: type.$font-size-xs;
+  }
+}
+
+.openIcon {
+  transform: rotate(180deg);
+}

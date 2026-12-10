@@ -297,12 +297,12 @@ test("unknown exits and native error footers become failed native notifications"
   }
 });
 
-test("BYOK background spawns suppress stdin logging and use the native notification limit", () => {
-  assert.ok(extractedSource.includes("toolCallId:options2.toolCallId,suppressStdinLogging:true"));
-  assert.ok(extractedSource.includes("enableWriteShellStdinTool:true,suppressStdinLogging:true"));
-  assert.ok(extractedSource.includes("suppressStdinLogging:true,description:args.description"));
-  assert.ok(extractedSource.includes("MANAGED_LOCAL_FEATURE_FLAGS={closeStdin:true") &&
-    extractedSource.includes("outputNotificationLimit:100,subagentSupportInterrupt:true"));
+test("the extracted background shell disables stdin logging on all spawn paths", () => {
+  for (const options of [
+    "toolCallId:options2.toolCallId,suppressStdinLogging:true",
+    "enableWriteShellStdinTool:true,suppressStdinLogging:true",
+    "suppressStdinLogging:true,description:args.description",
+  ]) assert.ok(extractedSource.includes(options), `missing protected spawn: ${options}`);
 });
 
 test("early watch matches reach the next model step before native delivery", async () => {

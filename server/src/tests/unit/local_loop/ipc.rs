@@ -63,6 +63,7 @@ fn run_request_payload() -> Value {
     );
     map.insert("workspace_override".into(), Value::Null);
     map.insert("switch_revision".into(), Value::Null);
+    map.insert("generate_image_enabled".into(), json!(false));
     Value::Object(map)
 }
 
@@ -145,6 +146,7 @@ fn padding_frame(padding: usize, bytes: &[u8]) -> OutboundFrame {
         )
         .value("workspace_override", Value::Null)
         .value("switch_revision", Value::Null)
+        .value("generate_image_enabled", json!(false))
         .binary(bytes.to_vec())
 }
 
@@ -381,6 +383,12 @@ fn envelope_rejects_null_and_wrong_scalar_types() {
     switch["switch_revision"] = json!(0);
     assert_eq!(
         validate_envelope(&switch, Direction::RustToNode).unwrap_err(),
+        Error::FrameDecode
+    );
+    let mut image_enabled = run_request_payload();
+    image_enabled["generate_image_enabled"] = json!(1);
+    assert_eq!(
+        validate_envelope(&image_enabled, Direction::RustToNode).unwrap_err(),
         Error::FrameDecode
     );
     let mut uppercase = run_request_payload();
@@ -731,6 +739,7 @@ fn every_frame_family_has_a_positive_round_trip() {
             )
             .value("workspace_override", Value::Null)
             .value("switch_revision", Value::Null)
+            .value("generate_image_enabled", json!(false))
             .binary(Vec::new()),
         OutboundFrame::new(FrameType::ClientMessage, "l")
             .string("request_id", "r")

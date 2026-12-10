@@ -1966,3 +1966,71 @@ test("a complete active store makes a stale quarantine disposable", async () => 
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+function countBlob(directory, hash, sessionId = "session") {
+  const db = new DatabaseSync(path.join(directory, "sessions", sessionId, "session.sqlite"), { readOnly: true });
+  try {
+    return db.prepare("SELECT COUNT(*) n FROM cursorDiskKV WHERE key = ?").get(`agentKv:blob:${hash}`).n;
+  } finally {
+    db.close();
+  }
+}
+
+function insertBlob(directory, bytes, sessionId = "session") {
+  const db = new DatabaseSync(path.join(directory, "sessions", sessionId, "session.sqlite"));
+  try {
+    db.prepare("INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)").run(`agentKv:blob:${hashBytes(bytes)}`, bytes);
+  } finally {
+    db.close();
+  }
+}
+
+function assertNoWalResidue(directory, sessionId = "session") {
+  const wal = path.join(directory, "sessions", sessionId, "session.sqlite-wal");
+  assert.equal(fs.existsSync(wal) && fs.statSync(wal).size > 0, false, "compaction truncates the session WAL");
+}
+
+test("recovery deletes blobs outside the committed closure and truncates the WAL", async () => {
+  const directory = temporaryDirectory();
+  try {
+    await seedHost(directory, [1]);
+    const orphan = Buffer.from("superseded checkpoint version");
+    insertBlob(directory, orphan);
+    assert.equal(countBlob(directory, hashBytes(orphan)), 1);
+
+    const { backend, storage } = makeStorage(directory);
+    const result = await backend.recoverLifecycle();
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.compacted.length, 1);
+    assert.equal(result.compacted[0].deleted, 1);
+    assert.equal(countBlob(directory, hashBytes(orphan)), 0);
+    assertNoWalResidue(directory);
+    const snapshot = await storage.exportLatestCheckpoint("session");
+    assert.deepEqual(snapshot.history, history([1]));
+    await storage.closeLifecycle();
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("closing a session deletes blobs outside the committed closure", async () => {
+  const directory = temporaryDirectory();
+  try {
+    await seedHost(directory, [1]);
+    const { storage } = makeStorage(directory);
+    await storage.recoverLifecycle();
+    const prepared = await storage.prepareSession(prepareInput("session", history([2]), resolverFor([2])));
+    assert.equal(prepared.status, "ready");
+    await storage.consumePreparedSessionStore(prepared);
+    const orphan = Buffer.from("orphan written during a checkpoint");
+    insertBlob(directory, orphan);
+    await storage.closeSession("session");
+    assert.equal(countBlob(directory, hashBytes(orphan)), 0);
+    assertNoWalResidue(directory);
+    const snapshot = await storage.exportLatestCheckpoint("session");
+    assert.deepEqual(snapshot.history, history([2]));
+    await storage.closeLifecycle();
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

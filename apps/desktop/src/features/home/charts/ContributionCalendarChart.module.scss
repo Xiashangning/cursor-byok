@@ -1,3 +1,4 @@
+@use "../../../styles/breakpoints" as bp;
 @use "../../../styles/typography" as type;
 
 .root {
@@ -50,15 +51,30 @@
   flex-direction: column;
 }
 
+.cellTooltip {
+  opacity: 0.82;
+}
+
+.cellTooltipPinned {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cellTooltip,
+  .cellTooltipPinned {
+    transition: opacity 120ms ease;
+  }
+}
+
 .empty {
   min-height: 120px;
   display: grid;
   place-items: center;
   color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-base;
+  font-size: type.$font-size-xs;
 }
 
-@media (max-width: 520px) {
+@media (max-width: bp.$stack) {
   .toolbar {
     align-items: flex-start;
     flex-direction: column;

@@ -1,44 +1,30 @@
 @use "../../../styles/typography" as type;
 
-.root,
-.presets {
-  display: flex;
-  align-items: center;
-}
-
 .filterRow { width: 100%; }
 
 .root {
   max-width: 100%;
   min-width: 0;
+  display: flex;
+  align-items: center;
   gap: 3px;
 }
 
-.presets {
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+// The granularity trigger sits next to the preset group.
+.granularityButton {
+  height: 25px;
+  padding: 0 10px;
+  color: var(--vscode-descriptionForeground);
+  background: var(--vscode-button-secondaryBackground, var(--vscode-sideBar-background));
+  border: 1px solid var(--vscode-sideBar-border);
   border-radius: 5px;
-  scrollbar-width: none;
+  font-size: type.$font-size-xs;
+  white-space: nowrap;
 
-  &::-webkit-scrollbar { display: none; }
-
-  button {
-    height: 25px;
-    flex: 0 0 auto;
-    padding: 0 8px;
-    color: var(--vscode-descriptionForeground);
-    background: transparent;
-    border: 0;
-    border-right: 1px solid var(--vscode-sideBar-border);
-    font-size: type.$font-size-xs;
-    white-space: nowrap;
-
-    &:last-child { border-right: 0; }
-    &:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
-    &:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
-    &[aria-pressed="true"] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
-  }
+  &:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+  &:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
+  &[aria-pressed="true"],
+  &[aria-expanded="true"] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); border-color: transparent; }
 }
 
 .popover {
@@ -83,21 +69,6 @@
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-}
-
-.granularityButton {
-  height: 25px;
-  padding: 0 10px;
-  color: var(--vscode-descriptionForeground);
-  background: var(--vscode-button-secondaryBackground, var(--vscode-sideBar-background));
-  border: 1px solid var(--vscode-sideBar-border);
-  border-radius: 5px;
-  font-size: type.$font-size-xs;
-  white-space: nowrap;
-
-  &:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
-  &:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
-  &[aria-expanded="true"] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); border-color: transparent; }
 }
 
 .granularityMenu {

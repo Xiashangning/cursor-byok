@@ -1,3 +1,4 @@
+@use "../../../styles/breakpoints" as bp;
 @use "../../../styles/typography" as type;
 
 .scroller {
@@ -90,7 +91,7 @@
   white-space: pre-wrap;
 }
 
-@media (max-width: 680px) {
+@media (max-width: bp.$stack) {
   .scroller { overflow-x: hidden; }
 
   .root {

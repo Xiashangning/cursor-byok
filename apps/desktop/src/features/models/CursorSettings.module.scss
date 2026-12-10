@@ -1,3 +1,4 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/typography" as type;
 
 .page {
@@ -20,78 +21,13 @@
   white-space: nowrap;
 }
 
-.groupActions {
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  border: 1px solid var(--vscode-sideBar-border);
-  border-radius: 5px;
-
-  button {
-    height: 25px;
-    padding: 0 8px;
-    color: var(--vscode-descriptionForeground);
-    background: transparent;
-    border: 0;
-    font-size: type.$font-size-xs;
-    white-space: nowrap;
-
-    &:hover:not(:disabled) {
-      color: var(--vscode-foreground);
-      background: var(--vscode-list-hoverBackground);
-    }
-
-    &:focus-visible {
-      outline: 1px solid var(--vscode-focusBorder);
-      outline-offset: -2px;
-    }
-
-    &:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-  }
+.gateAction {
+  display: block;
 }
 
-.gateActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-.gate {
-  min-height: 230px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  padding: 24px;
-  color: var(--vscode-descriptionForeground);
-  text-align: center;
-  border: 1px dashed var(--vscode-sideBar-border);
-  border-radius: var(--oa-overlay-radius);
-
-  strong {
-    color: var(--vscode-foreground);
-    font-size: type.$font-size-base;
-  }
-
-  span {
-    max-width: 440px;
-    overflow-wrap: anywhere;
-    font-size: type.$font-size-xs;
-  }
-
-  [role="alert"] {
-    color: var(--vscode-errorForeground, #f48771);
-  }
-
-  button {
-    margin-top: 6px;
-  }
+.recoveryError {
+  display: block;
+  color: var(--vscode-errorForeground);
 }
 
 .modelGroups {
@@ -113,7 +49,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 0 2px 8px;
+  padding: 4px 2px;
   border-bottom: 1px solid var(--vscode-sideBar-border);
 }
 
@@ -235,27 +171,6 @@
   gap: 5px;
 }
 
-.configurationState {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-2xs;
-  white-space: nowrap;
-
-  &::before {
-    width: 5px;
-    height: 5px;
-    background: currentColor;
-    border-radius: 50%;
-    content: "";
-  }
-}
-
-.configurationReady {
-  color: var(--vscode-testing-iconPassed, #73c991);
-}
-
 .modelTypeBadge {
   display: inline-flex;
   align-items: center;
@@ -282,14 +197,21 @@
     flex: 0 1 auto;
 
     &:not(.testAction) {
-      color: var(--vscode-descriptionForeground);
       background: transparent;
       border-color: transparent;
 
       &:hover:not(:disabled) {
-        color: var(--vscode-foreground);
         background: var(--vscode-list-hoverBackground);
       }
+    }
+  }
+
+  // Keep the text colors below the shared danger hover in specificity.
+  > button:where(:not(.testAction)) {
+    color: var(--vscode-descriptionForeground);
+
+    &:where(:hover:not(:disabled)) {
+      color: var(--vscode-foreground);
     }
   }
 
@@ -298,20 +220,13 @@
   }
 }
 
-.deleteButton:hover {
-  color: var(--vscode-errorForeground, #f48771) !important;
-}
-
+// The shared icon button supplies the box; this only positions it and keeps the
+// drag affordance: hidden until the card is hovered, grab cursor, touch-safe.
 .sortHandle {
   position: absolute;
   top: 6px;
   left: 6px;
   z-index: 1;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  padding: 0;
   color: transparent;
   background: transparent;
   border: 1px solid transparent;
@@ -368,6 +283,7 @@
   overflow: auto;
   color: var(--vscode-textLink-foreground);
   background: var(--vscode-textCodeBlock-background);
+  font-family: var(--oa-code-font);
   border-radius: 4px;
   white-space: pre-wrap;
   user-select: text;
@@ -448,7 +364,8 @@
   }
 }
 
-@media (max-width: 720px) {
+// Form grids and card headers collapse to a single column.
+@media (max-width: bp.$stack) {
   .grid,
   .defaultsRow,
   .defaultsOutput {
@@ -458,9 +375,7 @@
   .fullWidth {
     grid-column: auto;
   }
-}
 
-@media (max-width: 520px) {
   .takeoverStatus {
     text-align: left;
   }

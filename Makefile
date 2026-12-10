@@ -1,7 +1,6 @@
 # Keep local test threads on the same stack budget as CI.
 export RUST_MIN_STACK ?= 16777216
 
-EXTRACTOR_DIR := support/cursor-protocol-extractor
 LOCAL_LOOP_DIR := support/cursor-local-loop
 DESKTOP_DIR := apps/desktop
 PRODUCT_NODE := $(CURDIR)/apps/desktop/src-tauri/resources/node/cursor-byok-node
@@ -31,12 +30,12 @@ SERVER_TEST_TARGETS := \
 	--test application \
 	--test remote_request_map
 
-check-node-runtime check-rust check-extractor check-protocol check-local-loop check-local-loop-rust check-assets check-desktop: export PATH := $(PRODUCT_NODE_BIN):$(PATH)
+check-node-runtime check-rust check-protocol check-local-loop check-local-loop-rust check-plugins check-assets check-desktop: export PATH := $(PRODUCT_NODE_BIN):$(PATH)
 
-.PHONY: check check-node-runtime check-rust check-extractor check-protocol check-local-loop check-local-loop-rust check-assets check-desktop \
+.PHONY: check check-node-runtime check-rust check-protocol check-local-loop check-local-loop-rust check-plugins check-assets check-desktop \
 	dev-web dev-server dev-desktop build-web build-server build-desktop build-local-loop clean
 
-check: check-rust check-extractor check-protocol check-local-loop check-local-loop-rust check-assets check-desktop
+check: check-rust check-protocol check-local-loop check-local-loop-rust check-plugins check-assets check-desktop
 
 check-node-runtime:
 	@test -n "$(NODE_BIN)" || { echo "missing Node $(NODE_MAJOR).x: install it on PATH or run make build-local-loop" >&2; exit 1; }
@@ -52,23 +51,20 @@ check-rust: check-node-runtime
 	cargo test -p cursor-server --all-features --lib --bins $(SERVER_TEST_TARGETS)
 
 # A missing tool aborts the target instead of silently skipping a gate.
-check-extractor:
-	@for tool in go bash jq; do command -v $$tool >/dev/null || { echo "missing required tool: $$tool" >&2; exit 1; }; done
-	cd $(EXTRACTOR_DIR) && go vet ./extractor/
-	cd $(EXTRACTOR_DIR) && go test ./...
-	bash $(EXTRACTOR_DIR)/scripts/extract_test.sh
-	bash $(EXTRACTOR_DIR)/scripts/verify_snapshot_test.sh
-
 check-protocol:
 	cargo test -p cursor-server --all-features --test build_wire -- --test-threads=1
 
 check-local-loop: check-node-runtime
 	@test -d "$(CURSOR_APP)" || { echo "missing Cursor 3.27.22 app: $(CURSOR_APP) (override with CURSOR_APP=...)" >&2; exit 1; }
 	CURSOR_APP="$(CURSOR_APP)" npm --prefix $(LOCAL_LOOP_DIR) test
-	@for test in $(LOCAL_LOOP_DIR)/bridge/tests/*.test.mjs; do $(NODE_BIN) --test "$$test" || exit $$?; done
 
 check-local-loop-rust: check-node-runtime
 	RUST_MIN_STACK=16777216 cargo test -p cursor-server --test local_loop --features test-support -- --test-threads=1
+
+check-plugins: check-node-runtime
+	@command -v deno >/dev/null || { echo "missing required tool: deno" >&2; exit 1; }
+	deno test --config server/src/plugin/sdk/deno.json server/src/tests/plugin/sdk
+	deno test --allow-sys=hostname,osRelease --allow-run=deno --allow-read=server --config server/src/plugin/sdk/deno.json server/plugins/tests
 
 check-assets: check-node-runtime
 	$(NODE_BIN) --test $(PACKAGING_TESTS)

@@ -1,15 +1,12 @@
 //! Assembles server dependencies and starts the application services.
 use std::{
-    fs,
     future::IntoFuture,
     net::SocketAddr,
-    path::{Path, PathBuf},
-    process,
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex as StdMutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use tokio::net::TcpListener;
@@ -31,79 +28,6 @@ use crate::{
     store::Store,
     Error, Result,
 };
-
-/// Process-lifecycle service discovery consumed by `support/cursor-cli`.
-/// Keep the filename and JSON fields in sync with `launcher.cjs`.
-const RUNTIME_DISCOVERY_FILE: &str = "service.runtime.json";
-
-#[derive(serde::Serialize)]
-struct RuntimeDiscoveryRecord {
-    pid: u32,
-    port: u16,
-    started_at_ms: u64,
-}
-
-/// The single published runtime location for this App's bound service port.
-/// It is not a saved setting: startup replaces stale content and `Drop` removes it.
-struct RuntimeDiscovery {
-    path: PathBuf,
-    published: bool,
-}
-
-impl RuntimeDiscovery {
-    fn at(data_dir: &Path) -> Self {
-        Self {
-            path: data_dir.join(RUNTIME_DISCOVERY_FILE),
-            published: false,
-        }
-    }
-
-    fn remove_stale(&self) -> Result<()> {
-        match fs::remove_file(&self.path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn publish(&mut self, address: SocketAddr) -> Result<()> {
-        let record = RuntimeDiscoveryRecord {
-            pid: process::id(),
-            port: address.port(),
-            started_at_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis() as u64)
-                .unwrap_or(0),
-        };
-        let temporary = self
-            .path
-            .with_file_name(format!(".{RUNTIME_DISCOVERY_FILE}.{}.tmp", process::id()));
-        fs::write(&temporary, serde_json::to_vec(&record)?)?;
-        if let Err(error) = crate::fs::replace_file(&temporary, &self.path) {
-            let _ = fs::remove_file(&temporary);
-            return Err(error.into());
-        }
-        self.published = true;
-        Ok(())
-    }
-}
-
-impl Drop for RuntimeDiscovery {
-    fn drop(&mut self) {
-        if !self.published {
-            return;
-        }
-        if let Err(error) = fs::remove_file(&self.path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(
-                    %error,
-                    path = %self.path.display(),
-                    "failed to remove service runtime discovery file"
-                );
-            }
-        }
-    }
-}
 
 /// Ties the process endpoint registration to this App instance. If an App is
 /// dropped before serving starts, its owner slot is cleared. `serve_on`
@@ -187,7 +111,6 @@ pub struct App {
     /// 本 App 的进程终点 owner;正常收尾/启动失败/未开始 serve 即 Drop 时清除。
     plugin_owner: ProcessOwnerGuard,
     store: Store,
-    runtime_discovery: RuntimeDiscovery,
     /// Lazy Node lifecycle; no child exists until the first Local request.
     local_loop: LocalLoop,
     /// 数据库文件的进程级独占 lease；server 存活期间持有，并且最后释放。
@@ -197,13 +120,11 @@ pub struct App {
 impl App {
     pub async fn new(mut config: Config) -> Result<Self> {
         // 一个进程只有一个实例数据根；数据库必须是它的直接子文件。校验放在
-        // lease、discovery 清理、Store 创建/迁移之前，失败不留下锁、空库或清理副作用。
+        // lease、Store 创建/迁移之前，失败不留下锁或空库。
         let data_dir = crate::config::managed_data_dir()?;
         crate::config::validate_database_in_root(&config.database_url, &data_dir)?;
         // 离线维护与第二个 server 实例必须在打开数据库前被同一个 OS lease 拒绝。
         let lease = DatabaseLease::acquire(&config.database_url)?;
-        let runtime_discovery = RuntimeDiscovery::at(&data_dir);
-        runtime_discovery.remove_stale()?;
         crate::deno::preflight().map_err(Error::Config)?;
         let store = Store::connect(&config.database_url).await?;
         // 崩溃恢复：provider-only Calls 的 running 行收敛为 interrupted；会话内容
@@ -309,7 +230,6 @@ impl App {
             plugin_owner,
             store,
             config,
-            runtime_discovery,
             local_loop,
             _lease: lease,
         })
@@ -410,11 +330,7 @@ impl App {
         shutdown_process(server, shutdown).await
     }
 
-    pub async fn serve_on(
-        mut self,
-        listener: TcpListener,
-        shutdown: CancellationToken,
-    ) -> Result<()> {
+    pub async fn serve_on(self, listener: TcpListener, shutdown: CancellationToken) -> Result<()> {
         let address = match listener.local_addr() {
             Ok(address) => address,
             Err(error) => {
@@ -426,10 +342,6 @@ impl App {
         self.plugin_owner.disarm();
         self.harness.set_backend_addr(address);
         if let Err(error) = self.harness.restore_on_startup().await {
-            self.abort_startup().await;
-            return Err(error);
-        }
-        if let Err(error) = self.runtime_discovery.publish(address) {
             self.abort_startup().await;
             return Err(error);
         }

@@ -1,3 +1,4 @@
+@use "../../../styles/breakpoints" as bp;
 @use "../../../styles/typography" as type;
 
 .root {
@@ -61,10 +62,10 @@
   display: grid;
   place-items: center;
   color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-base;
+  font-size: type.$font-size-xs;
 }
 
-@media (max-width: 680px) {
+@media (max-width: bp.$stack) {
   .header {
     align-items: flex-start;
     flex-direction: column;

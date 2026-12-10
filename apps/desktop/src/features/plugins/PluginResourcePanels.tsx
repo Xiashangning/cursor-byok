@@ -18,15 +18,20 @@ import {
 } from "../../shared/api";
 import { useI18n } from "../../i18n/store";
 import { appStore } from "../../shared/store/appStore";
+import { Badge, StateBadge } from "../../shared/ui/Badge";
 import { Button } from "../../shared/ui/Button";
 import { Card } from "../../shared/ui/Card";
+import row from "../../shared/ui/CardRow.module.scss";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
+import controls from "../../shared/ui/Controls.module.scss";
+import { EmptyState } from "../../shared/ui/EmptyState";
 import { FormField, TextInput } from "../../shared/ui/FormControls";
 import { Icon } from "../../shared/ui/Icon";
 import { refreshIcon, trashIcon } from "../../shared/ui/icons";
 import { Modal } from "../../shared/ui/Modal";
 import { Switch } from "../../shared/ui/Switch";
 import { TooltipTrigger } from "../../shared/ui/TooltipTrigger";
+import { ScrollableContent } from "../../shared/virtual/ScrollableContent";
 import { formatInteger } from "../../shared/utils/numberFormat";
 import styles from "./PluginResourcePanels.module.scss";
 
@@ -40,7 +45,7 @@ export function PluginAddPanel({ plugin, onConfigured }: { plugin: PluginDescrip
       resource={resource}
       onConfigured={onConfigured}
     />)}
-    {plugin.resources.length === 0 && <span className={styles.empty}>{t("该插件不需要添加资源")}</span>}
+    {plugin.resources.length === 0 && <EmptyState plain>{t("该插件不需要添加资源")}</EmptyState>}
   </div>;
 }
 
@@ -163,24 +168,24 @@ function OAuthMethodCard({ pluginId, resourceType, method, onConfigured }: {
   const userCode = begun?.userCode;
   return <Card className={styles.methodCard}>
     <strong>{pluginText(method.displayName, locale)}</strong>
-    {method.description && <span>{pluginText(method.description, locale)}</span>}
+    {method.description && <span className={row.hint}>{pluginText(method.description, locale)}</span>}
     {userCode && status === "polling" && <div className={styles.deviceCode}>
       <small>{t("设备验证码")}</small>
-      <button type="button" title={userCode} onClick={() => void copyCode(userCode)}>
+      <button type="button" className={`${controls.secondary} ${styles.deviceCodeValue}`} title={userCode} onClick={() => void copyCode(userCode)}>
         {userCode.startsWith("http") ? t("授权链接") : userCode}
       </button>
-      <button type="button" className={styles.copy} onClick={() => void copyCode(userCode)}>
+      <button type="button" className={controls.textButton} onClick={() => void copyCode(userCode)}>
         {copied ? t("已复制") : t("复制")}
       </button>
     </div>}
-    <div className={styles.actions}>
+    <div className={controls.actionGroup}>
       <Button variant="primary" disabled={status === "starting" || status === "polling"} onClick={() => void start()}>
         {status === "starting" ? t("正在申请授权码…") : status === "polling" ? t("等待网页端确认授权中…") : t("开始登录")}
       </Button>
       {begun && status === "polling" && <Button onClick={() => void authorizationRef.current?.navigate(begun.verificationUrlComplete || begun.verificationUrl)}>{t("打开授权网页")}</Button>}
     </div>
     {status === "success" && <span className={styles.success}>{t("账号已保存。")}</span>}
-    {error && <span className={styles.error} role="alert">{error}</span>}
+    {error && <span className={row.error} role="alert">{error}</span>}
   </Card>;
 }
 
@@ -295,7 +300,7 @@ export function PluginSettingsPanel({ plugin }: { plugin: PluginDescriptor }) {
         await api.deletePluginResource(plugin.id, resource.type, item.id);
       })}
     />)}
-    {error && <span className={styles.error} role="alert">{error}</span>}
+    {error && <span className={row.error} role="alert">{error}</span>}
     {resourceAction && <ResourceActionModal
       action={resourceAction.resource.actions.find((item) => item.target === "resource") ?? null}
       cardAction={resourceAction.resource.actions.find((item) => item.target === "card") ?? null}
@@ -344,7 +349,7 @@ function ProviderRow({ provider, busy, syncing, onSync, onViewModels }: {
             {provider.configured ? t("可调用") : t("未就绪")}
           </span>
         </div>
-        <div className={styles.providerActions}>
+        <div className={`${controls.actionGroup} ${styles.rowActions}`}>
           {provider.models.length > 0 && (
             <Button size="small" onClick={onViewModels}>
               {t("查看模型")}
@@ -414,7 +419,7 @@ function ProviderModelsView({ provider, onBack }: { provider: PluginProviderDesc
     <div className={styles.modelsView}>
       <div className={styles.modelsViewHeader}>
         <TooltipTrigger label={t("返回")}>
-          <button type="button" className={styles.backButton} onClick={onBack} aria-label={t("返回")}>
+          <button type="button" className={controls.iconButton} onClick={onBack} aria-label={t("返回")}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
           </button>
         </TooltipTrigger>
@@ -437,25 +442,27 @@ function ProviderModelsView({ provider, onBack }: { provider: PluginProviderDesc
             className={styles.modelSearchInput}
           />
           {search && (
-            <button type="button" className={styles.clearSearchBtn} onClick={() => setSearch("")} aria-label={t("清空")}>
+            <button type="button" className={`${controls.iconButton} ${styles.clearSearchBtn}`} onClick={() => setSearch("")} aria-label={t("清空")}>
               ✕
             </button>
           )}
         </div>
-        <div className={styles.modelBatchActions}>
-          <button type="button" disabled={filteredModels.length === 0} onClick={() => toggleAll(true)} className={styles.pillButton}>
+        <div className={controls.actionGroup}>
+          <button type="button" disabled={filteredModels.length === 0} onClick={() => toggleAll(true)} className={`${controls.secondary} ${controls.small}`}>
             {t("全选")}
           </button>
-          <button type="button" disabled={filteredModels.length === 0} onClick={() => toggleAll(false)} className={styles.pillButton}>
+          <button type="button" disabled={filteredModels.length === 0} onClick={() => toggleAll(false)} className={`${controls.secondary} ${controls.small}`}>
             {t("全不选")}
           </button>
         </div>
       </div>
-      {modelError && <span className={styles.error} role="alert">{modelError}</span>}
+      {modelError && <span className={row.error} role="alert">{modelError}</span>}
       <div className={styles.modelsViewList}>
         {filteredModels.map((m) => {
           const isEnabled = !disabledIds.has(m.id);
 
+          // The row is the label, so a native checkbox keeps the whole row a single
+          // click target; the shared Checkbox brings its own label and text.
           return (
             <label
               key={m.id}
@@ -475,11 +482,7 @@ function ProviderModelsView({ provider, onBack }: { provider: PluginProviderDesc
             </label>
           );
         })}
-        {filteredModels.length === 0 && (
-          <div className={styles.emptySearch}>
-            <span>{t("暂无数据")}</span>
-          </div>
-        )}
+        {filteredModels.length === 0 && <EmptyState plain>{t("暂无数据")}</EmptyState>}
       </div>
     </div>
   );
@@ -504,12 +507,12 @@ function ResourceList({ resource, busyKey, onAction, onRefresh, onDelete }: {
 
   useEffect(() => setPage(1), [query]);
 
-  return <FormField label={pluginText(resource.displayName, locale)}>
+  return <FormField as="div" label={pluginText(resource.displayName, locale)}>
     <div className={styles.resourceSection}>
       {resource.resources.length > PAGE_SIZE && <div className={styles.toolbar}>
         <TextInput aria-label={t("搜索资源")} placeholder={t("搜索资源")} value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>}
-      <div className={styles.resourceList}>
+      <ScrollableContent className={styles.resourceScroller} contentClassName={styles.resourceList}>
         {visible.map((item) => {
           const isRefreshing = busyKey === `refresh:${item.id}`;
           const isDeleting = busyKey === `delete:${item.id}`;
@@ -526,8 +529,8 @@ function ResourceList({ resource, busyKey, onAction, onRefresh, onDelete }: {
             onDelete={() => onDelete(item)}
           />;
         })}
-        {visible.length === 0 && <span className={styles.empty}>{t("还没有资源，请先添加。")}</span>}
-      </div>
+        {visible.length === 0 && <EmptyState plain>{t("还没有资源，请先添加。")}</EmptyState>}
+      </ScrollableContent>
       {pageCount > 1 && <div className={styles.pagination}>
         <Button size="small" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>{t("上一页")}</Button>
         <span>{t("第 {page} / {total} 页", { page: Math.min(page, pageCount), total: pageCount })}</span>
@@ -580,7 +583,15 @@ function ResourceRow({ item, actions, canRefresh, isRefreshing, isDeleting, disa
     })();
   };
 
-  return <Card className={`${styles.resourceRow} ${!isEnabled ? styles.resourceRowDisabled : ""}`}>
+  return <Card
+    className={`${styles.resourceRow} ${!isEnabled ? styles.resourceRowDisabled : ""}`}
+    onClick={(event) => {
+      if (disabled) return;
+      const target = event.target as HTMLElement;
+      if (target.closest("button, a, input, select, textarea")) return;
+      toggleAccount(!isEnabled);
+    }}
+  >
     <div className={styles.resourceIdentity}>
       <Switch
         checked={isEnabled}
@@ -591,10 +602,7 @@ function ResourceRow({ item, actions, canRefresh, isRefreshing, isDeleting, disa
       <div className={styles.resourceText}>
         <div className={styles.resourceHeaderLine}>
           <strong>{item.displayName}</strong>
-          {item.tier && (() => {
-            const isPro = item.tier !== "FREE";
-            return <span className={isPro ? styles.proBadge : styles.freeBadge}>{item.tier}</span>;
-          })()}
+          {item.tier && <Badge className={item.tier === "FREE" ? styles.tierBadge : [styles.tierBadge, styles.tierPro].join(" ")}>{item.tier}</Badge>}
         </div>
         {item.metrics.length > 0 && (
           <div className={styles.metricsRow}>
@@ -608,42 +616,36 @@ function ResourceRow({ item, actions, canRefresh, isRefreshing, isDeleting, disa
               const title = metric.resetAtMs
                 ? t("{time} 重置", { time: formatActionDate(metric.resetAtMs, locale) })
                 : t("重置时间未知");
-              return (
-                <span
-                  key={metric.id}
-                  className={styles.metricBadge}
-                  title={title}
-                >
-                  <span className={styles.metricPrefix}>{label}</span>
-                  <span className={styles.metricValue}>{valueText}</span>
-                </span>
-              );
+              return <Badge key={metric.id} title={title}>
+                <span className={styles.metricPrefix}>{label}</span>
+                <span className={styles.metricValue}>{valueText}</span>
+              </Badge>;
             })}
           </div>
         )}
-        {item.state.message && <span className={styles.resourceStateMessage} role={item.state.status === "invalid" ? "alert" : undefined}>{item.state.message}</span>}
-        {accountError && <span className={styles.error} role="alert">{accountError}</span>}
+        {item.state.message && <span className={item.state.status === "invalid" ? row.error : row.hint} role={item.state.status === "invalid" ? "alert" : undefined}>{item.state.message}</span>}
+        {accountError && <span className={row.error} role="alert">{accountError}</span>}
       </div>
     </div>
-    <div className={styles.resourceActions}>
-      <StateBadge isEnabled={isEnabled} state={item.state} />
+    <div className={`${controls.actionGroup} ${styles.rowActions}`}>
+      <ResourceStatusBadge isEnabled={isEnabled} state={item.state} />
       {canRefresh && (
         <TooltipTrigger label={t("刷新")}>
           <button
             type="button"
-            className={`${styles.actionIconButton} ${isRefreshing ? styles.refreshingSpin : ""}`}
+            className={controls.iconButton}
             disabled={disabled}
             onClick={onRefresh}
             aria-label={t("刷新")}
           >
-            <Icon icon={refreshIcon} size="1.05em" />
+            <Icon icon={refreshIcon} size="1.05em" className={isRefreshing ? controls.spin : ""} />
           </button>
         </TooltipTrigger>
       )}
       <TooltipTrigger label={t("删除")}>
         <button
           type="button"
-          className={`${styles.actionIconButton} ${styles.actionDeleteButton}`}
+          className={`${controls.iconButton} ${controls.danger}`}
           disabled={disabled || isDeleting}
           onClick={onDelete}
           aria-label={t("删除")}
@@ -673,10 +675,10 @@ function ResourceActionModal({ action, cardAction, result, busy, error, onClose,
   return <>
     <Modal compact open title={title} busy={busy} onClose={onClose} submitLabel={t("关闭")} onSubmit={onClose}>
       <div className={styles.actionBody}>
-        {result?.description && <span className={styles.actionDescription}>{pluginText(result.description, locale)}</span>}
-        {busy && <span className={styles.empty}>{t("正在加载…")}</span>}
-        {error && <span className={styles.error} role="alert">{error}</span>}
-        {!busy && !error && result && result.cards.length === 0 && <span className={styles.empty}>{t("没有可用的重置卡。")}</span>}
+        {result?.description && <span className={row.hint}>{pluginText(result.description, locale)}</span>}
+        {busy && <EmptyState plain>{t("正在加载…")}</EmptyState>}
+        {error && <span className={row.error} role="alert">{error}</span>}
+        {!busy && !error && result && result.cards.length === 0 && <EmptyState plain>{t("没有可用的重置卡。")}</EmptyState>}
         {!busy && !error && result && <div className={styles.actionCardList}>
         {result.cards.map((card) => <Card key={card.id} className={styles.actionCard}>
           <div className={styles.actionCardMain}>
@@ -686,7 +688,7 @@ function ResourceActionModal({ action, cardAction, result, busy, error, onClose,
             {card.expiresAtMs !== null && card.expiresAtMs !== undefined && <span>{t("到期时间：{time}", { time: formatActionDate(card.expiresAtMs, locale) })}</span>}
             {card.fields.map((field) => <span key={field.id}>{pluginText(field.label, locale)}: {field.value}</span>)}
           </div>
-          {cardActions.length > 0 && <div className={styles.actions}>
+          {cardActions.length > 0 && <div className={controls.actionGroup}>
             {cardActions.map((cardActionItem) => <Button
               key={cardActionItem.id}
               size="small"
@@ -731,17 +733,11 @@ function formatActionDate(value: number, locale: string) {
   return new Date(value).toLocaleString(locale);
 }
 
-function StateBadge({ isEnabled = true, state }: { isEnabled?: boolean; state: PluginResourceView["state"] }) {
-  if (!isEnabled) {
-    return <span className={styles.disabledBadge}><span className={styles.badgeDot} />{t("已停用")}</span>;
-  }
-  if (state.status === "cooling") {
-    return <span className={styles.coolingBadge} title={state.message ?? undefined}><span className={styles.badgeDot} />{t("冷却中")}</span>;
-  }
-  if (state.status === "invalid") {
-    return <span className={styles.invalidBadge} title={state.message ?? undefined}><span className={styles.badgeDot} />{t("已失效")}</span>;
-  }
-  return <span className={styles.readyBadge}><span className={styles.badgeDot} />{t("可用")}</span>;
+function ResourceStatusBadge({ isEnabled = true, state }: { isEnabled?: boolean; state: PluginResourceView["state"] }) {
+  if (!isEnabled) return <StateBadge tone="neutral">{t("已停用")}</StateBadge>;
+  if (state.status === "cooling") return <StateBadge tone="warning" title={state.message ?? undefined}>{t("冷却中")}</StateBadge>;
+  if (state.status === "invalid") return <StateBadge tone="danger" title={state.message ?? undefined}>{t("已失效")}</StateBadge>;
+  return <StateBadge tone="success">{t("可用")}</StateBadge>;
 }
 
 function errorText(cause: unknown) {

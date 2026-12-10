@@ -138,11 +138,11 @@ Evaluation: Check if web-server specific data found
 
 **Example 3: Cross-Domain Negotiation**
 ```
-Query: "E0382 in my trading system"
+Query: "E0382 in my web service"
 Analysis: Error code + domain context
 Action:
   - Dispatch m01-ownership (standard - error is defined)
-  - Dispatch domain-fintech (negotiation: true - domain context)
+  - Dispatch domain-web (negotiation: true - domain context)
 Synthesis: Combine error explanation with domain-appropriate fix
 ```
 

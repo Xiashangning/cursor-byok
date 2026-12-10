@@ -1,3 +1,4 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/typography" as type;
 
 .pageActivity {
@@ -64,60 +65,32 @@
   font-size: type.$font-size-2xs;
 }
 
-.stateBadge {
+.pluginState {
   flex: 0 0 auto;
   align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 0;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-2xs;
-  white-space: nowrap;
-
-  &::before {
-    width: 5px;
-    height: 5px;
-    background: currentColor;
-    border-radius: 50%;
-    content: "";
-  }
-}
-
-.stateReady {
-  color: var(--vscode-testing-iconPassed, #73c991);
 }
 
 .pluginMeta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   color: var(--vscode-descriptionForeground);
   font-size: type.$font-size-xs;
   font-variant-numeric: tabular-nums;
 }
 
-.pluginAuthor {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .cardActions {
-  display: flex;
-  align-items: center;
   flex-wrap: nowrap;
   gap: 6px;
 
   > button {
     min-width: 0;
     flex: 0 1 auto;
-    padding-left: 8px;
-    padding-right: 8px;
+    padding-inline: 8px;
   }
 }
 
+// The menu trigger is a ghost button; the dropdown itself owns the surface.
 .moreAction {
   display: flex;
   flex: 0 0 auto;
@@ -136,60 +109,12 @@
   }
 }
 
-.syncError {
+// Action area inside an EmptyState, whose copy is centered.
+.gateAction {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 14px;
-  color: var(--vscode-errorForeground, #f48771);
-  border-left: 2px solid var(--vscode-errorForeground, #f48771);
-
-  p {
-    min-width: 0;
-    margin: 0;
-    overflow-wrap: anywhere;
-    font-size: type.$font-size-xs;
-  }
-
-  .cardActions {
-    flex: 0 0 auto;
-  }
-}
-
-.gate,
-.empty {
-  min-height: 200px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
-  padding: 24px;
-  color: var(--vscode-descriptionForeground);
-  text-align: center;
-  border: 1px dashed var(--vscode-sideBar-border);
-  border-radius: var(--oa-overlay-radius);
-
-  strong {
-    color: var(--vscode-foreground);
-    font-size: type.$font-size-base;
-  }
-
-  span {
-    max-width: 500px;
-    overflow-wrap: anywhere;
-    font-size: type.$font-size-xs;
-  }
-
-  button {
-    margin-top: 6px;
-  }
-}
-
-.gate[role="alert"] strong,
-.gate[role="alert"] span {
-  color: var(--vscode-errorForeground, #f48771);
 }
 
 .progressContent {
@@ -202,14 +127,7 @@
   }
 
   span {
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
     font-variant-numeric: tabular-nums;
-  }
-
-  .error {
-    color: var(--vscode-errorForeground);
-    overflow-wrap: anywhere;
   }
 }
 
@@ -223,7 +141,7 @@
 
 .progressFill {
   height: 100%;
-  background: var(--vscode-progressBar-background, #0e70c0);
+  background: var(--vscode-progressBar-background);
   border-radius: 3px;
   transition: width 160ms ease;
 }
@@ -242,29 +160,19 @@
   }
 }
 
-@media (max-width: 560px) {
-  .syncError {
-    align-items: stretch;
-    flex-direction: column;
-
-    .cardActions {
-      justify-content: flex-end;
-    }
-  }
-}
-
-@media (max-width: 480px) {
+@media (max-width: bp.$stack) {
   .pluginCardTop {
     flex-wrap: wrap;
   }
 
-  .stateBadge {
+  .pluginState {
     width: 100%;
     padding-left: 50px;
   }
 
   .cardActions {
     flex-wrap: wrap;
+    justify-content: flex-start;
   }
 
   .moreAction {

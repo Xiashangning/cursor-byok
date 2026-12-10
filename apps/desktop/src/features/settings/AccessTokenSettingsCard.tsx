@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, setAccessToken, type AccessTokenInfo } from "../../shared/api";
 import { Button } from "../../shared/ui/Button";
+import row from "../../shared/ui/CardRow.module.scss";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
+import controls from "../../shared/ui/Controls.module.scss";
 import { TextInput } from "../../shared/ui/FormControls";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
@@ -50,7 +52,7 @@ export function AccessTokenSettingsCard() {
   };
 
   return <TitledCard title={t("访问令牌")}>
-    <div className={styles.content}>
+    <div className={row.group}>
       {info ? <>
         <div className={styles.tokenRow}>
           <TextInput
@@ -61,15 +63,15 @@ export function AccessTokenSettingsCard() {
             aria-describedby="access-token-hint"
             onFocus={(event) => event.currentTarget.select()}
           />
-          <div className={styles.actions}>
+          <div className={controls.actionGroup}>
             <Button size="small" onClick={() => void copy()}>{t("复制")}</Button>
             <Button size="small" disabled={info.source === "environment"} onClick={() => setConfirming(true)}>{t("重新生成")}</Button>
           </div>
         </div>
-        <small className={styles.hint} id="access-token-hint">{info.source === "environment"
+        <small className={row.hint} id="access-token-hint">{info.source === "environment"
           ? t("令牌由 CURSOR_ACCESS_TOKEN 环境变量固定，无法重新生成。")
           : t("远程浏览器访问时需要提供此令牌。")}</small>
-      </> : <small className={styles.hint} role="status">{t("加载中…")}</small>}
+      </> : <small className={row.hint} role="status">{t("加载中…")}</small>}
     </div>
     <ConfirmDialog
       open={confirming}
@@ -79,7 +81,7 @@ export function AccessTokenSettingsCard() {
       onCancel={() => setConfirming(false)}
       onConfirm={() => void regenerate()}
     >
-      <small className={styles.hint}>{t("重新生成后旧令牌立即失效，使用旧令牌的远程会话需要重新连接。")}</small>
+      <small className={row.hint}>{t("重新生成后旧令牌立即失效，使用旧令牌的远程会话需要重新连接。")}</small>
     </ConfirmDialog>
   </TitledCard>;
 }

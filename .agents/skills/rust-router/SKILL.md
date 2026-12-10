@@ -34,7 +34,7 @@ globs: ["**/Cargo.toml", "**/*.rs"]
 ```
 Layer 3: Domain Constraints (WHY)
 ├── Business rules, regulatory requirements
-├── domain-fintech, domain-web, domain-cli, etc.
+├── domain-web, etc.
 └── "Why is it designed this way?"
 
 Layer 2: Design Choices (WHAT)
@@ -66,10 +66,6 @@ Layer 1: Language Mechanics (HOW)
 | Domain Keywords | L1 Skill | L3 Skill |
 |-----------------|----------|----------|
 | Web API, HTTP, axum, handler | m07-concurrency | **domain-web** |
-| 交易, 支付, trading, payment | m01-ownership | **domain-fintech** |
-| CLI, terminal, clap | m07-concurrency | **domain-cli** |
-| kubernetes, grpc, microservice | m07-concurrency | **domain-cloud-native** |
-| embedded, no_std, MCU | m02-resource | **domain-embedded** |
 
 ---
 
@@ -150,20 +146,13 @@ pedantic = "warn"
 | integration, interop, bindings | m11-ecosystem |
 | resource lifecycle, RAII, Drop | m12-lifecycle |
 | domain error, recovery strategy | m13-domain-error |
-| mental model, how to think | m14-mental-model |
 | anti-pattern, common mistake, pitfall | m15-anti-pattern |
 
 ## Layer 3 Skills (Domain Constraints)
 
 | Domain Keywords | Route To |
 |-----------------|----------|
-| fintech, trading, decimal, currency | domain-fintech |
-| ml, tensor, model, inference | domain-ml |
-| kubernetes, docker, grpc, microservice | domain-cloud-native |
-| embedded, sensor, mqtt, iot | domain-iot |
 | web server, HTTP, REST, axum, actix | domain-web |
-| CLI, command line, clap, terminal | domain-cli |
-| no_std, microcontroller, firmware | domain-embedded |
 
 ---
 

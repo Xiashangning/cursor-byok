@@ -7,7 +7,12 @@
  * 先分类再信任流。
  */
 import type { JsonValue, PluginContext } from "cursor-byok:plugin";
-import { isSuccess } from "cursor-byok:plugin";
+import {
+  isAuthenticationError as isUpstreamAuthenticationError,
+  isQuotaError as isUpstreamQuotaError,
+  isSuccess,
+  isTimeoutError,
+} from "cursor-byok:plugin";
 import { number, object, rawText, tryParseJson } from "cursor-byok:json";
 import { applyPluginExtraParams, type LlmRequest, type ProviderOutput } from "cursor-byok:provider";
 import type { ModelSnapshot } from "cursor-byok:model";
@@ -375,7 +380,7 @@ export async function streamQoderChat(
     // 网关也会在 200 流内报 "Login expired":凭证类失败标记为可换令牌重试一次。
     if (
       error instanceof QoderChatError && isAuthenticationError(error) &&
-      !error.message.toLowerCase().includes("timeout")
+      !isTimeoutError(error)
     ) {
       throw new QoderChatError(
         error.status,
@@ -391,17 +396,13 @@ export async function streamQoderChat(
 
 export function isAuthenticationError(error: QoderChatError): boolean {
   const message = error.message.toLowerCase();
-  return error.status === 401 || error.status === 403 || error.status === 105 ||
-    message.includes("login expired") || message.includes("invalid token") ||
-    message.includes("token expired") || message.includes("unauthorized") ||
-    (message.includes("timeout") &&
-      (error.status === null || error.status < 500));
+  return isUpstreamAuthenticationError(error) || error.status === 105 ||
+    error.status === 12153 || message.includes("token_expire") ||
+    message.includes("offline user session");
 }
 
 export function isQuotaError(error: QoderChatError): boolean {
-  const message = error.message.toLowerCase();
-  return error.status === 429 || message.includes("exceed_quota") ||
-    message.includes("quota exceeded") || message.includes("quota_exceeded");
+  return isUpstreamQuotaError(error);
 }
 
 export function isQueuedError(error: QoderChatError): boolean {

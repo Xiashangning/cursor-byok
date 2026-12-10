@@ -1,70 +1,21 @@
 @use "../../styles/typography" as type;
 
-.content {
-  display: grid;
-  gap: 16px;
-  padding: 0 0 16px;
-}
-
-.stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 0;
-  padding-top: 12px;
-
-  > div {
-    min-width: 0;
-    display: grid;
-    gap: 4px;
-  }
-
-  dt {
-    font-weight: 600;
-  }
-
-  dd {
-    margin: 0;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.actionRow {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-
-  > small {
-    max-width: 68ch;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    line-height: 1.5;
-  }
-}
-
+.cleanup,
 .danger {
   display: grid;
   justify-items: start;
   gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--vscode-sideBar-border);
+}
 
-  h3 {
-    margin: 0;
-    font-size: type.$font-size-base;
-    font-weight: 600;
-  }
+.dangerAction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
 
-  p,
-  small {
-    max-width: 68ch;
-    margin: 0;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    line-height: 1.5;
-  }
+.disabledHint {
+  opacity: 0.65;
 }
 
 .dangerButton {
@@ -77,20 +28,6 @@
   }
 }
 
-.loadError,
-.resetError {
-  margin: 0;
-  color: var(--vscode-errorForeground, #f48771);
-  font-size: type.$font-size-xs;
-  overflow-wrap: anywhere;
-}
-
-.confirmText {
-  margin: 0;
-  font-size: type.$font-size-xs;
-  line-height: 1.5;
-}
-
 .resetContent {
   display: grid;
   gap: 16px;
@@ -100,26 +37,12 @@
     gap: 6px;
   }
 
-  h3 {
-    margin: 0;
-    font-size: type.$font-size-base;
-    font-weight: 600;
-  }
-
   ul {
     margin: 0;
     padding-left: 18px;
     color: var(--vscode-descriptionForeground);
     font-size: type.$font-size-xs;
     line-height: 1.6;
-  }
-
-  p {
-    max-width: 82ch;
-    margin: 0;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    line-height: 1.5;
   }
 }
 
@@ -143,18 +66,5 @@
     &:focus {
       outline: 1px solid var(--vscode-focusBorder);
     }
-  }
-}
-
-@media (max-width: 680px) {
-  .stats {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .actionRow {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 8px;
   }
 }

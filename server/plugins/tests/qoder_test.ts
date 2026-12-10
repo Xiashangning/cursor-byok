@@ -31,6 +31,7 @@ import { qoderDeviceOAuth } from "../build-in/qoder-auth/oauth.ts";
 import { qoderProvider } from "../build-in/qoder-auth/provider.ts";
 import {
   accountData,
+  credentialImport,
   latestAccountData,
   parseQuotaUsage,
   planTierLabel,
@@ -296,6 +297,37 @@ Deno.test("设备授权生成 PKCE S256 登录 URL,poll 处理 pending、缺 tok
   assertEquals(data.refresh_token_expires_at_ms, refreshExpirySeconds * 1000);
 });
 
+// Import
+
+Deno.test("批量导出格式导入账号,坏文件与坏条目只告警", async () => {
+  const imported = await credentialImport.parse([
+    {
+      name: "qoder.json",
+      content: JSON.stringify({
+        accounts: [account(), account({ security_oauth_token: "" }), 42],
+      }),
+    },
+    { name: "broken.json", content: "{not json" },
+  ], context({}));
+
+  assertEquals(imported.resources, [{
+    key: "qoder:user-1",
+    privateData: account(),
+  }]);
+  assertEquals(imported.warnings, [
+    "qoder.json: account 2 is invalid: Qoder account resource is missing its access token",
+    "qoder.json: account 3 is not an object",
+    "broken.json: not valid JSON",
+  ]);
+
+  const failure = await credentialImport.parse(
+    [{ name: "empty.json", content: "{}" }],
+    context({}),
+  ).then(() => null, (cause: unknown) => cause);
+  assert(failure instanceof Error);
+  assertEquals(failure.message, "empty.json: missing accounts array");
+});
+
 // Resources
 
 Deno.test("latestAccountData 在同资源换凭证或账号时丢弃旧缓存", () => {
@@ -409,6 +441,108 @@ Deno.test("refreshAccount 未临期不轮换令牌,仍刷新用户信息与额�
   assertEquals(data.refresh_token, "refresh-old");
 });
 
+Deno.test("本地 refresh 过期时间不得阻止服务端刷新,成功则保持账户有效", async () => {
+  const now = Date.now();
+  const calls: string[] = [];
+  const patch = await refreshAccount(
+    qoderSnapshot(
+      account({
+        access_expires_at_ms: now - 8 * 60 * 60 * 1000,
+        refresh_token_expires_at_ms: now - 1,
+      }),
+      "qoder-local-refresh-expiry-not-authoritative",
+    ),
+    context({
+      fetch: (url, init) => {
+        calls.push(url);
+        assertEquals(url, "https://openapi.qoder.sh/api/v1/deviceToken/refresh");
+        assertEquals(JSON.parse(init?.body ?? "{}"), {
+          refresh_token: "refresh-old",
+          machine_id: "11111111-1111-4111-8111-111111111111",
+        });
+        return response({
+          deviceToken: "access-new",
+          refreshToken: "refresh-new",
+          expires_in: 86_400_000,
+          refresh_expires_at: new Date(now + 172_800_000).toISOString(),
+        });
+      },
+    }),
+  );
+
+  // 一次性轮换的凭证必须先交给宿主持久化,不能等待 auxiliary 请求。
+  assertEquals(calls, ["https://openapi.qoder.sh/api/v1/deviceToken/refresh"]);
+  assertEquals(patch.state, { status: "ready" });
+  const data = patch.privateData as Record<string, JsonValue>;
+  assertEquals(data.security_oauth_token, "access-new");
+  assertEquals(data.refresh_token, "refresh-new");
+  assertEquals(data.refresh_token_expires_at_ms, now + 172_800_000);
+});
+
+Deno.test("后台 access token 被拒时先刷新恢复,不直接要求重新登录", async () => {
+  const calls: string[] = [];
+  const patch = await refreshAccount(
+    qoderSnapshot(
+      account({ access_expires_at_ms: Date.now() + 30 * 60 * 1000 }),
+      "qoder-background-401-refresh",
+    ),
+    context({
+      fetch: (url) => {
+        calls.push(url);
+        if (url.endsWith("/userinfo")) return response("stale access token", 401);
+        assertEquals(url, "https://openapi.qoder.sh/api/v1/deviceToken/refresh");
+        return response({
+          device_token: "access-new",
+          refresh_token: "refresh-new",
+          expires_in: 86_400_000,
+        });
+      },
+    }),
+  );
+
+  assertEquals(calls, [
+    "https://openapi.qoder.sh/api/v1/userinfo",
+    "https://openapi.qoder.sh/api/v1/deviceToken/refresh",
+  ]);
+  assertEquals(patch.state, { status: "ready" });
+  const data = patch.privateData as Record<string, JsonValue>;
+  assertEquals(data.security_oauth_token, "access-new");
+  assertEquals(data.refresh_token, "refresh-new");
+});
+
+Deno.test("后台收到离线会话拒绝时明确标记失效,不作为暂态网络错误抛出", async () => {
+  const patch = await refreshAccount(
+    qoderSnapshot(
+      account({ access_expires_at_ms: Date.now() - 1 }),
+      "qoder-refresh-offline-session",
+    ),
+    context({
+      fetch: () => response({ code: 12153, message: "Offline user session not found" }, 403),
+    }),
+  );
+  assertEquals(patch.state, {
+    status: "invalid",
+    message: "Qoder authorization expired; sign in again",
+  });
+});
+
+Deno.test("无明确凭证错误 bodyless 403 是暂态失败,不标记账户失效", async () => {
+  let caught: unknown = null;
+  try {
+    await refreshAccount(
+      qoderSnapshot(
+        account({ access_expires_at_ms: Date.now() - 1 }),
+        "qoder-refresh-bodyless-403",
+      ),
+      context({ fetch: () => response("", 403) }),
+    );
+  } catch (error) {
+    caught = error;
+  }
+  assert(caught instanceof Error);
+  assert(caught.message.includes("HTTP 403"));
+});
+
 Deno.test("readTokenBundle 按 30 天阈值区分相对过期时间的秒与毫秒", () => {
   const now = Date.now();
   const seconds = readTokenBundle({
@@ -426,6 +560,20 @@ Deno.test("readTokenBundle 按 30 天阈值区分相对过期时间的秒与毫�
   }, now);
   assertEquals(millis?.accessExpiresAtMs, now + 86_400_000);
   assertEquals(millis?.refreshExpiresAtMs, now + 172_800_000);
+
+  const camelCase = readTokenBundle({
+    accessToken: "c",
+    refreshToken: "r",
+    expiresIn: 3_600,
+    refreshExpiresAt: "2030-01-01T00:00:00Z",
+  }, now);
+  assertEquals(camelCase?.accessToken, "c");
+  assertEquals(camelCase?.refreshToken, "r");
+  assertEquals(camelCase?.accessExpiresAtMs, now + 3_600_000);
+  assertEquals(
+    camelCase?.refreshExpiresAtMs,
+    Date.parse("2030-01-01T00:00:00Z"),
+  );
 });
 
 Deno.test("资源刷新归一滴令牌、轮换、缓存资料与积分额度,并映射耗尽/拒绝状态", async () => {
@@ -444,74 +592,75 @@ Deno.test("资源刷新归一滴令牌、轮换、缓存资料与积分额度,�
   assertEquals(readTokenBundle({ user_id: "user-1" }), null);
 
   let call = 0;
-  const patch = await refreshAccount(
-    qoderSnapshot(
-      account({ access_expires_at_ms: Date.now() + 5 * 60 * 1000 }),
-      "qoder-refresh",
-    ),
-    context({
-      fetch: (url, init) => {
-        call += 1;
-        assertEquals(
-          init?.headers?.authorization,
-          call === 1 ? undefined : "Bearer access-new",
-        );
-        if (call === 1) {
-          assertEquals(
-            url,
-            "https://openapi.qoder.sh/api/v1/deviceToken/refresh",
-          );
-          return response({
-            device_token: "access-new",
-            refresh_token: "refresh-new",
-            expires_in: 600,
-            refresh_token_expires_in: 3_600,
-          });
-        }
-        if (call === 2) {
-          assertEquals(url, "https://openapi.qoder.sh/api/v1/userinfo");
-          return response({
-            id: "user-1",
-            name: "Ada",
-            email: "ada@example.com",
-            organization_id: "org-1",
-            organization_name: "Example Org",
-          });
-        }
-        if (call === 3) {
-          assertEquals(url, "https://openapi.qoder.sh/api/v3/user/status");
-          return response({
-            userType: "teams",
-            plan: "PLAN_TIER_TEAM",
-            userTag: "Teams",
-            isQuotaExceeded: false,
-            quota: 0,
-            nextResetAt: 1_792_753_794_979,
-          });
-        }
-        assertEquals(url, "https://openapi.qoder.sh/api/v2/quota/usage");
-        return response({
-          usageType: "credits",
-          totalUsagePercentage: 0.25,
-          isQuotaExceeded: false,
-          expiresAt: 1_792_753_794_979,
-          userQuota: {
-            total: 3_000,
-            used: 7.5,
-            remaining: 2_992.5,
-            percentage: 0.25,
-            unit: "credits",
-          },
-          orgResourcePackage: {
-            used: 170,
-            remaining: 236_987,
-            unit: "credits",
-            cap: -1,
-            available: true,
-          },
-        });
+  const resource = qoderSnapshot(
+    account({ access_expires_at_ms: Date.now() + 5 * 60 * 1000 }),
+    "qoder-refresh",
+  );
+  const fetch = (url: string, init?: NetworkRequestInit): NetworkResponse => {
+    call += 1;
+    assertEquals(
+      init?.headers?.authorization,
+      call === 1 ? undefined : "Bearer access-new",
+    );
+    if (call === 1) {
+      assertEquals(url, "https://openapi.qoder.sh/api/v1/deviceToken/refresh");
+      return response({
+        device_token: "access-new",
+        refresh_token: "refresh-new",
+        expires_in: 3_600,
+        refresh_token_expires_in: 3_600,
+      });
+    }
+    if (call === 2) {
+      assertEquals(url, "https://openapi.qoder.sh/api/v1/userinfo");
+      return response({
+        id: "user-1",
+        name: "Ada",
+        email: "ada@example.com",
+        organization_id: "org-1",
+        organization_name: "Example Org",
+      });
+    }
+    if (call === 3) {
+      assertEquals(url, "https://openapi.qoder.sh/api/v3/user/status");
+      return response({
+        userType: "teams",
+        plan: "PLAN_TIER_TEAM",
+        userTag: "Teams",
+        isQuotaExceeded: false,
+        quota: 0,
+        nextResetAt: 1_792_753_794_979,
+      });
+    }
+    assertEquals(url, "https://openapi.qoder.sh/api/v2/quota/usage");
+    return response({
+      usageType: "credits",
+      totalUsagePercentage: 0.25,
+      isQuotaExceeded: false,
+      expiresAt: 1_792_753_794_979,
+      userQuota: {
+        total: 3_000,
+        used: 7.5,
+        remaining: 2_992.5,
+        percentage: 0.25,
+        unit: "credits",
       },
-    }),
+      orgResourcePackage: {
+        used: 170,
+        remaining: 236_987,
+        unit: "credits",
+        cap: -1,
+        available: true,
+      },
+    });
+  };
+  const rotated = await refreshAccount(resource, context({ fetch }));
+  assertEquals(rotated.state, { status: "ready" });
+  assertEquals(call, 1);
+
+  const patch = await refreshAccount(
+    { ...resource, privateData: rotated.privateData! },
+    context({ fetch }),
   );
 
   const data = accountData({
@@ -1186,44 +1335,77 @@ Deno.test("fast 模式打开 highspeed 开关,request identity 按会话稳定",
 // Stream
 
 Deno.test("Qoder tool argument deltas preserve repeated fragments", async () => {
-  const fragments = ['{"text":"', 'a', 'a', '"}'];
+  const fragments = ['{"text":"', "a", "a", '"}'];
   const events = await collect(invokeInput(), [
-    ...fragments.map((arguments_, index) => chunk({ tool_calls: [{
-      index: 0,
-      ...(index === 0 ? { id: "call-repeat", function: { name: "echo", arguments: arguments_ } }
-        : { function: { arguments: arguments_ } }),
-    }] })),
+    ...fragments.map((arguments_, index) =>
+      chunk({
+        tool_calls: [{
+          index: 0,
+          ...(index === 0
+            ? { id: "call-repeat", function: { name: "echo", arguments: arguments_ } }
+            : { function: { arguments: arguments_ } }),
+        }],
+      })
+    ),
     envelope("[DONE]"),
   ]);
-  assertEquals(events.filter((event) => event.type === "tool-call-arguments-delta")
-    .map((event) => event.delta), fragments);
+  assertEquals(
+    events.filter((event) => event.type === "tool-call-arguments-delta")
+      .map((event) => event.delta),
+    fragments,
+  );
 });
 
 Deno.test("Qoder tool message snapshots reconcile repeated and growing arguments", async () => {
   const events = await collect(invokeInput(), [
-    chunk({ tool_calls: [{ index: 0, id: "call-snapshot", function: { name: "echo", arguments: '{"text":"' } }] }),
-    ...['{"text":"', '{"text":"aa"}', '{"text":"aa"}'].map((arguments_) => envelope({
-      choices: [{ message: { tool_calls: [{ index: 0, id: "call-snapshot",
-        function: { name: "echo", arguments: arguments_ } }] } }],
-    })),
+    chunk({
+      tool_calls: [{
+        index: 0,
+        id: "call-snapshot",
+        function: { name: "echo", arguments: '{"text":"' },
+      }],
+    }),
+    ...['{"text":"', '{"text":"aa"}', '{"text":"aa"}'].map((arguments_) =>
+      envelope({
+        choices: [{
+          message: {
+            tool_calls: [{
+              index: 0,
+              id: "call-snapshot",
+              function: { name: "echo", arguments: arguments_ },
+            }],
+          },
+        }],
+      })
+    ),
     envelope("[DONE]"),
   ]);
-  assertEquals(events.filter((event) => event.type === "tool-call-arguments-delta")
-    .map((event) => event.delta), ['{"text":"', 'aa"}']);
+  assertEquals(
+    events.filter((event) => event.type === "tool-call-arguments-delta")
+      .map((event) => event.delta),
+    ['{"text":"', 'aa"}'],
+  );
 });
 
 for (const field of ["content", "reasoning_content"]) {
   Deno.test(`Qoder repeated ${field} snapshots emit only new suffixes`, async () => {
     const events = await collect(invokeInput(), [
-      ...["hello", "hello", "hello!"].map((text) => envelope({
-        choices: [{ message: { [field]: text } }],
-      })),
+      ...["hello", "hello", "hello!"].map((text) =>
+        envelope({
+          choices: [{ message: { [field]: text } }],
+        })
+      ),
       envelope("[DONE]"),
     ]);
     const type = field === "content" ? "text-delta" : "thinking-delta";
-    assertEquals(events.flatMap((event) =>
-      (event.type === "text-delta" || event.type === "thinking-delta") && event.type === type
-        ? [event.text] : []), ["hello", "!"]);
+    assertEquals(
+      events.flatMap((event) =>
+        (event.type === "text-delta" || event.type === "thinking-delta") && event.type === type
+          ? [event.text]
+          : []
+      ),
+      ["hello", "!"],
+    );
   });
 }
 
@@ -1368,6 +1550,47 @@ function invokeProvider(
   return { result, events, fetches, streams };
 }
 
+Deno.test("Qoder 首字超时只失败当前请求,不轮换令牌或永久失效账号", async () => {
+  const attempt = invokeProvider(
+    qoderSnapshot(account(), "qoder-provider-first-token-timeout"),
+    {
+      stream: () => [
+        envelope({ code: "UPSTREAM_TIMEOUT", message: "first token timeout" }),
+      ],
+    },
+  );
+
+  const result = await attempt.result;
+  assertEquals(result.status, "request-error");
+  assert("message" in result && result.message.includes("first token timeout"));
+  assert(!("patch" in result && result.patch !== undefined));
+  assertEquals(attempt.fetches, []);
+  assertEquals(attempt.streams.length, 1);
+});
+
+Deno.test("Qoder 离线会话是认证失效,不能当作普通请求错误", async () => {
+  const attempt = invokeProvider(
+    qoderSnapshot(
+      account({ refresh_token: null }),
+      "qoder-provider-offline-session",
+    ),
+    {
+      stream: () => [
+        envelope({ code: 12153, message: "Offline user session not found" }),
+      ],
+    },
+  );
+
+  const result = await attempt.result;
+  assertEquals(result.status, "resource-error");
+  assert("patch" in result && result.patch !== undefined);
+  assertEquals(result.patch.state, {
+    status: "invalid",
+    message: "Qoder authorization expired; sign in again",
+  });
+  assertEquals(attempt.fetches, []);
+});
+
 Deno.test("provider 在同 resourceId 换号后使用新凭证签名", async () => {
   const id = "qoder-provider-account-replacement";
   const users: string[] = [];
@@ -1390,12 +1613,15 @@ Deno.test("provider 在同 resourceId 换号后使用新凭证签名", async () 
     harness.context,
   );
   const second = await qoderProvider.invoke(
-    invokeInput(qoderSnapshot(account({
-      security_oauth_token: "access-new",
-      refresh_token: "refresh-new",
-      user_id: "user-2",
-      machine_id: "",
-    }), id)),
+    invokeInput(qoderSnapshot(
+      account({
+        security_oauth_token: "access-new",
+        refresh_token: "refresh-new",
+        user_id: "user-2",
+        machine_id: "",
+      }),
+      id,
+    )),
     { emit: () => {} },
     harness.context,
   );
@@ -1528,7 +1754,7 @@ Deno.test("provider access-only 在预刷新窗口内仍调用,仅真实拒绝�
   assertEquals(ordinary.streams.length, 1);
 });
 
-Deno.test("provider 完成一轮、401 后刷新重试,并映射额度/缺失账号", async () => {
+Deno.test("provider 完成一轮并映射额度/缺失账号", async () => {
   const completed = invokeProvider(
     qoderSnapshot(account(), "qoder-provider-ok"),
     {
@@ -1537,30 +1763,6 @@ Deno.test("provider 完成一轮、401 后刷新重试,并映射额度/缺失账
   );
   assertEquals(await completed.result, { status: "completed" });
   assert(completed.events.some((event) => event.type === "text-delta"));
-
-  const retried = invokeProvider(
-    qoderSnapshot(account(), "qoder-provider-retry"),
-    {
-      fetch: () => response({ device_token: "access-new", refresh_token: "refresh-new" }),
-      stream: (_url, call) =>
-        call === 1
-          ? [envelope({ code: "105", message: "Login expired" })]
-          : [chunk({ content: "pong" }), envelope("[DONE]")],
-    },
-  );
-  const retriedOutcome = await retried.result;
-  assertEquals(retriedOutcome.status, "completed");
-  assertEquals(retried.fetches, [
-    "https://openapi.qoder.sh/api/v1/deviceToken/refresh",
-  ]);
-  assertEquals(retried.streams.length, 2);
-  assert(
-    retried.streams.every((url) => url.startsWith("https://api1.qoder.sh/algo/")),
-  );
-  assert(
-    "patch" in retriedOutcome &&
-      retriedOutcome.patch?.privateData !== undefined,
-  );
 
   const { result: throttled } = invokeProvider(
     qoderSnapshot(account(), "qoder-provider-quota"),
@@ -1647,6 +1849,13 @@ Deno.test("Qoder 流内与 HTTP 认证失败只刷新一次,每次模型重试�
       headers: {},
       lines: sse([envelope({ code: "105", message: "Login expired" })]),
     })],
+    ["mid-stream offline session", () => ({
+      status: 200,
+      headers: {},
+      lines: sse([
+        envelope({ code: 12153, message: "Offline user session not found" }),
+      ]),
+    })],
     ["HTTP 401", () => ({
       status: 401,
       headers: {},
@@ -1697,6 +1906,12 @@ Deno.test("Qoder 流内与 HTTP 认证失败只刷新一次,每次模型重试�
       "stream",
     ]);
     const [first, refresh, second] = harness.calls;
+    assert(first.url.startsWith("https://api1.qoder.sh/algo/"));
+    assert(second.url.startsWith("https://api1.qoder.sh/algo/"));
+    const credentials = "patch" in result ? result.patch?.privateData : undefined;
+    assert(credentials && typeof credentials === "object" && !Array.isArray(credentials));
+    assertEquals(credentials.security_oauth_token, "access-new");
+    assertEquals(credentials.refresh_token, "refresh-new");
     assertEquals(first.init?.purpose, "model");
     assert(
       refresh.init?.purpose === undefined,
@@ -1925,7 +2140,11 @@ Deno.test({
 
       const invalidCases = [
         ["protected", { stream: false }, "cannot replace stream"],
-        ["over-limit", { parameters: { max_tokens: 32_001 } }, "exceeds the configured output limit"],
+        [
+          "over-limit",
+          { parameters: { max_tokens: 32_001 } },
+          "exceeds the configured output limit",
+        ],
         ["zero-limit", { parameters: { max_tokens: 0 } }, "must be a positive integer"],
         ["parameters-shape", { parameters: null }, "parameters must remain an object"],
         ["cache-key", { session_id: "other" }, "cannot replace session_id"],

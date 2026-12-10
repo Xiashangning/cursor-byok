@@ -8,10 +8,10 @@ import {
   writeSilentStart,
 } from "../../shared/native/appLifecycle";
 import { readDesktopSettings } from "../../shared/settings/desktopSettings";
+import row from "../../shared/ui/CardRow.module.scss";
 import { Switch } from "../../shared/ui/Switch";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
-import styles from "./AppLifecycleSettingsCard.module.scss";
 
 export function AppLifecycleSettingsCard() {
   const message = useMessage();
@@ -85,10 +85,8 @@ export function AppLifecycleSettingsCard() {
   };
 
   return <TitledCard title={t("启动")}>
-    <div className={styles.row}>
-      <div>
-        <strong>{t("开机启动")}</strong>
-      </div>
+    <div className={[row.row, row.auto].join(" ")}>
+      <strong>{t("开机启动")}</strong>
       <Switch
         checked={autostart}
         disabled={!native || loadingAutostart}
@@ -96,10 +94,10 @@ export function AppLifecycleSettingsCard() {
         onChange={(enabled) => void toggleAutostart(enabled)}
       />
     </div>
-    {autostart && <div className={styles.row}>
-      <div>
+    {autostart && <div className={[row.row, row.auto].join(" ")}>
+      <div className={row.details}>
         <strong>{t("静默启动")}</strong>
-        <small>{t("开机启动时不显示主窗口，仅保留系统托盘图标。")}</small>
+        <small className={row.hint}>{t("开机启动时不显示主窗口，仅保留系统托盘图标。")}</small>
       </div>
       <Switch
         checked={silentStart}
@@ -108,10 +106,10 @@ export function AppLifecycleSettingsCard() {
         onChange={(enabled) => void toggleSilentStart(enabled)}
       />
     </div>}
-    {dockVisibilitySetting && <div className={styles.row}>
-      <div>
+    {dockVisibilitySetting && <div className={[row.row, row.auto].join(" ")}>
+      <div className={row.details}>
         <strong>{t("在 Dock 栏显示")}</strong>
-        <small>{t("关闭后隐藏 Dock 栏图标，仍可通过菜单栏图标打开应用。")}</small>
+        <small className={row.hint}>{t("关闭后隐藏 Dock 栏图标，仍可通过菜单栏图标打开应用。")}</small>
       </div>
       <Switch
         checked={dockIconVisible}

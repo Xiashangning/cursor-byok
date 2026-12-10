@@ -23,7 +23,3 @@ protoc --proto_path=protocols/cursor \
   < server/src/tests/fixtures/protocol/cursor-3.27.22-agent-client-message.textproto \
   > server/src/tests/fixtures/protocol/cursor-3.27.22-agent-client-message.bin
 ```
-
-`support/cursor-protocol-extractor/scripts/verify_snapshot.sh` checks the file
-name, matching textproto source, documented SHA-256 and version pin; it does not
-re-encode the textproto.

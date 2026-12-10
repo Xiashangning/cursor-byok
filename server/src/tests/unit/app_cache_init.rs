@@ -7,8 +7,6 @@ use std::{
 
 use crate::{config, App, Config};
 
-use super::RUNTIME_DISCOVERY_FILE;
-
 const CHILD_CASE: &str = "BYOK_CACHE_INIT_CHILD";
 
 /// libtest exits 0 when `--exact` matches nothing, so a renamed or moved test
@@ -95,17 +93,15 @@ fn isolated_inner(name: &str, outside_database: bool, scenario: impl Future<Outp
     );
 }
 
-/// A database outside the instance root must fail before the lease, discovery
-/// cleanup, or database creation. The child process keeps HOME/data/DB in a
-/// temporary directory; the stale discovery file is the observable side effect.
+/// A database outside the instance root must fail before the lease or
+/// database creation. The child process keeps HOME/data/DB in a temporary
+/// directory.
 #[test]
 fn app_rejects_a_database_outside_the_instance_root_before_side_effects() {
     isolated_outside_database(
         "app_rejects_a_database_outside_the_instance_root_before_side_effects",
         async {
             let data_dir = config::managed_data_dir().unwrap();
-            let discovery = data_dir.join(RUNTIME_DISCOVERY_FILE);
-            std::fs::write(&discovery, r#"{"pid":1,"port":1,"started_at_ms":1}"#).unwrap();
 
             let config = Config::from_env().unwrap();
             let outside = config
@@ -121,10 +117,6 @@ fn app_rejects_a_database_outside_the_instance_root_before_side_effects() {
                 .expect("a database outside the instance root must be rejected")
                 .to_string();
             assert!(error.contains("direct child"), "{error}");
-            assert!(
-                discovery.is_file(),
-                "runtime discovery cleanup must not run before validation"
-            );
             assert!(!outside.exists(), "the database must not be created");
             assert!(
                 !outside.with_extension("db.lock").exists(),

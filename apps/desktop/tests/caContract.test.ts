@@ -49,6 +49,7 @@ async function load(name: string, snapshot: { cursorHarness: CursorHarnessStatus
       if (id === "./CursorRecovery") return { CursorRecovery: "CursorRecovery" };
       if (id === "../../shared/ui/Button") return { Button: "Button" };
       if (id === "../../shared/ui/ConfirmDialog") return { ConfirmDialog: "ConfirmDialog" };
+      if (id === "../../shared/ui/EmptyState") return { EmptyState: "EmptyState" };
       if (id.endsWith(".scss")) return new Proxy({}, { get: (_target, key) => String(key) });
       throw new Error(`unmocked module import in test harness: ${id}`);
     },

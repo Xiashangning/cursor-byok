@@ -1,10 +1,8 @@
 import type { EChartsCoreOption } from "echarts/core";
 import { useEffect, useMemo, useState } from "react";
 import { EChart } from "../charts/EChart";
+import { green, neutral } from "../charts/palette";
 import styles from "./CacheHitRateChart.module.scss";
-
-const valueColor = "#40c463";
-const trackColor = "rgba(139, 148, 158, 0.20)";
 
 export function CacheHitRateChart({ rate, animationKey = 0 }: { rate: number | null; animationKey?: number }) {
   const finiteRate = rate !== null && Number.isFinite(rate) ? rate : 0;
@@ -39,11 +37,11 @@ export function CacheHitRateChart({ rate, animationKey = 0 }: { rate: number | n
         show: true,
         roundCap: true,
         width: 11,
-        itemStyle: { color: displayedPercentage > 0 ? valueColor : "transparent" },
+        itemStyle: { color: displayedPercentage > 0 ? green : "transparent" },
       },
       axisLine: {
         roundCap: true,
-        lineStyle: { width: 11, color: [[1, trackColor]] },
+        lineStyle: { width: 11, color: [[1, neutral.empty]] },
       },
       axisTick: { show: false },
       splitLine: { show: false },

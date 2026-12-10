@@ -41,7 +41,6 @@ async function load(path: string, mocks: Record<string, any>, globals: Record<st
         "./AccessTokenSettingsCard": { AccessTokenSettingsCard: "AccessTokenSettingsCard" },
         "./AppApiSettingsCard": { AppApiSettingsCard: "AppApiSettingsCard" },
         "./ProxySettingsCard": { ProxySettingsCard: "ProxySettingsCard" },
-        "./TabSettingsCard": { TabSettingsCard: "TabSettingsCard" },
         "../../shared/ui/Button": { Button: "Button" },
         "../../shared/ui/FormControls": { FormField: "FormField", TextInput: "TextInput" },
         "../../shared/ui/TitledCard": { TitledCard: "TitledCard" },
@@ -60,17 +59,17 @@ async function load(path: string, mocks: Record<string, any>, globals: Record<st
   return module.exports;
 }
 
-async function fixture(initial: { service_port_fixed?: boolean; service_port?: number; proxy_port?: number } = {}, runtimePort = "") {
+async function fixture(initial: { service_port_fixed?: boolean; service_port?: number; proxy_port?: number } = {}, runtimePort = "", panel = false) {
+  let open = false;
+  let tab = { mode: "custom", address: "https://initial.tab.example" };
+  const writes: unknown[] = [];
   let ports = { proxy_port: 41001, service_port: 41002, ...initial };
   let proxy = { mode: "default", address: "", auth_enabled: false, username: "", has_password: false };
-  let tab = { mode: "direct", address: "" };
   let failure = false;
   let release: (() => void) | undefined;
   let gate: Promise<void> | undefined;
-  let proxyReadGate: Promise<void> | undefined;
-  let tabReadGate: Promise<void> | undefined;
-  let releaseProxyRead: (() => void) | undefined;
-  let releaseTabRead: (() => void) | undefined;
+  let settingsReadGate: Promise<void> | undefined;
+  let releaseSettingsRead: (() => void) | undefined;
   const requests: { method: string; body: Record<string, number> }[] = [];
   const messages: string[] = [];
   // Every fake request is tracked, so `flush()` waits for real work instead of
@@ -79,9 +78,20 @@ async function fixture(initial: { service_port_fixed?: boolean; service_port?: n
   const globals = {
     fetch: (url: string, init: RequestInit) => {
       const call = (async () => {
+        if (url === "/__byok-api__/api/settings/tab") {
+          if (init.method === "PUT") {
+            tab = JSON.parse(String(init.body));
+            writes.push(tab);
+          }
+          const snapshot = { ...tab };
+          if (init.method !== "PUT" && settingsReadGate) await settingsReadGate;
+          return { ok: true, status: 200, json: async () => snapshot };
+        }
         if (url === "/__byok-api__/api/settings/proxy") {
           if (init.method === "PUT") {
-            const { password, ...input } = JSON.parse(String(init.body));
+            const body = JSON.parse(String(init.body));
+            writes.push(body);
+            const { password, ...input } = body;
             proxy = {
               ...proxy,
               ...input,
@@ -89,16 +99,8 @@ async function fixture(initial: { service_port_fixed?: boolean; service_port?: n
             };
             return { ok: true, status: 200, json: async () => ({ ...proxy }) };
           }
-          if (proxyReadGate) await proxyReadGate;
+          if (settingsReadGate) await settingsReadGate;
           return { ok: true, status: 200, json: async () => ({ ...proxy }) };
-        }
-        if (url === "/__byok-api__/api/settings/tab") {
-          if (init.method === "PUT") {
-            tab = JSON.parse(String(init.body));
-            return { ok: true, status: 200, json: async () => ({ ...tab }) };
-          }
-          if (tabReadGate) await tabReadGate;
-          return { ok: true, status: 200, json: async () => ({ ...tab }) };
         }
         assert.equal(url, "/__byok-api__/api/settings/ports");
         const body = JSON.parse(String(init.body));
@@ -162,6 +164,16 @@ async function fixture(initial: { service_port_fixed?: boolean; service_port?: n
     window: { location: { protocol: "http:", hostname: "127.0.0.1", port: runtimePort } },
   });
   component = NetworkSettings;
+  if (panel) {
+    const { CursorSettingsPanel } = await load("features/models/CursorSettingsPanel.tsx", {
+      react: hooks, "../../shared/api": apiModule,
+      "../../shared/ui/message": { useMessage: () => (text: string) => messages.push(text) },
+      "../../shared/ui/Modal": { Modal: "Modal" },
+      "./CursorTabSettingsCard": { CursorTabSettingsCard: "CursorTabSettingsCard" },
+      "./CursorCleanupCard": { CursorCleanupCard: "CursorCleanupCard" },
+    });
+    component = () => CursorSettingsPanel({ open, onClose() {} });
+  }
   function render() {
     cursor = 0;
     tree = component();
@@ -206,7 +218,7 @@ async function fixture(initial: { service_port_fixed?: boolean; service_port?: n
     assert.ok(result, "missing AppApiSettingsCard");
     return result.props.servicePort;
   }
-  function settingsCard(type: "ProxySettingsCard" | "TabSettingsCard") {
+  function settingsCard(type: "ProxySettingsCard" | "CursorTabSettingsCard") {
     const result = find(tree, (node) => node.type === type);
     assert.ok(result, `missing ${type}`);
     return result;
@@ -225,26 +237,25 @@ async function fixture(initial: { service_port_fixed?: boolean; service_port?: n
   }
   render();
   return {
-    requests, messages, appStore, render, input, button, flush, appApiServicePort, settingsCard, hide,
+    requests, messages, appStore, render, find, input, button, flush, appApiServicePort, settingsCard, hide,
     edit() { button("编辑").props.onClick(); render(); },
     change(field: "proxy_port" | "service_port", value: string) { input(field).props.onChange({ target: { value } }); render(); },
     async save() { button("保存").props.onClick(); await flush(); },
     async external(patch: Record<string, number>) { await appStore.updatePorts(patch); requests.length = 0; render(); },
     remote(patch: Record<string, number>) { ports = { ...ports, ...patch }; },
+    writes,
+    setOpen(value: boolean) { open = value; render(); },
+    remoteTab(address: string) { tab = { mode: "custom", address }; },
     remoteProxy(patch: Record<string, unknown>) { proxy = { ...proxy, ...patch }; },
-    remoteTab(patch: Record<string, unknown>) { tab = { ...tab, ...patch }; },
     fail(value: boolean) { failure = value; },
     pause() { gate = new Promise<void>((resolve) => { release = resolve; }); },
     resume() { release?.(); gate = undefined; },
     pauseSettingsReads() {
-      proxyReadGate = new Promise<void>((resolve) => { releaseProxyRead = resolve; });
-      tabReadGate = new Promise<void>((resolve) => { releaseTabRead = resolve; });
+      settingsReadGate = new Promise<void>((resolve) => { releaseSettingsRead = resolve; });
     },
     resumeSettingsReads() {
-      releaseProxyRead?.();
-      releaseTabRead?.();
-      proxyReadGate = undefined;
-      tabReadGate = undefined;
+      releaseSettingsRead?.();
+      settingsReadGate = undefined;
     },
   };
 }
@@ -361,87 +372,88 @@ test("saved zero service port uses the running window port for the app API addre
   assert.equal(f.appApiServicePort(), 43210);
 });
 
-test("activation reads preserve dirty proxy and TAB drafts while refreshing saved snapshots", async () => {
+test("proxy reactivation preserves dirty credentials; cancel, save and clean reload clear plaintext", async () => {
   const f = await fixture();
+  const proxy = () => f.settingsCard("ProxySettingsCard").props;
   await f.flush();
-  const proxy = () => f.settingsCard("ProxySettingsCard");
-  const tab = () => f.settingsCard("TabSettingsCard");
+  const remote = { mode: "custom", address: "http://server.proxy:8080", auth_enabled: true, username: "server-user" };
+  const draft = { ...remote, address: "http://draft.proxy:7890", username: "draft-user", password: "draft-secret" };
+  proxy().onEdit(); f.render();
+  proxy().onDraftChange(draft); f.render();
+  f.pauseSettingsReads(); f.hide(); f.render();
+  f.remoteProxy({ ...remote, has_password: true });
+  f.resumeSettingsReads(); await f.flush();
+  assert.deepEqual({ ...proxy().draft }, draft);
+  assert.deepEqual({ ...proxy().settings }, { ...remote, has_password: true });
+  proxy().onCancel(); f.render();
+  assert.equal(proxy().editing, false);
+  assert.deepEqual({ ...proxy().draft }, { ...remote, password: "" });
+  assert.deepEqual(f.writes, []);
 
-  proxy().props.onEdit();
-  tab().props.onEdit();
-  f.render();
-  proxy().props.onDraftChange({
-    mode: "custom", address: "http://draft.proxy:7890", auth_enabled: true,
-    username: "draft-user", password: "draft-secret",
-  });
-  tab().props.onDraftChange({ mode: "custom", address: "https://draft.tab.example" });
-  f.render();
-
-  // Reveal starts new GETs while retaining the edit state. Hold those reads so
-  // the server snapshots arrive only after the unsaved drafts exist.
-  f.pauseSettingsReads();
-  f.hide();
-  f.render();
-  f.remoteProxy({
-    mode: "custom", address: "http://server.proxy:8080", auth_enabled: true,
-    username: "server-user", has_password: true,
-  });
-  f.remoteTab({ mode: "custom", address: "https://server.tab.example" });
-  f.resumeSettingsReads();
-  await f.flush();
-
-  assert.equal(proxy().props.draft.address, "http://draft.proxy:7890");
-  assert.equal(proxy().props.draft.username, "draft-user");
-  assert.equal(proxy().props.draft.password, "draft-secret", "the late GET must not clear the password");
-  assert.equal(proxy().props.settings.address, "http://server.proxy:8080");
-  assert.equal(proxy().props.settings.username, "server-user");
-  assert.equal(tab().props.draft.address, "https://draft.tab.example");
-  assert.equal(tab().props.settings.address, "https://server.tab.example");
-
-  proxy().props.onCancel();
-  tab().props.onCancel();
-  f.render();
-  assert.equal(proxy().props.draft.address, "http://server.proxy:8080");
-  assert.equal(proxy().props.draft.username, "server-user");
-  assert.equal(proxy().props.draft.password, "");
-  assert.equal(tab().props.draft.address, "https://server.tab.example");
+  proxy().onEdit(); f.render();
+  proxy().onDraftChange(draft); f.render();
+  proxy().onSave(); await f.flush();
+  assert.deepEqual(f.writes, [draft]);
+  const saved = { ...remote, address: draft.address, username: draft.username };
+  assert.equal(proxy().editing, false);
+  assert.deepEqual({ ...proxy().settings }, { ...saved, has_password: true });
+  assert.deepEqual({ ...proxy().draft }, { ...saved, password: "" });
+  f.remoteProxy(remote); f.hide(); f.render(); await f.flush();
+  assert.deepEqual({ ...proxy().draft }, { ...remote, password: "" });
 });
 
-test("initial, saved, and later clean activation values refresh proxy and TAB drafts", async () => {
-  const f = await fixture();
-  await f.flush();
-  const proxy = () => f.settingsCard("ProxySettingsCard");
-  const tab = () => f.settingsCard("TabSettingsCard");
-  assert.equal(proxy().props.draft.mode, "default");
-  assert.equal(tab().props.draft.mode, "direct");
+test("TAB reopen preserves dirty input, cancel restores latest GET, save sends trimmed PUT", async () => {
+  const f = await fixture({}, "", true);
+  const tab = () => f.settingsCard("CursorTabSettingsCard").props;
+  const initial = { mode: "custom", address: "https://initial.tab.example" };
+  const draft = { mode: "custom", address: " https://edited.tab.example " };
+  const latest = { mode: "custom", address: "https://latest.tab.example" };
+  f.setOpen(true); await f.flush();
+  assert.deepEqual({ ...tab().draft }, initial);
+  tab().onEdit(); f.render();
+  tab().onDraftChange(draft); f.render();
+  f.setOpen(false); f.remoteTab(latest.address); f.pauseSettingsReads(); f.setOpen(true);
+  f.resumeSettingsReads(); await f.flush();
+  assert.deepEqual({ ...tab().draft }, draft);
+  assert.deepEqual({ ...tab().settings }, latest);
+  tab().onCancel(); f.render();
+  assert.equal(tab().editing, false);
+  assert.deepEqual({ ...tab().draft }, latest);
+  assert.deepEqual(f.writes, []);
 
-  proxy().props.onEdit();
-  tab().props.onEdit();
-  f.render();
-  proxy().props.onDraftChange({
-    mode: "custom", address: "http://saved.proxy:7890", auth_enabled: true,
-    username: "saved-user", password: "saved-secret",
+  tab().onEdit(); f.render();
+  tab().onDraftChange(draft); f.render();
+  tab().onSave(); await f.flush();
+  const saved = { mode: "custom", address: "https://edited.tab.example" };
+  assert.deepEqual(f.writes, [saved]);
+  assert.equal(tab().editing, false);
+  assert.deepEqual({ ...tab().draft }, saved);
+  f.remoteTab(initial.address); f.setOpen(false); f.setOpen(true); await f.flush();
+  assert.deepEqual({ ...tab().draft }, initial);
+});
+
+test("a TAB GET delivered after a successful PUT cannot replace saved settings or draft", async () => {
+  const f = await fixture({}, "", true);
+  const tab = () => f.settingsCard("CursorTabSettingsCard").props;
+  const { CursorTabSettingsCard } = await load("features/models/CursorTabSettingsCard.tsx", {
+    "../../shared/ui/Select": { Select: "Select" },
   });
-  tab().props.onDraftChange({ mode: "custom", address: " https://saved.tab.example " });
+  f.setOpen(true); await f.flush();
+  assert.equal(tab().settings.address, "https://initial.tab.example");
+  f.setOpen(false); f.pauseSettingsReads(); f.setOpen(true);
+  const edit = CursorTabSettingsCard(tab()).props.action;
+  assert.equal(edit.props.children, "编辑");
+  assert.equal(edit.props.disabled, false);
+  const saved = { mode: "custom", address: "https://saved.tab.example" };
+  edit.props.onClick(); f.render();
+  tab().onDraftChange(saved); f.render();
+  tab().onSave();
+  await new Promise<void>((resolve) => setImmediate(resolve));
   f.render();
-  proxy().props.onSave();
-  tab().props.onSave();
-  await f.flush();
-
-  assert.equal(proxy().props.editing, false);
-  assert.equal(proxy().props.draft.address, "http://saved.proxy:7890");
-  assert.equal(proxy().props.draft.password, "");
-  assert.equal(proxy().props.settings.has_password, true);
-  assert.equal(tab().props.editing, false);
-  assert.equal(tab().props.draft.address, "https://saved.tab.example");
-
-  f.remoteProxy({ address: "http://next.proxy:8080", username: "next-user" });
-  f.remoteTab({ address: "https://next.tab.example" });
-  f.hide();
-  f.render();
-  await f.flush();
-  assert.equal(proxy().props.draft.address, "http://next.proxy:8080");
-  assert.equal(proxy().props.draft.username, "next-user");
-  assert.equal(proxy().props.draft.password, "");
-  assert.equal(tab().props.draft.address, "https://next.tab.example");
+  assert.equal(tab().editing, false);
+  assert.deepEqual({ ...tab().settings }, saved);
+  f.resumeSettingsReads(); await f.flush();
+  assert.ok(f.find(CursorTabSettingsCard(tab()), node => node.type === "span" && node.props.children === saved.address), "read mode displays the saved address");
+  assert.deepEqual({ ...tab().settings }, saved);
+  assert.deepEqual({ ...tab().draft }, saved);
 });

@@ -9,6 +9,7 @@ import * as shellCompletionPatch from "./patches/shell_completion.mjs";
 import * as debugModePatch from "./patches/debug_mode.mjs";
 import * as subagentsPatch from "./patches/subagents.mjs";
 import * as noCursorGuidePatch from "./patches/no_cursor_guide.mjs";
+import * as walAutocheckpointPatch from "./patches/wal_autocheckpoint.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APPS = {
@@ -31,6 +32,7 @@ const SOURCE_PATCHES = [
   { path: "patches/shell_completion.mjs", module: shellCompletionPatch },
   { path: "patches/debug_mode.mjs", module: debugModePatch },
   { path: "patches/no_cursor_guide.mjs", module: noCursorGuidePatch },
+  { path: "patches/wal_autocheckpoint.mjs", module: walAutocheckpointPatch },
 ];
 
 const APP_LAYOUTS = [

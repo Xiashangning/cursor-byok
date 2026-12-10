@@ -37,7 +37,7 @@ export function draftInput(draft: CursorModelDraft, requireApiKey: boolean): Mod
     anthropic_extra_params: parseObject(draft.anthropicExtraParamsText, t("Anthropic 额外参数")),
   };
   if (!model.display_name) throw new Error(t("显示名称不能为空"));
-  if (!model.base_url || (requireApiKey && !model.api_key) || !model.tooltip_data || !model.model_id) throw new Error(t("服务器地址或完整请求 URL、API Key、模型名称和备注不能为空"));
+  if (!model.base_url || (requireApiKey && !model.api_key) || !model.model_id) throw new Error(t("服务器地址或完整请求 URL、API Key 和模型名称不能为空"));
   validateOutputTokens(model);
   // 空 effort/context 轴合法（服务端存 [] + NULL）；非空 context 选项必须解析为正数 token。
   if (model.context_options.some((value) => !parseTokenCount(value))) throw new Error(t("Context 选项必须是逗号分隔的 token 数，例如 200k, 1m"));

@@ -49,7 +49,9 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
         "../../shell/layout/PageContent": { PageContent: "PageContent" },
         "../../shell/PageActions": { PageActions: "PageActions" },
         "../../shared/ui/ActionMenu": { ActionMenu: "ActionMenu" },
+        "../../shared/ui/Badge": { Badge: "Badge", StateBadge: "StateBadge" },
         "../../shared/ui/Button": { Button: "Button" },
+        "../../shared/ui/EmptyState": { EmptyState: "EmptyState" },
         "../../shared/ui/Card": { Card: "Card" },
         "../../shared/ui/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
         "../../shared/ui/FormControls": { FormField: "FormField", TextInput: "TextInput" },
@@ -59,6 +61,7 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
         "../../shared/ui/Switch": { Switch: "Switch" },
         "../../shared/ui/TooltipTrigger": { TooltipTrigger: "TooltipTrigger" },
         "../../shared/ui/TruncatedButton": { TruncatedButton: "TruncatedButton" },
+        "../../shared/virtual/ScrollableContent": { ScrollableContent: "ScrollableContent" },
         "./PluginResourcePanels": { PluginAddPanel: "PluginAddPanel", PluginSettingsPanel: "PluginSettingsPanel" },
         "../../shared/utils/numberFormat": { formatInteger: (value: number) => String(Math.round(value)) },
       };
@@ -203,12 +206,12 @@ for (const locale of ["zh-CN", "en-US"]) {
       assert.equal(f.page.node("ConfirmDialog").props.open, false);
       assert.match(f.page.text(), /provider: catalog unavailable/);
       assert.equal(f.page.node("PluginSettingsPanel").props.plugin.id, "dev.test", "unconfigured plugin with no accounts must still expose sync");
-      const modal = () => f.page.node("Modal", (node) => node.props.fullHeight === true);
+      const modal = () => f.page.node("Modal");
       assert.equal(modal().props.open, true);
       modal().props.onClose(); f.page.render();
       assert.equal(modal().props.open, false);
       // Persistent partial-success action reopens the existing settings panel.
-      const warning = f.page.node("Card", (node) => node.props.role === "alert");
+      const warning = f.page.node("EmptyState", (node) => node.props.alert === true);
       assert.match(JSON.stringify(warning), /catalog unavailable/);
       f.page.node("Button", (node) => node.props.children === (locale === "en-US" ? "Sync models" : "同步模型")).props.onClick();
       await f.page.flush();
@@ -278,7 +281,7 @@ test("plugin install: a non-null empty modelSyncError stays a partial success", 
   f.result = { ...installedResponse, modelSyncError: "" };
   await f.choose();
   assert.equal(f.messages.length, 1);
-  const alert = f.page.node("Card", (node) => node.props.role === "alert");
+  const alert = f.page.node("EmptyState", (node) => node.props.alert === true);
   assert.match(JSON.stringify(alert), /插件已安装，但模型同步失败/);
   assert.equal(f.page.node("PluginSettingsPanel").props.plugin.id, "dev.test");
 });

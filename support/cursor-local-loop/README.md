@@ -10,7 +10,6 @@ execution accepts any Node **26.x**; the packaging pin is **26.14.0**, and
 ```text
 support/cursor-local-loop/
 ├── extract.mjs                    # daemon.cjs → patched runtime.cjs + manifest
-├── extract.test.mjs               # extraction closure, anchor and symbol tests
 ├── patches/
 │   ├── serve_run.mjs              # explicit toolAvailability; catalog description
 │   ├── debug_mode.mjs             # Debug context refresh
@@ -40,7 +39,6 @@ support/cursor-local-loop/
 │   └── tests/                     # .test.mjs suites
 ├── index.cjs                      # BYOK client/adapter; fixed tool availability
 ├── client-sources.json            # four-target URL/SHA-256 pins
-├── verify.cjs                     # exports/codecs/native/lock/serveRun smoke
 ├── scripts/check-test-files.mjs   # rejects empty or test-free suites
 └── generated/                     # git-ignored; only extract.mjs writes it
 ```
@@ -94,6 +92,10 @@ The per-turn lease mirrors serveRun's 5 s `HOST_CANCEL_DRAIN_MS` and measures it
 deadline from the abort timestamp; it is a separate timer with the same value, not
 a shared budget object.
 
+Only the latest root makes a blob reachable. Recovery and session close delete
+blobs outside that closure and truncate the WAL, so superseded checkpoint
+versions do not accumulate in the sidecar.
+
 ## Controlled source patches
 
 - `serve_run.mjs` requires explicit `toolAvailability` and preserves the supplied
@@ -111,6 +113,8 @@ a shared budget object.
   reports `RUNNING`, `BACKGROUNDED`, `SUCCESS`, `ERROR` or `ABORTED`.
 - `no_cursor_guide.mjs` replaces the three `includeCursorGuideSubagent:true` sites
   with `false`; any other count fails before output is written.
+- `wal_autocheckpoint.mjs` caps the session store's WAL autocheckpoint at 100
+  pages, keeping each `session.sqlite-wal` near 400 KiB instead of 4 MiB.
 
 Every replacement asserts a unique anchor and fails before output is written. The
 `services.agentClient.run` wrapper lives in `bridge/run.cjs`, so no
@@ -135,15 +139,15 @@ checkpoint need not contain its parent's Task mapping, but it must contain a
 `conversation_state`. Raw base64 screenshots and base64 data URLs map to provider
 image parts.
 
-## Fixed BYOK surface
+## BYOK tool availability
 
 ```text
-toolAvailability = {webSearch:true, webFetch:true, generateImage:false,
+toolAvailability = {webSearch:true, webFetch:true, generateImage:<configured for this turn>,
                     connectScm:false, xSearch:false, goalTools:true}
 hostContinuesGoals = false
 ```
 
-GenerateImage and XSearch are not advertised: BYOK has no backend for them. Task
+Rust sends only the image capability with each turn; provider credentials stay in Rust. After approval, the runtime sends the image RPC over the agent-tool bridge and writes the returned bytes through the Cursor workspace executor. XSearch is not advertised. Task
 uses the official renderer-side executor: `subagentArgs` returns to Cursor, which
 creates the native composer and an independent child Run.
 
@@ -273,10 +277,8 @@ NODE="$(command -v node)"
 test "$("$NODE" --version | cut -d. -f1)" = "v26"
 "$NODE" support/cursor-local-loop/extract.mjs
 "$NODE" support/cursor-local-loop/extract.mjs --check
-"$NODE" support/cursor-local-loop/verify.cjs
 "$NODE" support/cursor-local-loop/scripts/check-test-files.mjs
-"$NODE" --test support/cursor-local-loop/extract.test.mjs \
-  support/cursor-local-loop/bridge/tests/*.test.mjs
+"$NODE" --test support/cursor-local-loop/bridge/tests/*.test.mjs
 ```
 
 `make check-local-loop` runs the complete npm suite with `target/product-node`

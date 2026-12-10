@@ -1,10 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { init, Rect, type ElementEvent } from "zrender";
 import type { Locale } from "../../../i18n/runtime";
 import { useI18n } from "../../../i18n/store";
-import { useTooltip, type TooltipAnchor } from "../../../shared/ui/Tooltip";
+import { Tooltip, type TooltipAnchor } from "../../../shared/ui/Tooltip";
 import { ActivityUnitToggle } from "../ActivityUnitToggle";
 import styles from "./ContributionCalendarChart.module.scss";
+import { heatStops, neutral } from "./palette";
 
 export type ActivityUnit = "day" | "hour";
 
@@ -34,6 +35,12 @@ type CellExtra = CalendarCell & {
   height: number;
 };
 
+type ActiveCellTooltip = {
+  cell: CellExtra;
+  anchor: TooltipAnchor;
+  pinned: boolean;
+};
+
 type AxisLabel = {
   key: string;
   text: string;
@@ -45,9 +52,6 @@ type CalendarLayout = {
   columnCount: number;
   ticks: Array<{ key: string; text: string; column: number }>;
 };
-
-const emptyColor = "rgba(139, 148, 158, 0.20)";
-const heatStops = ["#9be9a8", "#40c463", "#30a14e", "#216e39"];
 
 function parseHex(hex: string) {
   return [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
@@ -64,7 +68,7 @@ function heatColor(intensity: number) {
 }
 
 function cellColor(intensity: number) {
-  return intensity === 0 ? emptyColor : heatColor(intensity);
+  return intensity === 0 ? neutral.empty : heatColor(intensity);
 }
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
@@ -147,7 +151,10 @@ export function ContributionCalendarChart({ unit, onUnitChange, data, loading = 
   const canvasRef = useRef<HTMLDivElement>(null);
   const layoutRef = useRef<CalendarLayout | null>(null);
   const scheduleDrawRef = useRef<() => void>(() => undefined);
-  const { show: showTooltip, hide: hideTooltip } = useTooltip();
+  const tooltipRef = useRef<ActiveCellTooltip | null>(null);
+  const hoveredCellRef = useRef<CellExtra | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const [tooltip, setTooltip] = useState<ActiveCellTooltip | null>(null);
   const [axisLabels, setAxisLabels] = useState<AxisLabel[]>([]);
   const layout = useMemo(
     () => (unit === "hour" ? buildHourlyLayout(data, locale) : buildCalendarLayout(data, locale)),
@@ -155,6 +162,50 @@ export function ContributionCalendarChart({ unit, onUnitChange, data, loading = 
   );
   const tokenFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   layoutRef.current = layout;
+  tooltipRef.current = tooltip;
+
+  const clearTooltipHide = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+  const closeTooltip = useCallback(() => {
+    clearTooltipHide();
+    hoveredCellRef.current = null;
+    tooltipRef.current = null;
+    setTooltip(null);
+  }, [clearTooltipHide]);
+  const showCellTooltip = useCallback((cell: CellExtra, pinned = false) => {
+    const node = canvasRef.current;
+    if (!node) return;
+    clearTooltipHide();
+    const current = tooltipRef.current;
+    const anchor = current?.cell.key === cell.key ? current.anchor : {
+      contextElement: node,
+      getBoundingClientRect: () => {
+        const bounds = node.getBoundingClientRect();
+        return new DOMRect(bounds.left + cell.x, bounds.top + cell.y, cell.width, cell.height);
+      },
+    };
+    const next = { cell, anchor, pinned: pinned || (current?.cell.key === cell.key && current.pinned) };
+    tooltipRef.current = next;
+    setTooltip(next);
+  }, [clearTooltipHide]);
+  const scheduleTooltipHide = useCallback((key?: string) => {
+    const current = tooltipRef.current;
+    if (!current || (key !== undefined && current.cell.key !== key)) return;
+    clearTooltipHide();
+    hideTimerRef.current = window.setTimeout(() => {
+      const active = tooltipRef.current;
+      if (!active || (key !== undefined && active.cell.key !== key)) return;
+      const hovered = hoveredCellRef.current;
+      tooltipRef.current = null;
+      hideTimerRef.current = null;
+      setTooltip(null);
+      if (active.pinned && hovered && hovered.key !== active.cell.key) showCellTooltip(hovered);
+    }, current.pinned ? 1000 : 0);
+  }, [clearTooltipHide, showCellTooltip]);
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -171,24 +222,25 @@ export function ContributionCalendarChart({ unit, onUnitChange, data, loading = 
     const handleMouseOver = (event: ElementEvent) => {
       const extra = event.target?.extra;
       if (!isCellExtra(extra)) return;
-      const anchor: TooltipAnchor = {
-        contextElement: node,
-        getBoundingClientRect: () => {
-          const bounds = node.getBoundingClientRect();
-          return new DOMRect(bounds.left + extra.x, bounds.top + extra.y, extra.width, extra.height);
-        },
-      };
-      showTooltip(anchor, undefined, <div className={styles.tooltipContent}>
-        <strong>{unit === "hour" ? extra.key.replace("T", " ") : extra.key}</strong>
-        <span>{t("Token 用量：{tokens}", { tokens: tokenFormatter.format(extra.tokens) })}</span>
-      </div>);
+      hoveredCellRef.current = extra;
+      const current = tooltipRef.current;
+      if (current?.pinned && current.cell.key !== extra.key) return;
+      showCellTooltip(extra);
     };
     const handleMouseOut = (event: ElementEvent) => {
-      if (isCellExtra(event.target?.extra)) hideTooltip();
+      const extra = event.target?.extra;
+      if (!isCellExtra(extra)) return;
+      if (hoveredCellRef.current?.key === extra.key) hoveredCellRef.current = null;
+      scheduleTooltipHide(extra.key);
+    };
+    const handleClick = (event: ElementEvent) => {
+      const extra = event.target?.extra;
+      if (isCellExtra(extra)) showCellTooltip(extra, true);
     };
 
     chart.on("mouseover", handleMouseOver);
     chart.on("mouseout", handleMouseOut);
+    chart.on("click", handleClick);
 
     const cellRects = new Map<string, Rect>();
     let drawFrame = 0;
@@ -269,16 +321,16 @@ export function ContributionCalendarChart({ unit, onUnitChange, data, loading = 
           shape,
           style: {
             fill: cellColor(cell.intensity),
-            stroke: "rgba(139, 148, 158, 0.10)",
+            stroke: neutral.border,
             lineWidth: 1,
           },
-          cursor: "default",
+          cursor: "pointer",
           extra,
         });
         cellRects.set(cell.key, rect);
         chart.add(rect);
       }
-      hideTooltip();
+      closeTooltip();
     };
     const scheduleDraw = () => {
       window.cancelAnimationFrame(drawFrame);
@@ -294,14 +346,15 @@ export function ContributionCalendarChart({ unit, onUnitChange, data, loading = 
       window.cancelAnimationFrame(drawFrame);
       scheduleDrawRef.current = () => undefined;
       chart.dispose();
+      clearTooltipHide();
     };
-  }, [layout !== null, config]);
+  }, [layout !== null, config, clearTooltipHide, closeTooltip, scheduleTooltipHide, showCellTooltip]);
 
   useLayoutEffect(() => {
     scheduleDrawRef.current();
   }, [layout]);
 
-  const sectionLabel = t("活动热力图");
+  const sectionLabel = t("历史活动");
   return (
     <section className={styles.root} aria-label={sectionLabel} aria-busy={loading}>
       <div className={styles.toolbar}>
@@ -321,6 +374,17 @@ export function ContributionCalendarChart({ unit, onUnitChange, data, loading = 
             {axisLabels.map((label) => <span key={label.key} style={{ left: label.left }}>{label.text}</span>)}
           </div>
         </div>}
+      <Tooltip
+        anchor={tooltip?.anchor ?? null}
+        className={tooltip?.pinned ? styles.cellTooltipPinned : styles.cellTooltip}
+        onPointerEnter={clearTooltipHide}
+        onPointerLeave={() => scheduleTooltipHide()}
+      >
+        {tooltip && <div className={styles.tooltipContent}>
+          <strong>{unit === "hour" ? tooltip.cell.key.replace("T", " ") : tooltip.cell.key}</strong>
+          <span>{t("Token 用量：{tokens}", { tokens: tokenFormatter.format(tooltip.cell.tokens) })}</span>
+        </div>}
+      </Tooltip>
     </section>
   );
 }

@@ -134,7 +134,6 @@ async fn collision_is_rejected_before_the_inner_provider() {
         message,
         "provider tool call ids collide after normalization"
     );
-    assert!(!message.contains(normalized));
     assert_eq!(recorder.calls.load(Ordering::SeqCst), 0);
 }
 

@@ -32,6 +32,35 @@ export function isSuccess(status: number): boolean {
   return status >= 200 && status < 300;
 }
 
+/** 插件上游错误的最小公共形状;具体协议可附加自己的错误码。 */
+export type UpstreamError = {
+  status: number | null;
+  message: string;
+};
+
+/** 超时是暂态失败;不能仅凭这个文本把账号凭证标成永久失效。 */
+export function isTimeoutError(error: UpstreamError): boolean {
+  const message = error.message.toLowerCase();
+  return message.includes("timeout") || message.includes("timed out") ||
+    message.includes("deadline exceeded");
+}
+
+/** 通用认证失败;厂商私有会话码由插件自行补充。 */
+export function isAuthenticationError(error: UpstreamError): boolean {
+  if (error.status === 401 || error.status === 403) return true;
+  const message = error.message.toLowerCase();
+  return message.includes("login expired") || message.includes("invalid token") ||
+    message.includes("token expired") || message.includes("expired token") ||
+    message.includes("unauthorized");
+}
+
+/** 通用额度耗尽;排队与普通限流仍由插件按各自语义处理。 */
+export function isQuotaError(error: UpstreamError): boolean {
+  const message = error.message.toLowerCase();
+  return error.status === 429 || message.includes("exceed_quota") ||
+    message.includes("quota exceeded") || message.includes("quota_exceeded");
+}
+
 /** 流式响应体,按行随到随交付(用于 SSE)。 */
 export type NetworkEventStream = {
   status: number;

@@ -4,6 +4,70 @@ use super::{
 };
 use crate::Error;
 
+#[tokio::test]
+async fn image_generation_preserves_only_credentials_for_the_same_destination() {
+    use super::ImageGenerationSettingsInput;
+    use crate::model::REDACTED_SECRET;
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    assert!(!store.image_generation_settings().await.unwrap().enabled());
+    let input = |url: &str, model: &str, key: &str| ImageGenerationSettingsInput {
+        base_url: url.into(),
+        model: model.into(),
+        api_key: key.into(),
+    };
+    let url = "http://127.0.0.1:12345/v1";
+    for invalid in [
+        input(url, "image", ""),
+        input(url, "image", REDACTED_SECRET),
+        input("file:///tmp/images", "image", "key"),
+        input("https://user:pass@example.org", "image", "key"),
+    ] {
+        assert!(store.set_image_generation_settings(invalid).await.is_err());
+    }
+    let saved = store
+        .set_image_generation_settings(input(url, "image", "first-key"))
+        .await
+        .unwrap();
+    assert_eq!(saved.api_key, REDACTED_SECRET);
+    assert_eq!(store.image_generation_settings().await.unwrap(), saved);
+    store
+        .set_image_generation_settings(input(url, "another", REDACTED_SECRET))
+        .await
+        .unwrap();
+    assert!(store
+        .set_image_generation_settings(input("https://other.invalid", "image", REDACTED_SECRET))
+        .await
+        .is_err());
+    let secret = store.image_generation_settings_secret().await.unwrap();
+    assert_eq!(
+        (
+            secret.model.as_str(),
+            secret.api_key.as_str(),
+            secret.base_url.as_str()
+        ),
+        ("another", "first-key", url)
+    );
+    store
+        .set_image_generation_settings(input(url, "another", "second-key"))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .image_generation_settings_secret()
+            .await
+            .unwrap()
+            .api_key,
+        "second-key"
+    );
+    store
+        .set_image_generation_settings(Default::default())
+        .await
+        .unwrap();
+    let cleared = store.image_generation_settings_secret().await.unwrap();
+    assert!(!cleared.enabled());
+    assert!(cleared.api_key.is_empty());
+}
+
 /// The `outbound_proxy` row exactly as builds before the `system` -> `default`
 /// rename wrote it.
 const LEGACY_PROXY_ROW: &str =

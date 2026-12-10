@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, type StorageStatistics } from "../../shared/api";
+import { useI18n } from "../../i18n/store";
 import { hasNativeAppLifecycle } from "../../shared/native/appLifecycle";
 import { appStore } from "../../shared/store/appStore";
-import { useI18n } from "../../i18n/store";
 import { Button } from "../../shared/ui/Button";
+import row from "../../shared/ui/CardRow.module.scss";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { Modal } from "../../shared/ui/Modal";
 import { TitledCard } from "../../shared/ui/TitledCard";
@@ -53,10 +54,7 @@ export function StorageSettingsCard() {
     setResetOpen(true);
   };
 
-  const phrase = locale === "zh-CN" ? "清空" : "CLEAR";
-  const confirmed = locale === "zh-CN"
-    ? confirmation.trim() === phrase
-    : confirmation.trim().toUpperCase() === phrase;
+  const confirmed = confirmation.trim().toUpperCase() === (locale === "zh-CN" ? "清空" : "DELETE");
 
   const reset = async () => {
     if (!confirmed || resetBusy) return;
@@ -74,9 +72,9 @@ export function StorageSettingsCard() {
 
   return <>
     <TitledCard title={t("存储空间")}>
-      <div className={styles.content}>
-        {loadError && <p className={styles.loadError} role="alert">{loadError}</p>}
-        <dl className={styles.stats}>
+      <div className={row.group}>
+        {loadError && <p className={row.error} role="alert">{loadError}</p>}
+        <dl className={row.stats}>
           <div>
             <dt>{t("应用数据")}</dt>
             <dd>{storage ? formatBytes(storage.total_bytes) : t("计算中…")}</dd>
@@ -86,19 +84,20 @@ export function StorageSettingsCard() {
             <dd>{storage ? formatBytes(storage.bytes) : t("计算中…")}</dd>
           </div>
           <div>
-            <dt>{t("网页缓存")}</dt>
+            <dt>{t("缓存与日志")}</dt>
             <dd>{storage ? formatBytes(storage.cache_bytes) : t("计算中…")}</dd>
           </div>
         </dl>
-        <div className={styles.actionRow}>
+        <div className={styles.cleanup}>
           <Button onClick={() => setConfirmCleanup(true)}>{t("清理缓存")}</Button>
-          <small>{t("删除调用正文和网页缓存，保留调用汇总、模型与设置。")}</small>
+          <small className={row.hint}>{t("删除调用正文、网页缓存和日志，保留调用汇总、模型与设置。")}</small>
         </div>
         <div className={styles.danger}>
-          <h3>{t("完整清空")}</h3>
-          <p>{t("删除全部调用记录、缓存和可安全结算的 worktree，保留模型、插件与设置。")}</p>
-          <Button className={styles.dangerButton} disabled={!native} onClick={openReset}>{t("清空并重启")}</Button>
-          {!native && <small>{t("完整清空需要在桌面应用中执行。")}</small>}
+          <div className={styles.dangerAction}>
+            <Button className={styles.dangerButton} disabled={!native} onClick={openReset}>{t("完整清理")}</Button>
+            {!native && <small className={[row.hint, styles.disabledHint].join(" ")}>{t("完整清空需要在桌面应用中执行。")}</small>}
+          </div>
+          <p className={row.hint}>{t("删除全部调用记录、缓存和可安全结算的 worktree，保留模型、插件与设置。")}</p>
         </div>
       </div>
     </TitledCard>
@@ -111,7 +110,7 @@ export function StorageSettingsCard() {
       onCancel={() => setConfirmCleanup(false)}
       onConfirm={() => void clean()}
     >
-      <p className={styles.confirmText}>{t("删除调用正文和网页缓存，保留调用汇总、模型与设置。")}</p>
+      <p className={row.hint}>{t("删除调用正文、网页缓存和日志，保留调用汇总、模型与设置。")}</p>
     </ConfirmDialog>
 
     <Modal
@@ -119,7 +118,7 @@ export function StorageSettingsCard() {
       title={t("完整清空数据？")}
       role="alertdialog"
       busy={resetBusy}
-      submitLabel={t("清空并重启")}
+      submitLabel={t("完整清理")}
       closeLabel={t("取消")}
       submitDisabled={!confirmed}
       onClose={() => setResetOpen(false)}
@@ -127,7 +126,7 @@ export function StorageSettingsCard() {
     >
       <div className={styles.resetContent}>
         <section>
-          <h3>{t("将删除")}</h3>
+          <h3 className={row.subheading}>{t("将删除")}</h3>
           <ul>
             <li>{t("全部调用汇总、请求正文和响应正文")}</li>
             <li>{t("对话路由")}</li>
@@ -137,7 +136,7 @@ export function StorageSettingsCard() {
           </ul>
         </section>
         <section>
-          <h3>{t("保留")}</h3>
+          <h3 className={row.subheading}>{t("保留")}</h3>
           <ul>
             <li>{t("模型配置")}</li>
             <li>{t("插件、账户及其数据")}</li>
@@ -146,11 +145,11 @@ export function StorageSettingsCard() {
             <li>{t("Cursor 自身数据")}</li>
           </ul>
         </section>
-        <p>{t("删除前会检查所有 worktree。存在未提交改动、submodule 或无法验证的 worktree 时，不会删除任何数据。")}</p>
-        <p>{t("完成后应用会自动重启。")}</p>
-        {resetError && <p className={styles.resetError} role="alert">{resetError}</p>}
+        <p className={row.hint}>{t("删除前会检查所有 worktree。存在未提交改动、submodule 或无法验证的 worktree 时，不会删除任何数据。")}</p>
+        <p className={row.hint}>{t("完成后应用会自动重启。")}</p>
+        {resetError && <p className={row.error} role="alert">{resetError}</p>}
         <label className={styles.confirmField}>
-          <span>{locale === "zh-CN" ? t("输入“清空”以确认") : t("输入 CLEAR 以确认")}</span>
+          <span>{t("输入“清空”以确认")}</span>
           <input
             value={confirmation}
             disabled={resetBusy}

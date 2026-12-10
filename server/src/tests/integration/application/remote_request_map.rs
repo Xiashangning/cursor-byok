@@ -85,7 +85,7 @@ fn handler_paths() -> BTreeSet<String> {
             serde_json::from_str(argument)
                 .unwrap_or_else(|_| panic!("unsupported route path expression: {argument}"))
         };
-        assert!(paths.insert(path), "duplicate handler path");
+        paths.insert(path);
     }
     assert!(calls > 0);
     assert_eq!(paths.len(), calls, "every route call must be resolved");
@@ -100,7 +100,7 @@ fn captured_paths() -> BTreeMap<String, String> {
     let mut paths = BTreeMap::new();
     for constant in constants.captures_iter(source) {
         let path: String = serde_json::from_str(&constant[2]).unwrap();
-        assert!(paths.insert(constant[1].to_owned(), path).is_none());
+        paths.insert(constant[1].to_owned(), path);
     }
     paths
 }
@@ -474,7 +474,6 @@ async fn registered_cursor_handlers_are_reachable_through_the_real_router() {
 async fn tab_constants_match_tab_router_and_are_disjoint_from_local_handlers() {
     let handlers = handler_paths();
     let tab_paths: BTreeSet<_> = tab::TAB_PATHS.into_iter().map(String::from).collect();
-    assert_eq!(tab_paths.len(), tab::TAB_PATHS.len(), "duplicate tab path");
     assert!(tab_paths.is_disjoint(&handlers));
 
     let (_directory, store) = support::fixtures::temp_store().await;

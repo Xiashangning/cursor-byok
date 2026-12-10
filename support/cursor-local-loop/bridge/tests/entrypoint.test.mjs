@@ -313,6 +313,7 @@ test("entrypoint runs a real text turn through serveRun and hosted sessions", as
       conversation_identity: { subagent_kind: null, parent_conversation_id: null, parent_tool_call_id: null },
       workspace_override: null,
       switch_revision: null,
+      generate_image_enabled: false,
     });
 
     let terminal = null;

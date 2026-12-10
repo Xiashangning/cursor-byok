@@ -204,7 +204,6 @@ async fn calls_have_exact_columns_and_one_named_aggregate_index() {
         .map(|row| row.get::<String, _>("name"))
         .collect::<Vec<_>>();
     assert_eq!(columns, CALL_COLUMNS);
-    assert!(!columns.iter().any(|column| column == "run_id"));
 
     let mut indexes = sqlx::query("PRAGMA index_list(llm_calls)")
         .fetch_all(store.pool())

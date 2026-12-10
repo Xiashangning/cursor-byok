@@ -1,5 +1,6 @@
 import type { JsonValue, PluginContext } from "cursor-byok:plugin";
 import { isSuccess } from "cursor-byok:plugin";
+import { accountImportSupport } from "cursor-byok:credentials";
 import {
   decodeJwtPayload,
   number,
@@ -69,8 +70,9 @@ function storedCredit(value: unknown): AccountCredit | null {
   };
 }
 
-export function accountData(resource: ResourceSnapshot): AccountData {
-  const data = object(resource.privateData);
+/** 校验并归一一条已持久化或批量导出的账号记录。 */
+export function storedAccountData(value: unknown): AccountData {
+  const data = object(value);
   const accessToken = text(data?.access_token);
   const machineId = text(data?.machine_id);
   const deviceId = text(data?.device_id);
@@ -89,6 +91,10 @@ export function accountData(resource: ResourceSnapshot): AccountData {
     planType: text(data?.plan_type),
     credit: storedCredit(data?.credit),
   };
+}
+
+export function accountData(resource: ResourceSnapshot): AccountData {
+  return storedAccountData(resource.privateData);
 }
 
 export function accountPrivateData(
@@ -119,6 +125,19 @@ export async function credentialDraft(
     privateData: accountPrivateData({ ...data, planType: null, credit: null }),
   };
 }
+
+/** 批量导出格式的对称导入:保留迁移前的档位与积分缓存。 */
+export const credentialImport = accountImportSupport({
+  providerName: "Trae CN",
+  restore: async (account) => {
+    const data = storedAccountData(account);
+    const identity = data.userId ?? await tokenFingerprint(data.accessToken);
+    return {
+      key: `trae-cn:${identity}`,
+      privateData: accountPrivateData(data),
+    };
+  },
+});
 
 function payloadRoot(body: unknown): Record<string, unknown> {
   const root = object(body) ?? {};

@@ -11,6 +11,7 @@ fn an_instance_cache_set_is_derived_from_that_instance_root_only() {
         for path in [
             root.join("cache/models/potion-code-16M-v2/model.safetensors"),
             root.join("cache/web/page.txt"),
+            root.join("logs/current.log"),
         ] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"bytes").unwrap();
@@ -19,10 +20,10 @@ fn an_instance_cache_set_is_derived_from_that_instance_root_only() {
 
     assert_eq!(
         cache_directories(&first),
-        vec![first.join("cache").join("web")]
+        vec![first.join("cache").join("web"), first.join("logs")]
     );
 
-    assert_eq!(clear_caches(&first).unwrap(), 5);
+    assert_eq!(clear_caches(&first).unwrap(), 10);
     for directory in cache_directories(&first) {
         assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
     }
@@ -37,9 +38,11 @@ fn clears_cached_web_pages_and_keeps_embedding_models() {
     let root = tempdir().unwrap();
     let models = root.path().join("cache/models/potion-code-16M-v2");
     let web = root.path().join("cache/web");
+    let logs = root.path().join("logs");
     for (path, bytes) in [
         (models.join("model.safetensors"), 2048usize),
         (web.join("page.txt"), 7),
+        (logs.join("current.log"), 3),
     ] {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, vec![0u8; bytes]).unwrap();
@@ -48,7 +51,7 @@ fn clears_cached_web_pages_and_keeps_embedding_models() {
     let directories = cache_directories(root.path());
     let freed = clear_directories(&directories).unwrap();
 
-    assert_eq!(freed, 7);
+    assert_eq!(freed, 10);
     for directory in directories {
         assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
     }

@@ -110,7 +110,7 @@
   padding: 4px;
   background: var(--vscode-dropdown-background);
   border: 1px solid var(--vscode-dropdown-border);
-  border-radius: 6px;
+  border-radius: var(--oa-overlay-radius);
   box-shadow: var(--oa-dropdown-shadow);
 
   button {
@@ -129,6 +129,10 @@
     &[aria-selected="true"] {
       background: var(--vscode-list-activeSelectionBackground);
       color: var(--vscode-list-activeSelectionForeground);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--vscode-focusBorder);
+      outline-offset: -2px;
     }
   }
 }

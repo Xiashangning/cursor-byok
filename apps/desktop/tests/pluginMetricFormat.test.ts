@@ -12,6 +12,7 @@ import { formatInteger } from "../src/shared/utils/numberFormat.ts";
 // "claude"/"gemini" must not pick a label family or color.
 
 type Node = { type: any; props: Record<string, any> };
+const accountWrites: Array<[string, boolean]> = [];
 
 const compiled = new Map<string, Promise<string>>();
 async function compileEntry(relative: string, fileName: string): Promise<string> {
@@ -96,6 +97,7 @@ async function load(locale: "zh-CN" | "en-US", react: Record<string, any>) {
           pluginText,
           getDisabledPluginAccountIds: () => new Set<string>(),
           getDisabledPluginModelIds: () => new Set<string>(),
+          setPluginAccountEnabled: async (id: string, enabled: boolean) => { accountWrites.push([id, enabled]); },
           api: {},
         };
       }
@@ -107,7 +109,9 @@ async function load(locale: "zh-CN" | "en-US", react: Record<string, any>) {
       // Reviewable leaf stubs: assertions read the rendered spans produced by
       // this module, never these children's internals.
       const leaves: Record<string, Record<string, any>> = {
+        "../../shared/ui/Badge": { Badge: "Badge", StateBadge: "StateBadge" },
         "../../shared/ui/Button": { Button: "Button" },
+        "../../shared/ui/EmptyState": { EmptyState: "EmptyState" },
         "../../shared/ui/Card": { Card: "Card" },
         "../../shared/ui/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
         "../../shared/ui/FormControls": { FormField: "FormField", TextInput: "TextInput" },
@@ -116,6 +120,7 @@ async function load(locale: "zh-CN" | "en-US", react: Record<string, any>) {
         "../../shared/ui/Modal": { Modal: "Modal" },
         "../../shared/ui/Switch": { Switch: "Switch" },
         "../../shared/ui/TooltipTrigger": { TooltipTrigger: "TooltipTrigger" },
+        "../../shared/virtual/ScrollableContent": { ScrollableContent: "ScrollableContent" },
       };
       if (id in leaves) return leaves[id];
       if (id.endsWith(".scss")) return new Proxy({}, { get: (_target, key) => String(key) });
@@ -297,9 +302,9 @@ async function renderMetrics(locale: "zh-CN" | "en-US") {
   const module = await load(locale, render.react);
   render.mount(module.PluginSettingsPanel, { plugin });
   await render.flush();
-  // Metric badges are the only titled spans inside the ready account row.
+  // Metric badges are the only titled Badge elements inside the ready account row.
   const badges = nodes(render.render()).filter(
-    (node) => node.type === "span" && node.props.title !== undefined,
+    (node) => node.type === "Badge" && node.props.title !== undefined,
   );
   return { render, badges };
 }
@@ -311,6 +316,25 @@ test("formatInteger renders rounded, grouped, and non-finite badge counts", () =
   assert.equal(formatInteger(Number.NaN), "0");
   assert.equal(formatInteger(Number.POSITIVE_INFINITY), "0");
   assert.equal(formatInteger(Number.NEGATIVE_INFINITY), "0");
+});
+
+test("account cards own clicks while group labels and nested controls do not toggle", async () => {
+  accountWrites.length = 0;
+  const render = renderer();
+  const module = await load("zh-CN", render.react);
+  render.mount(module.PluginSettingsPanel, { plugin });
+  await render.flush();
+  const tree = render.render();
+
+  const card = nodes(tree).find((node) => node.type === "Card" && node.props.className?.includes("resourceRow"));
+  assert.ok(card, "missing account card");
+  card!.props.onClick({ target: { closest: () => null } });
+  await render.flush();
+  assert.deepEqual(accountWrites, [["acct-1", false]]);
+
+  card!.props.onClick({ target: { closest: () => ({}) } });
+  await render.flush();
+  assert.equal(accountWrites.length, 1, "nested buttons and switches do not bubble into a second toggle");
 });
 
 for (const locale of ["zh-CN", "en-US"] as const) {
@@ -333,10 +357,8 @@ for (const locale of ["zh-CN", "en-US"] as const) {
       assert.ok(render.text().includes(label), `${label} is rendered`);
     }
 
-    const classNames = badges.map((badge) => String(badge.props.className));
-    assert.equal(new Set(classNames).size, 1, "no family style split");
-    for (const className of classNames) {
-      assert.doesNotMatch(className, /claude|gemini|generic/i);
-    }
+    const tones = badges.map((badge) => badge.props.tone ?? "neutral");
+    assert.equal(new Set(tones).size, 1, "no family tone split");
+    assert.equal(tones[0], "neutral");
   });
 }

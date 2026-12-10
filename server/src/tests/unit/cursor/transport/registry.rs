@@ -201,7 +201,6 @@ async fn timeout_and_repeated_waits_remove_their_waiters() {
                 .await,
             TransportRoute::Unknown
         ));
-        assert_eq!(waiter_count(&registry, "never-started"), 0);
         assert!(registry.inner.waiters.lock().is_empty());
     }
 }
@@ -217,7 +216,6 @@ async fn cancelling_the_wait_future_removes_its_waiter() {
         panic!("a cancelled route wait must not complete successfully")
     };
     assert!(error.is_cancelled());
-    assert_eq!(waiter_count(&registry, "cancelled-wait"), 0);
     assert!(registry.inner.waiters.lock().is_empty());
 }
 
@@ -249,7 +247,6 @@ async fn route_check_success_without_a_wake_removes_the_waiter() {
             .unwrap(),
         TransportRoute::Official
     ));
-    assert_eq!(waiter_count(&registry, "published-in-check-window"), 0);
     assert!(registry.inner.waiters.lock().is_empty());
 }
 
@@ -279,6 +276,5 @@ async fn successful_wake_and_concurrent_waiters_do_not_retain_entries() {
             TransportRoute::Official
         ));
     }
-    assert_eq!(waiter_count(&registry, "shared-route"), 0);
     assert!(registry.inner.waiters.lock().is_empty());
 }

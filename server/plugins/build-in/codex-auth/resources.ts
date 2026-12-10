@@ -1,7 +1,7 @@
 import type { JsonValue, PluginContext } from "cursor-byok:plugin";
 import { isSuccess } from "cursor-byok:plugin";
 import type { CredentialCandidate } from "cursor-byok:credentials";
-import { credentialImportSupport } from "cursor-byok:credentials";
+import { accountImportSupport } from "cursor-byok:credentials";
 import {
   clampPercent,
   decodeJwtPayload,
@@ -526,7 +526,7 @@ function jwtDisplayName(token: string | null): string | null {
     jwtClaim(payload, "preferred_username") ?? jwtClaim(payload, "name");
 }
 
-export const credentialImport: ResourceImportSupport = credentialImportSupport({
+export const credentialImport: ResourceImportSupport = accountImportSupport({
   providerName: "Codex",
   envKey: "OPENAI_API_KEY",
   draft: credentialDraft,

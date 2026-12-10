@@ -104,39 +104,90 @@ export async function jwtAccountIdentity(
   };
 }
 
-export type CredentialImportOptions = {
+type AccountImportBase = {
   /** 资源名,用于导入入口的双语文案,如 "Codex"。 */
   providerName: string;
   /** 凭证文件里允许存放 token 的环境变量名,如 "OPENAI_API_KEY"。 */
   envKey?: string;
-  /** 插件自己的 privateData 形状。 */
-  draft: (credential: CredentialCandidate) => Promise<ResourceDraft>;
-  /** 生成 draft 前修正条目,如从 id_token 补展示名。 */
+  /** 生成草稿前修正原始凭证条目,如从 id_token 补展示名。 */
   prepare?: (credentials: CredentialCandidate[]) => void;
 };
 
-/** JSON 凭证文件导入的标准实现;单文件问题只进 warnings。 */
-export function credentialImportSupport(options: CredentialImportOptions): ResourceImportSupport {
-  const { providerName, envKey, draft, prepare } = options;
+export type AccountImportOptions =
+  | (AccountImportBase & {
+    /** 原始凭证文件条目 → 草稿,如 Codex auth.json。 */
+    draft: (credential: CredentialCandidate) => Promise<ResourceDraft>;
+  })
+  | (AccountImportBase & {
+    /** 批量导出 { accounts: [...] } 条目 → 草稿。 */
+    restore: (account: Record<string, unknown>) => Promise<ResourceDraft>;
+  });
+
+/**
+ * 插件账号导入的标准实现,统一支持两种 JSON:
+ * - 原始凭证文件:递归收集 access/refresh token,逐条交给 draft;
+ * - 批量导出文件 { accounts: [...] }:条目原样交给 restore。
+ * 单文件或单条目问题只进 warnings。
+ */
+export function accountImportSupport(options: AccountImportOptions): ResourceImportSupport {
+  const { providerName, envKey, prepare } = options;
   return {
     displayName: {
-      "en-US": `Import ${providerName} credentials`,
-      "zh-CN": `导入 ${providerName} 凭证`,
+      "en-US": `Import ${providerName} accounts`,
+      "zh-CN": `导入 ${providerName} 账号`,
     },
     description: {
-      "en-US": `Import one or more ${providerName} JSON credential files.`,
-      "zh-CN": `导入一个或多个 ${providerName} JSON 凭证文件。`,
+      "en-US": `Import ${providerName} JSON account files.`,
+      "zh-CN": `导入 ${providerName} JSON 账号文件。`,
     },
     accept: [".json"],
     multiple: true,
     parse: async (files: ResourceImportFile[]) => {
+      if ("restore" in options) {
+        const { restore } = options;
+        const resources: ResourceDraft[] = [];
+        const warnings: string[] = [];
+        for (const file of files) {
+          let content: unknown;
+          try {
+            content = JSON.parse(file.content);
+          } catch {
+            warnings.push(`${file.name}: not valid JSON`);
+            continue;
+          }
+          const accounts = object(content)?.accounts;
+          if (!Array.isArray(accounts)) {
+            warnings.push(`${file.name}: missing accounts array`);
+            continue;
+          }
+          for (const [index, value] of accounts.entries()) {
+            const account = object(value);
+            if (!account) {
+              warnings.push(`${file.name}: account ${index + 1} is not an object`);
+              continue;
+            }
+            try {
+              resources.push(await restore(account));
+            } catch (error) {
+              warnings.push(
+                `${file.name}: account ${index + 1} is invalid: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+          }
+        }
+        if (resources.length === 0) {
+          throw new Error(warnings.join("; ") || "file does not contain accounts");
+        }
+        return { resources, ...(warnings.length > 0 ? { warnings } : {}) };
+      }
+
       const { credentials, warnings } = parseCredentialFiles(files, providerName, envKey);
       if (credentials.length === 0) {
         throw new Error(warnings.join("; ") || "credential JSON does not contain an access token");
       }
       prepare?.(credentials);
       return {
-        resources: await Promise.all(credentials.map(draft)),
+        resources: await Promise.all(credentials.map(options.draft)),
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     },

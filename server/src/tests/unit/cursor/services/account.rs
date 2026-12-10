@@ -234,7 +234,6 @@ async fn official_profile_forces_an_individual_ultra_account_and_keeps_other_fie
         profile["futureOfficialField"]["nested"],
         serde_json::json!([1, 2, 3])
     );
-    assert!(profile.get("localSimulation").is_none());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     server.abort();
 }

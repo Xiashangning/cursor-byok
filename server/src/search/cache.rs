@@ -16,9 +16,7 @@ pub struct WorkspaceOutputLocation {
     pub line_count: i64,
 }
 
-/// 删除当前实例数据根下维护的网页抓取缓存，返回释放的字节数。传入实例
-/// 数据根而不是进程默认路径，离线 CLI 与 control API 因此清理的是同一个
-/// `Store` 所属的实例。
+/// 删除当前实例数据根下维护的网页缓存与日志，返回释放的字节数。
 pub fn clear_caches(data_root: &Path) -> Result<u64> {
     clear_directories(&cache_directories(data_root))
 }
@@ -34,9 +32,9 @@ pub fn cache_bytes(data_root: &Path) -> Result<u64> {
     Ok(bytes)
 }
 
-/// 实例数据根下由维护操作清理的目录集合，当前仅包含网页缓存。
+/// 实例数据根下由维护操作清理的目录集合：网页缓存与日志。
 pub fn cache_directories(data_root: &Path) -> Vec<PathBuf> {
-    vec![data_root.join("cache").join("web")]
+    vec![data_root.join("cache").join("web"), data_root.join("logs")]
 }
 
 /// 清空目录内容但保留目录本身。整批目标先完成预检，再读取/删除/重建，因此
@@ -101,32 +99,40 @@ impl CacheScope {
     }
 }
 
-/// Every cache target is `<root>/cache/...`; derive the one instance root the
-/// batch belongs to instead of trusting a caller-provided root.
+/// Every target is `<root>/cache/...` or `<root>/logs`; derive the one instance
+/// root the batch belongs to instead of trusting a caller-provided root.
 fn cache_instance_root(directories: &[PathBuf]) -> Result<&Path> {
     let mut root: Option<&Path> = None;
     for directory in directories {
-        let cache = directory
+        let candidate = if let Some(cache) = directory
             .ancestors()
             .find(|path| path.file_name() == Some(OsStr::new("cache")))
-            .ok_or_else(|| {
+        {
+            if cache == directory.as_path() {
+                return Err(Error::Config(format!(
+                    "cache directory {} is the cache root itself; refusing to replace it",
+                    directory.display()
+                )));
+            }
+            cache.parent().ok_or_else(|| {
                 Error::Config(format!(
-                    "cache directory {} is not inside an instance cache directory",
+                    "cache directory {} has no instance root",
                     directory.display()
                 ))
-            })?;
-        if cache == directory.as_path() {
+            })?
+        } else if directory.file_name() == Some(OsStr::new("logs")) {
+            directory.parent().ok_or_else(|| {
+                Error::Config(format!(
+                    "log directory {} has no instance root",
+                    directory.display()
+                ))
+            })?
+        } else {
             return Err(Error::Config(format!(
-                "cache directory {} is the cache root itself; refusing to replace it",
+                "cache directory {} is not inside an instance cache directory or the instance logs directory",
                 directory.display()
             )));
-        }
-        let candidate = cache.parent().ok_or_else(|| {
-            Error::Config(format!(
-                "cache directory {} has no instance root",
-                directory.display()
-            ))
-        })?;
+        };
         match root {
             Some(root) if root != candidate => {
                 return Err(Error::Config(format!(

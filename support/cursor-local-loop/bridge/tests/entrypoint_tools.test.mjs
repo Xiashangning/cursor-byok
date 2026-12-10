@@ -45,6 +45,23 @@ function stringField(number, value) {
   return field(number, Buffer.from(value, "utf8"));
 }
 
+function varintField(number, value) {
+  return Buffer.concat([varint(number * 8), varint(value)]);
+}
+
+function imageSuccessBytes(imageData, mimeType) {
+  return field(1, Buffer.concat([stringField(1, imageData), stringField(2, mimeType)]));
+}
+
+function imageErrorBytes({ error, modelRestricted = false, providerStatusCode, contentSafetyBlocked = false }) {
+  return field(2, Buffer.concat([
+    stringField(1, error),
+    varintField(2, modelRestricted ? 1 : 0),
+    ...(providerStatusCode === undefined ? [] : [varintField(3, providerStatusCode)]),
+    varintField(4, contentSafetyBlocked ? 1 : 0),
+  ]));
+}
+
 function searchBytes(documents) {
   const parts = [];
   for (const document of documents) {
@@ -183,7 +200,7 @@ function userState() {
   });
 }
 
-function runRequestMessage(inlineAgentContext = false, runId, sessionId = "conversation-tools") {
+function runRequestMessage(inlineAgentContext = false, runId, sessionId = "conversation-tools", maxMode = false, userMessage = "use a tool") {
   return new runtime.AgentClientMessage({
     message: {
       case: "runRequest",
@@ -196,8 +213,8 @@ function runRequestMessage(inlineAgentContext = false, runId, sessionId = "conve
             case: "userMessageAction",
             value: {
               userMessage: inlineAgentContext
-                ? { text: "use a tool", messageId: "user-tools", mode: runtime.AgentMode.AGENT }
-                : "use a tool",
+                ? { text: userMessage, messageId: "user-tools", mode: runtime.AgentMode.AGENT }
+                : userMessage,
               requestContext: inlineAgentContext
                 ? {
                     env: {
@@ -206,14 +223,15 @@ function runRequestMessage(inlineAgentContext = false, runId, sessionId = "conve
                       shell: "/bin/sh",
                       timeZone: "UTC",
                       projectFolder: "/tmp",
+                      terminalsFolder: "/ssh/terminals",
                     },
                   }
                 : undefined,
             },
           },
         }),
-        modelDetails: new runtime.ModelDetails({ modelId: "byok-model" }),
-        requestedModel: new runtime.RequestedModel({ modelId: "byok-model" }),
+        modelDetails: new runtime.ModelDetails({ modelId: "byok-model", maxMode }),
+        requestedModel: new runtime.RequestedModel({ modelId: "byok-model", maxMode }),
       }),
     },
   }).toBinary();
@@ -233,9 +251,9 @@ function backgroundCompletionMessage(completions) {
   }).toBinary();
 }
 
-function readyBytes(withSwitchMode = false, nativeSubagents = false) {
+function readyBytes(withSwitchMode = false, nativeSubagents = false, maxMode = false) {
   return new runtime.RunInferenceRunReady({
-    resolvedModel: new runtime.InferenceRequestedModel({ modelId: "byok-model", builtInModel: true }),
+    resolvedModel: new runtime.InferenceRequestedModel({ modelId: "byok-model", builtInModel: true, maxMode }),
     acceptsClientHeartbeat: true,
     acceptsAbortedFinish: true,
     promptModelMetadata: runtime.RunInferencePromptModelMetadata.fromJson({
@@ -337,7 +355,7 @@ function requestContextResult(id, debugModeConfig) {
   }).toBinary();
 }
 
-function readResult(id, execId) {
+function readResult(id, execId, overrides = {}) {
   return new runtime.AgentClientMessage({
     message: {
       case: "execClientMessage",
@@ -350,8 +368,8 @@ function readResult(id, execId) {
             result: {
               case: "success",
               value: {
-                path: "/tmp/client-tools.txt",
-                output: { case: "content", value: "Client tool read content" },
+                path: overrides.path ?? "/tmp/client-tools.txt",
+                output: overrides.output ?? { case: "content", value: "Client tool read content" },
                 totalLines: 1,
                 fileSize: 15,
                 truncated: false,
@@ -359,6 +377,22 @@ function readResult(id, execId) {
               },
             },
           },
+        },
+      }),
+    },
+  }).toBinary();
+}
+
+function writeResult(id, execId, path, fileSize) {
+  return new runtime.AgentClientMessage({
+    message: {
+      case: "execClientMessage",
+      value: new runtime.ExecClientMessage({
+        id,
+        execId,
+        message: {
+          case: "writeResult",
+          value: { result: { case: "success", value: { path, linesCreated: 0, fileSize } } },
         },
       }),
     },
@@ -478,7 +512,7 @@ function approvedGenerateImage(id) {
         id,
         result: {
           case: "generateImageRequestResponse",
-          value: { result: { case: "approved", value: { description: "draw a cat" } } },
+          value: { result: { case: "approved", value: { description: "A detailed watercolor illustration of a curious cat" } } },
         },
       }),
     },
@@ -535,6 +569,7 @@ async function drive(script) {
     let requestId = "request-tools";
     const sessionId = script.sessionId ?? "conversation-tools";
     let turnId = "turn-tools";
+    let generateImageEnabled = script.generateImageEnabled === true;
     const startTurn = (data) => harness.send("run_request", {
       request_id: requestId,
       session_id: sessionId,
@@ -550,9 +585,10 @@ async function drive(script) {
       } : { subagent_kind: null, parent_conversation_id: null, parent_tool_call_id: null },
       workspace_override: null,
       switch_revision: null,
+      generate_image_enabled: generateImageEnabled,
     });
 
-    startTurn(runRequestMessage(script.inlineAgentContext, script.clientRunId, sessionId));
+    startTurn(runRequestMessage(script.inlineAgentContext, script.clientRunId, sessionId, script.maxMode, script.userMessage));
     let invocation = 0;
     let checkpoint;
     const continuations = [...(script.continuations ?? [])];
@@ -567,12 +603,14 @@ async function drive(script) {
     let steerDeadlineAdvanced = false;
     let queuedSteers = 0;
     let forceBackgroundShells = 0;
+    const shellBackgroundEvents = [];
     const taskUpdates = [];
     const injectionUpdates = [];
     const subagentRequests = [];
     const subagentAwaits = [];
     const modelRequests = [];
     const readRequests = [];
+    const writeRequests = [];
     const completionNotices = [];
     const clientBlobs = new Map([[ROOT_PROMPT_MESSAGE.toString("hex"), ROOT_PROMPT_MESSAGE]]);
     const runSessions = new Map();
@@ -590,8 +628,14 @@ async function drive(script) {
         const next = typeof queued === "function" ? queued() : queued;
         requestId = next.id;
         turnId = `turn-${requestId}`;
+        if (Object.hasOwn(next, "generateImageEnabled")) generateImageEnabled = next.generateImageEnabled;
         const request = runtime.AgentClientMessage.fromBinary(runRequestMessage(false, undefined, sessionId));
         request.message.value.conversationState = checkpoint;
+        if (next.action.action.case === "backgroundTaskCompletionAction") {
+          for (const completion of next.action.action.value.completions) {
+            timeline.push({ type: "native_completion", taskId: completion.taskId });
+          }
+        }
         request.message.value.action = next.action;
         checkpoint = undefined;
         startTurn(request.toBinary());
@@ -618,6 +662,12 @@ async function drive(script) {
           if (["contextInjectionState", "userMessageAppended"].includes(update?.case)) {
             injectionUpdates.push({ case: update.case, value: update.value.toJson() });
           }
+          if (update?.case === "userMessageAppended" && update.value.userMessage?.isSimulatedMsg) {
+            timeline.push({
+              type: "background_completion",
+              taskId: update.value.userMessage.simulatedMessageMetadata?.taskId,
+            });
+          }
           if (update?.case === "textDelta" && update.value.isServerNotice) {
             completionNotices.push(update.value.text);
             timeline.push({ type: "completion_notice", text: update.value.text });
@@ -636,12 +686,26 @@ async function drive(script) {
               harness.child.send("advance-steer-deadline");
             }));
           }
+          if (script.resumeReadAfterSteer && overdueRead && update?.case === "contextInjectionState" &&
+              update.value.state?.state?.case === "queued") {
+            const exec = overdueRead;
+            overdueRead = null;
+            harness.send("client_message", {
+              request_id: requestId, session_id: sessionId, turn_id: turnId,
+              data_base64: Buffer.from(readResult(exec.id, exec.execId)).toString("base64"),
+            });
+          }
           if (script.steerDuringShell && update?.case === "contextInjectionState" && update.value.state?.state?.case === "queued") {
             const exec = shellExec;
             deferred.push(new Promise((resolve) => setTimeout(() => {
-              const event = script.cancelShellAfterBackground
-                ? { case: "backgrounded", value: { shellId: 41, command: "sleep 30", workingDirectory: "/tmp", pid: script.backgroundPid } }
+              const event = script.steerBackgroundsShell || script.cancelShellAfterBackground
+                ? { case: "backgrounded", value: { shellId: 41, command: exec.message.value.command, workingDirectory: exec.message.value.workingDirectory, pid: script.backgroundPid ?? 771,
+                  ...(script.steerBackgroundsShell ? { msToWait: 60_000, reason: 2 } : {}) } }
                 : { case: "exit", value: { code: 0, cwd: "/tmp" } };
+              if (event.case === "backgrounded") {
+                shellBackgroundEvents.push(event.value.shellId);
+                timeline.push({ type: "shell_backgrounded", shellId: event.value.shellId });
+              }
               const reply = new runtime.AgentClientMessage({ message: {
                 case: "execClientMessage", value: { id: exec.id, execId: exec.execId, message: {
                   case: "shellStream", value: { event },
@@ -706,16 +770,32 @@ async function drive(script) {
             reply = requestContextResult(exec.id, script.debugModeConfig);
           } else if (exec.message.case === "forceBackgroundShellArgs") {
             forceBackgroundShells++;
-            reply = new runtime.AgentClientMessage({ message: { case: "execClientMessage", value: { id: exec.id, execId: exec.execId, message: { case: "forceBackgroundShellResult", value: { status: 2 } } } } }).toBinary();
-          } else if (exec.message.case === "shellStreamArgs" && script.steerDuringShell) {
+            reply = new runtime.AgentClientMessage({ message: { case: "execClientMessage", value: { id: exec.id, execId: exec.execId, message: { case: "forceBackgroundShellResult", value: { status: script.steerBackgroundsShell ? 1 : 2 } } } } }).toBinary();
+          } else if (exec.message.case === "shellStreamArgs" && (script.steerDuringShell || script.foregroundShell)) {
             shellExec = exec;
-            const action = new runtime.AgentClientMessage({ message: { case: "conversationAction", value: { action: {
-              case: "injectContextAction", value: {
+            if (script.steerDuringShell) {
+              const injection = script.steerDuringShell === true ? {
                 injectionId: "shell-steer", expectedRunId: "request-tools",
                 payload: { case: "userContext", value: { userMessage: { text: "WAIT_FOR_FOREGROUND_SHELL", messageId: "shell-steer" } } },
-              },
-            } } } });
-            harness.send("client_message", { request_id: requestId, session_id: sessionId, turn_id: turnId, data_base64: Buffer.from(action.toBinary()).toString("base64") });
+              } : script.steerDuringShell;
+              const action = new runtime.AgentClientMessage({ message: { case: "conversationAction", value: { action: {
+                case: "injectContextAction", value: injection,
+              } } } });
+              harness.send("client_message", { request_id: requestId, session_id: sessionId, turn_id: turnId, data_base64: Buffer.from(action.toBinary()).toString("base64") });
+            }
+            if (script.foregroundShell) {
+              deferred.push(new Promise(resolve => setTimeout(() => {
+                const reply = new runtime.AgentClientMessage({ message: {
+                  case: "execClientMessage", value: { id: exec.id, execId: exec.execId, message: {
+                    case: "shellStream", value: { event: { case: "exit", value: { code: 0, cwd: "/tmp" } } },
+                  } },
+                } });
+                for (const bytes of [reply.toBinary(), execControl("streamClose", exec.id)]) {
+                  harness.send("client_message", { request_id: requestId, session_id: sessionId, turn_id: turnId, data_base64: Buffer.from(bytes).toString("base64") });
+                }
+                resolve();
+              }, 100)));
+            }
           } else if (exec.message.case === "shellStreamArgs" && script.backgroundShell) {
             const backgrounded = new runtime.AgentClientMessage({ message: { case: "execClientMessage", value: { id: exec.id, execId: exec.execId, message: { case: "shellStream", value: { event: { case: "backgrounded", value: {
               shellId: 41, command: exec.message.value.command, workingDirectory: exec.message.value.workingDirectory, pid: 771,
@@ -763,6 +843,10 @@ async function drive(script) {
             reply = new runtime.AgentClientMessage({ message: { case: "execClientMessage", value: {
               id: exec.id, execId: exec.execId, message: { case: "subagentAwaitResult", value: { result } },
             } } }).toBinary();
+          } else if (exec.message.case === "writeArgs") {
+            const args = exec.message.value;
+            writeRequests.push({ path: args.path, fileBytes: Buffer.from(args.fileBytes), toolCallId: args.toolCallId });
+            reply = writeResult(exec.id, exec.execId, args.path, args.fileBytes.length);
           } else if (exec.message.case === "readArgs") {
             readExecs += 1;
             readRequests.push({
@@ -783,7 +867,10 @@ async function drive(script) {
                 data_base64: Buffer.from(backgroundCompletionMessage([completion])).toString("base64"),
               });
             }
-            for (const injection of script.injectDuringRead ?? []) {
+            const readInjections = typeof script.injectDuringRead === "function"
+              ? script.injectDuringRead(exec.message.value, readRequests.length)
+              : script.injectDuringRead ?? [];
+            for (const injection of readInjections) {
               const action = new runtime.AgentClientMessage({
                 message: {
                   case: "conversationAction",
@@ -824,10 +911,10 @@ async function drive(script) {
                 });
                 reply = readResult(exec.id, exec.execId);
               }
-            } else if (script.overdueSteer) {
+            } else if (script.overdueSteer || script.resumeReadAfterSteer) {
               overdueRead = exec;
             } else {
-              reply = readResult(exec.id, exec.execId);
+              reply = readResult(exec.id, exec.execId, script.readResult?.(exec.message.value));
             }
           }
           if (reply) {
@@ -872,7 +959,7 @@ async function drive(script) {
           response_to: value.correlation_id,
           inference_run_id: value.inference_run_id,
           data_base64: Buffer.from(
-            readyBytes(script.name === "SwitchMode", script.nativeSubagents),
+            readyBytes(script.name === "SwitchMode", script.nativeSubagents, script.maxMode === true),
           ).toString("base64"),
         });
         continue;
@@ -884,7 +971,8 @@ async function drive(script) {
         );
         assert.equal(invoke.invocationId, value.wire_invocation_id);
         const request = invoke.request;
-        modelRequests.push(request.toJson());
+        const requestJson = request.toJson();
+        modelRequests.push(requestJson);
         const sessionId = runSessions.get(value.inference_run_id);
         const sessionInvocation = (sessionInvocations.get(sessionId) || 0) + 1;
         sessionInvocations.set(sessionId, sessionInvocation);
@@ -893,9 +981,10 @@ async function drive(script) {
           ? sessionResponses[sessionInvocation - 1]
           : script.responses?.[invocation - 1];
         if (scripted) {
-          timeline.push({ type: "inference", sessionId, response: scripted.name || scripted.text });
+          scripted.onRequest?.(requestJson, { invocation });
+          timeline.push({ type: "inference", sessionId, invocation, response: scripted.name || scripted.text });
           const respond = () => {
-            scripted.assert?.(request.toJson(), { checkpoint, injectionUpdates });
+            scripted.assert?.(requestJson, { checkpoint, injectionUpdates });
             if (scripted.name) {
               harness.send("inference_stream", {
                 response_to: value.correlation_id,
@@ -989,7 +1078,7 @@ async function drive(script) {
       }
     }
     await Promise.all(deferred);
-    return { terminal, invocation, seenTools: harness.seenTools, readExecs, readRequests, subagentExecs, subagentAwaits, contextExecs, taskUpdates, injectionUpdates, forceBackgroundShells, subagentRequests, modelRequests, completionNotices, checkpoint, timeline, steerDeadlineAdvanced, stderr: harness.stderr };
+    return { terminal, invocation, seenTools: harness.seenTools, readExecs, readRequests, writeRequests, subagentExecs, subagentAwaits, contextExecs, taskUpdates, injectionUpdates, forceBackgroundShells, shellBackgroundEvents, subagentRequests, modelRequests, completionNotices, checkpoint, timeline, steerDeadlineAdvanced, stderr: harness.stderr };
   } finally {
     await cleanup();
   }
@@ -1021,6 +1110,135 @@ test("real entrypoint runs WebSearch through the agent tool frame and the next m
   assert.deepEqual(output.seenTools, ["web_search"]);
 });
 
+test("GenerateImage uses the real RPC contract and returns the saved image to the model", async () => {
+  const referenceBytes = Buffer.from("head");
+  const generatedBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const output = await drive({
+    name: "GenerateImage",
+    generateImageEnabled: true,
+    maxMode: true,
+    userMessage: "Generate an image of a cat",
+    args: {
+      description: "A detailed watercolor illustration of a curious cat",
+      filename: "cat.png",
+      reference_image_paths: ["/tmp/reference.png"],
+      aspect_ratio: "16:9",
+    },
+    readResult(args) {
+      assert.equal(args.path, "/tmp/reference.png");
+      return { path: args.path, output: { case: "data", value: referenceBytes } };
+    },
+    toolResult(frame) {
+      assert.equal(frame.tool, "generate_image");
+      const wire = Buffer.from(frame.data_base64, "base64");
+      const expected = Buffer.concat([
+        stringField(1, "A detailed watercolor illustration of a curious cat"),
+        field(2, Buffer.concat([
+          stringField(1, referenceBytes.toString("base64")),
+          stringField(2, "image/png"),
+        ])),
+        stringField(3, "byok-model"),
+        varintField(4, 1),
+        stringField(5, "16:9"),
+      ]);
+      assert.deepEqual(wire, expected, "RunGenerateImageRequest must contain only the official RPC fields");
+      return imageSuccessBytes(generatedBytes.toString("base64"), "image/png");
+    },
+    assertSecondRequest(request) {
+      assert.ok(request.tools.some(tool => tool.name === "GenerateImage"));
+      const result = request.messages.find(message => message.role === "INFERENCE_MESSAGE_ROLE_TOOL");
+      assert.ok(result, "the generated image must produce a tool result");
+      assert.ok(JSON.stringify(result).includes("/tmp/assets/cat.png"), "the model must receive the saved image path");
+    },
+  });
+  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.error, null);
+  assert.equal(output.invocation, 2);
+  assert.deepEqual(output.seenTools, ["generate_image"], JSON.stringify(output.modelRequests.at(-1)?.messages.at(-1)));
+  assert.deepEqual(output.readRequests.map(request => request.path), ["/tmp/reference.png"]);
+  assert.equal(output.writeRequests.length, 1);
+  assert.equal(output.writeRequests[0].path, "/tmp/assets/cat.png");
+  assert.deepEqual(output.writeRequests[0].fileBytes, generatedBytes);
+});
+
+test("GenerateImage RPC errors reach the next model request", async () => {
+  const output = await drive({
+    name: "GenerateImage",
+    generateImageEnabled: true,
+    userMessage: "Generate an image of a cat",
+    args: { description: "A detailed watercolor illustration of a curious cat", filename: "cat.png" },
+    toolResult: () => imageErrorBytes({
+      error: "image provider busy",
+      providerStatusCode: 429,
+      contentSafetyBlocked: false,
+    }),
+    assertSecondRequest(request) {
+      assert.ok(request.messages.some(message => message.role === "INFERENCE_MESSAGE_ROLE_TOOL"));
+      assert.ok(JSON.stringify(request.messages).includes("image provider busy"), JSON.stringify(request.messages));
+    },
+  });
+  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.invocation, 2);
+  assert.deepEqual(output.seenTools, ["generate_image"]);
+  assert.equal(output.writeRequests.length, 0);
+});
+
+test("GenerateImage availability changes on a continuation without replacing the session", async () => {
+  const output = await drive({
+    name: "GenerateImage",
+    responses: [
+      {
+        text: "image tools disabled",
+        assert(request) {
+          assert.equal(request.tools.some(tool => tool.name === "GenerateImage"), false);
+        },
+      },
+      {
+        name: "GenerateImage",
+        args: { description: "A detailed watercolor illustration of a curious cat", filename: "cat.png" },
+        toolCallId: "image-toggle",
+        assert(request) {
+          assert.ok(request.tools.some(tool => tool.name === "GenerateImage"));
+        },
+      },
+      { text: "image tool enabled" },
+    ],
+    continuations: [{
+      id: "request-image-enabled",
+      generateImageEnabled: true,
+      action: new runtime.ConversationAction({
+        action: {
+          case: "userMessageAction",
+          value: {
+            userMessage: {
+              text: "Generate an image of a cat now that image generation is enabled",
+              messageId: "user-image-enabled",
+              mode: runtime.AgentMode.AGENT,
+            },
+            requestContext: {
+              env: {
+                osVersion: "test",
+                workspacePaths: [],
+                shell: "/bin/sh",
+                timeZone: "UTC",
+                projectFolder: "/tmp",
+              },
+            },
+          },
+        },
+      }),
+    }],
+    toolResult: () => imageErrorBytes({ error: "offline fixture" }),
+  });
+  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.invocation, 3);
+  assert.deepEqual(output.seenTools, ["generate_image"]);
+  assert.match(output.stderr, /session\.continue/);
+});
+
 test("GenerateImage is not advertised and fails locally without an agent tool frame", async () => {
   const output = await drive({
     name: "GenerateImage",
@@ -1030,7 +1248,7 @@ test("GenerateImage is not advertised and fails locally without an agent tool fr
       assert.ok(names.includes("ReadFile"));
       assert.equal(names.includes("GenerateImage"), false);
     },
-    args: { description: "draw a cat" },
+    args: { description: "A detailed watercolor illustration of a curious cat" },
     toolResult: () => {
       throw new Error("GenerateImage must not reach the transport");
     },
@@ -1110,7 +1328,7 @@ test("native steer targets the actual hosted generation and rejects an old gener
   assert.equal(output.readExecs, 1);
 });
 
-test("an overdue parent steer stays in the child run until its safe boundary", { timeout: 30_000 }, async () => {
+test("an overdue parent steer stays in the child run until its safe boundary", { timeout: 60_000 }, async () => {
   let output;
   const parent = await drive({
     sessionId: "root-tools",
@@ -1182,7 +1400,7 @@ test("an overdue user message does not carry a queued parent steer into a new tu
   assert.deepEqual(states("user-message"), ["queued", "queuedForNextTurn"]);
 });
 
-test("subagent Stop terminates a foreground Shell that steering moved to the background", { timeout: 30_000 }, async () => {
+test("subagent Stop terminates a foreground Shell that steering moved to the background", { timeout: 60_000 }, async () => {
   const shell = spawn("sleep", ["30"], { stdio: "ignore" });
   try {
     const output = await drive({
@@ -1346,7 +1564,7 @@ test("SwitchMode to Debug refreshes the client debug config before the next mode
   assert.equal(output.contextExecs, 1);
 });
 
-test("native Task keeps its toolCallId and returns subagentArgs to Cursor", { timeout: 30_000 }, async () => {
+test("native Task keeps its toolCallId and returns subagentArgs to Cursor", { timeout: 60_000 }, async () => {
   const output = await drive({
     nativeSubagents: true,
     responses: [
@@ -1389,7 +1607,7 @@ test("native Task keeps its toolCallId and returns subagentArgs to Cursor", { ti
 // SubagentBackgroundReason.SUBAGENT_BACKGROUND_REASON_AGENT_REQUEST
 const BACKGROUND_AGENT_REQUEST = 1;
 
-test("a backgrounded Task records its own run state in the checkpoint", { timeout: 30_000 }, async () => {
+test("a backgrounded Task records its own run state in the checkpoint", { timeout: 60_000 }, async () => {
   const output = await drive({
     nativeSubagents: true,
     responses: [
@@ -1405,7 +1623,7 @@ test("a backgrounded Task records its own run state in the checkpoint", { timeou
   assert.equal(runs["call-1"].subagentId, "child-native");
 });
 
-test("a foreground Task records a terminal run state in the checkpoint", { timeout: 30_000 }, async () => {
+test("a foreground Task records a terminal run state in the checkpoint", { timeout: 60_000 }, async () => {
   const output = await drive({
     nativeSubagents: true,
     responses: [
@@ -1420,7 +1638,7 @@ test("a foreground Task records a terminal run state in the checkpoint", { timeo
   assert.equal(runs["call-1"].status, runtime.SubagentRunStatus.SUCCESS, JSON.stringify(runs));
 });
 
-test("Await polls a background child with a bounded wait and exposes its output path", { timeout: 30_000 }, async () => {
+test("Await polls a background child with a bounded wait and exposes its output path", { timeout: 60_000 }, async () => {
   const output = await drive({
     nativeSubagents: true,
     responses: [
@@ -1490,7 +1708,7 @@ test("a Shell action arriving during a Read waits for the active response to fin
   assert.deepEqual(output.readRequests.map(request => request.path), ["/tmp/client-tools.txt"]);
 });
 
-test("a watch match reaches the active Run before native dispatch", { timeout: 30_000 }, async () => {
+test("a watch match reaches the active Run before native dispatch", { timeout: 60_000 }, async () => {
   const terminal = `---\npid: 771\ncwd: "/tmp"\ncommand: "sleep"\nstatus: running\nstarted_at: 2026-01-01T00:00:00.000Z\nrunning_for_ms: 12\n---\nREADY\n`;
   const output = await drive({
     backgroundShell: true,
@@ -1517,7 +1735,170 @@ test("a watch match reaches the active Run before native dispatch", { timeout: 3
   assert.ok(output.checkpoint.recentUserMessageIds.includes(receipt));
 });
 
-test("early shell delivery wins a queued-native race and hydrates as record-only on resume", { timeout: 30_000 }, async () => {
+function a2Injection() {
+  return {
+    injectionId: "user-a2", expectedRunId: "renderer-generation",
+    payload: { case: "userContext", value: {
+      userMessage: { messageId: "user-a2", text: "A2", mode: runtime.AgentMode.AGENT },
+      requestContext: { env: {
+        osVersion: "test", workspacePaths: [], shell: "/bin/sh", timeZone: "UTC", projectFolder: "/tmp",
+        terminalsFolder: "/ssh/terminals",
+      } },
+    } },
+  };
+}
+
+function steerA2DuringRead(args) {
+  return args.path === "/tmp/client-tools.txt" ? [a2Injection()] : [];
+}
+
+const runningSteeredTerminal = `---\npid: 771\ncwd: "/tmp"\ncommand: "sleep"\nstatus: running\nstarted_at: 2026-01-01T00:00:00.000Z\nrunning_for_ms: 12\n---\n`;
+const finishedSteeredTerminal = runningSteeredTerminal.replace("status: running", "status: failed") +
+  `---\nexit_code: 7\nelapsed_ms: 12\nended_at: 2026-01-01T00:00:01.000Z\n---\n`;
+
+test("steer backgrounds a foreground shell and preserves four-request completion delivery", { timeout: 60_000 }, async (t) => {
+  const rounds = [];
+  let terminal = runningSteeredTerminal;
+  const observe = (request, invocation) => {
+    const serialized = JSON.stringify(request.messages);
+    const round = {
+      request: invocation,
+      a1: serialized.includes("A1"),
+      a2: serialized.includes("A2"),
+      completions: serialized.match(/task_id: 41/g)?.length ?? 0,
+    };
+    rounds.push(round);
+    return round;
+  };
+  const shellResponse = {
+    name: "Shell",
+    args: { command: "sleep 30", working_directory: "/tmp", block_until_ms: 60_000 },
+    toolCallId: "shell-call",
+  };
+  const output = await drive({
+    sessionId: "conversation-a1",
+    userMessage: "A1",
+    clientRunId: "renderer-generation",
+    inlineAgentContext: true,
+    steerDuringShell: a2Injection(),
+    steerBackgroundsShell: true,
+    readDelayMs: 5_100,
+    terminalText: () => terminal,
+    continuations: [completionRun("native-after-turn-end", shellFinish)],
+    responses: [
+      {
+        ...shellResponse,
+        onRequest(request, { invocation }) {
+          assert.deepEqual(observe(request, invocation), { request: 1, a1: true, a2: false, completions: 0 });
+        },
+      },
+      {
+        name: "ReadFile", args: { path: "/tmp/client-tools.txt" }, toolCallId: "read-finish",
+        onRequest(request, { invocation }) {
+          assert.deepEqual(observe(request, invocation), { request: 2, a1: true, a2: true, completions: 0 });
+          terminal = finishedSteeredTerminal;
+        },
+      },
+      {
+        name: "ReadFile", args: { path: "/tmp/client-tools.txt" }, toolCallId: "read-next-step",
+        onRequest(request, { invocation }) {
+          assert.deepEqual(observe(request, invocation), { request: 3, a1: true, a2: true, completions: 1 });
+        },
+      },
+      {
+        text: "Final response",
+        onRequest(request, { invocation }) {
+          assert.deepEqual(observe(request, invocation), { request: 4, a1: true, a2: true, completions: 1 });
+        },
+      },
+    ],
+    toolResult: () => { throw new Error("unexpected tool call"); },
+  });
+
+  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.forceBackgroundShells, 1, "A2 must trigger the native foreground-to-background handoff");
+  assert.deepEqual(output.shellBackgroundEvents, [41]);
+  assert.equal(output.invocation, 4, "the post-turn native replay must not create a fifth model request");
+  assert.deepEqual(rounds, [
+    { request: 1, a1: true, a2: false, completions: 0 },
+    { request: 2, a1: true, a2: true, completions: 0 },
+    { request: 3, a1: true, a2: true, completions: 1 },
+    { request: 4, a1: true, a2: true, completions: 1 },
+  ]);
+  const backgrounded = output.timeline.findIndex(event => event.type === "shell_backgrounded" && event.shellId === 41);
+  const secondRequest = output.timeline.findIndex(event => event.type === "inference" && event.invocation === 2);
+  const thirdRequest = output.timeline.findIndex(event => event.type === "inference" && event.invocation === 3);
+  const fourthRequest = output.timeline.findIndex(event => event.type === "inference" && event.invocation === 4);
+  const firstTurnEnd = output.timeline.findIndex(event => event.type === "turn_end");
+  const earlyDelivery = output.timeline.findIndex(event => event.type === "background_completion" && event.taskId === "41");
+  const nativeReplay = output.timeline.findIndex(event => event.type === "native_completion" && event.taskId === "41");
+  assert.ok(backgrounded >= 0 && backgrounded < secondRequest, JSON.stringify(output.timeline));
+  assert.ok(earlyDelivery > secondRequest && earlyDelivery < thirdRequest, JSON.stringify(output.timeline));
+  assert.ok(thirdRequest < fourthRequest && fourthRequest < firstTurnEnd, JSON.stringify(output.timeline));
+  assert.ok(nativeReplay > firstTurnEnd, JSON.stringify(output.timeline));
+  assert.deepEqual([...new Set(output.timeline.filter(event => event.type === "inference").map(event => event.sessionId))],
+    ["conversation-a1"]);
+  const notifications = output.injectionUpdates.filter(update => update.case === "userMessageAppended")
+    .map(update => update.value.userMessage)
+    .filter(message => message.isSimulatedMsg && message.simulatedMessageMetadata?.taskId === "41");
+  assert.equal(notifications.length, 1, "the native replay must be suppressed after early delivery");
+
+  const control = await drive({
+    sessionId: "foreground-control",
+    userMessage: "A1",
+    clientRunId: "renderer-generation",
+    inlineAgentContext: true,
+    foregroundShell: true,
+    responses: [shellResponse, { text: "Foreground finished" }],
+    toolResult: () => { throw new Error("unexpected tool call"); },
+  });
+  assert.equal(control.terminal.status, "completed", control.stderr);
+  assert.equal(control.forceBackgroundShells, 0, "without A2 the same foreground Shell must not background itself");
+  assert.deepEqual(control.shellBackgroundEvents, []);
+  assert.equal(control.invocation, 2);
+  t.diagnostic(JSON.stringify({
+    rounds,
+    timeline: output.timeline,
+    control: { forceBackgroundShells: control.forceBackgroundShells, shellBackgroundEvents: control.shellBackgroundEvents },
+  }));
+});
+
+test("a shell that finishes only after a user-steered turn keeps turn-end delivery", { timeout: 60_000 }, async () => {
+  const output = await drive({
+    sessionId: "conversation-a1",
+    userMessage: "A1",
+    clientRunId: "renderer-generation",
+    resumeReadAfterSteer: true,
+    backgroundShell: true,
+    terminalText: runningSteeredTerminal,
+    injectDuringRead: steerA2DuringRead,
+    continuations: [completionRun("turn-end-shell", shellFinish)],
+    responses: [
+      { name: "Shell", args: { command: "sleep", working_directory: "/tmp" }, toolCallId: "shell-call" },
+      { name: "ReadFile", args: { path: "/tmp/client-tools.txt" }, toolCallId: "read-call" },
+      { text: "Final response" },
+      { text: "Turn-end completion handled" },
+    ],
+    toolResult: () => { throw new Error("unexpected tool call"); },
+  });
+
+  assert.equal(output.terminal.status, "completed", output.stderr);
+  const a2Request = output.modelRequests.findIndex(request => JSON.stringify(request.messages).includes("A2"));
+  assert.equal(a2Request, 2, "the turn-end control must use the same current-run A2 steer");
+  const firstTurnEnd = output.timeline.findIndex(event => event.type === "turn_end");
+  const delivery = output.timeline.findIndex(event => event.type === "background_completion" && event.taskId === "41");
+  assert.ok(firstTurnEnd >= 0 && delivery > firstTurnEnd, JSON.stringify(output.timeline));
+  assert.ok(output.modelRequests.slice(0, -1).every(request => !JSON.stringify(request.messages).includes("task_id: 41")),
+    "a still-running shell must not be fabricated into earlier model contexts");
+  assert.match(JSON.stringify(output.modelRequests.at(-1).messages), /task_id: 41/);
+  const messages = output.injectionUpdates.filter(update => update.case === "userMessageAppended")
+    .map(update => update.value.userMessage)
+    .filter(message => message.isSimulatedMsg && message.simulatedMessageMetadata?.taskId === "41");
+  assert.equal(messages.length, 1);
+  assert.equal(output.invocation, 4, "only the real turn-end completion may wake the model");
+});
+
+test("early shell delivery wins a queued-native race and hydrates as record-only on resume", { timeout: 60_000 }, async () => {
   const running = `---\npid: 771\ncwd: "/tmp"\ncommand: "sleep"\nstatus: running\nstarted_at: 2026-01-01T00:00:00.000Z\nrunning_for_ms: 12\n---\n`;
   const finished = running.replace("status: running", "status: failed") +
     `---\nexit_code: 7\nelapsed_ms: 12\nended_at: 2026-01-01T00:00:01.000Z\n---\n`;

@@ -1,0 +1,201 @@
+@use "../../styles/breakpoints" as bp;
+@use "../../styles/typography" as type;
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.count {
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  font-variant-numeric: tabular-nums;
+}
+
+.split {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+// Right column: preview on top, the plan action at the bottom right.
+.side {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+
+.list {
+  min-width: 0;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--vscode-sideBar-border);
+
+  &:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+  }
+}
+
+// Checkbox selects the session; the rest of the row focuses it.
+.list > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  cursor: pointer;
+
+  & + li {
+    border-top: 1px solid var(--vscode-sideBar-border);
+  }
+}
+
+.title {
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.list > li.active {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.meta {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  text-align: right;
+}
+
+.kind,
+.when {
+  color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
+  white-space: nowrap;
+}
+
+.preview {
+  min-width: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--vscode-sideBar-border);
+  padding: 10px 12px;
+
+  h3,
+  h4 {
+    margin: 0 0 8px;
+    font-size: type.$font-size-base;
+  }
+
+  h4 {
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+  }
+
+  dl {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 12px;
+  }
+
+  dl > div {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  dt {
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+  }
+
+  dd {
+    margin: 0;
+    font-size: type.$font-size-xs;
+    overflow-wrap: anywhere;
+  }
+}
+
+.id {
+  font-family: var(--oa-code-font);
+}
+
+.firstMessage {
+  margin: 0;
+  overflow: hidden;
+  font-size: type.$font-size-xs;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footer {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+
+  // Keep the action at the right edge even when it wraps below the checkbox.
+  > :last-child {
+    margin-left: auto;
+  }
+}
+
+.confirm {
+  display: grid;
+  gap: 12px;
+
+  ul {
+    margin: 0;
+    padding-left: 20px;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+.phraseField {
+  display: grid;
+  gap: 6px;
+
+  span {
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+  }
+}
+
+@media (max-width: bp.$stack) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+
+  .footer {
+    align-items: flex-start;
+    flex-direction: column;
+
+    > :last-child {
+      margin-left: 0;
+    }
+  }
+}

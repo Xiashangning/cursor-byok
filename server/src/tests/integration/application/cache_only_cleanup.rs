@@ -159,7 +159,6 @@ async fn storage_statistics_total_bytes_uses_the_reset_allowlist_only() {
         ("rules/rule.md", 13),
         ("local-loop/host.json", 17),
         ("local-loop.pid", 19),
-        ("service.runtime.json", 23),
         ("cursor-state.vscdb", 29),
         ("remote-ssh/ssh-config", 31),
         ("plugins/account.json", 4096),
@@ -173,11 +172,8 @@ async fn storage_statistics_total_bytes_uses_the_reset_allowlist_only() {
 
     let (status, body) = get(router, "/__byok-api__/api/settings/storage/statistics").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["cache_bytes"], 7);
-    assert_eq!(
-        body["total_bytes"],
-        7 + 2048 + 11 + 13 + 17 + 19 + 23 + 29 + 31
-    );
+    assert_eq!(body["cache_bytes"], 7 + 11);
+    assert_eq!(body["total_bytes"], 7 + 2048 + 11 + 13 + 17 + 19 + 29 + 31);
     store.pool().close().await;
 }
 

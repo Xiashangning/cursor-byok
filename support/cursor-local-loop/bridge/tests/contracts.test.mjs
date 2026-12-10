@@ -463,13 +463,18 @@ test("host returns a reconcile checkpoint or its error", async () => {
   assert.equal(fixture.sessions.length, 0);
 });
 
-test("host rejects an export barrier for an unopened session", async () => {
+test("host returns an export barrier error for an unopened session", async () => {
   const fixture = hostFixture();
   const service = hostApplication(fixture);
-  await assert.rejects(
-    service.checkpointBarrier(exportBarrier(), { send: async () => {} }),
-    /barrier target session is not open/,
-  );
+  const sent = [];
+  await service.checkpointBarrier(exportBarrier(), {
+    send: async (type, fields) => sent.push([type, fields]),
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], "checkpoint_result");
+  assert.equal(sent[0][1].response_to, 1);
+  assert.equal(sent[0][1].error.code, "stale-request");
+  assert.match(sent[0][1].error.message, /barrier target session is not open/);
 });
 
 test("host retries a failed close without faking success", async () => {
@@ -972,7 +977,7 @@ test("inference shares one cancel ack for concurrent cancellations", async () =>
   await bridge.finishRun(runIdentity);
 });
 
-test("agent tools use agent_tool_request frames and fail fixed tools", async () => {
+test("agent tools use agent_tool_request frames and fail XSearch", async () => {
   const calls = [];
   const search = Buffer.from([0x12, 0x00]);
   const fetch = Buffer.from([0x0a, 0x00]);
@@ -993,7 +998,6 @@ test("agent tools use agent_tool_request frames and fail fixed tools", async () 
   assert.deepEqual(await client.runWebFetch({ toBinary: () => Buffer.from([0x0a, 0x01, 0x75]) }), {
     result: { case: "success", value: { content: "" } },
   });
-  await assert.rejects(client.runGenerateImage(), (error) => codeOf(error) === "unsupported-tool");
   await assert.rejects(client.runXSearch(), (error) => codeOf(error) === "unsupported-tool");
   assert.deepEqual(calls, [
     ["agent_tool_request", "web_search"],

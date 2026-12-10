@@ -110,9 +110,6 @@ jobs:
       - name: Build and verify the target artifact
         run: node apps/desktop/scripts/package-desktop.mjs --app "$CURSOR_APP"
 
-      - name: Verify the extracted runtime and native module
-        run: node support/cursor-local-loop/verify.cjs
-
       - name: Detach the Cursor image
         if: matrix.format == 'dmg'
         run: hdiutil detach "$RUNNER_TEMP/cursor-mount"

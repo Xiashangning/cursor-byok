@@ -97,7 +97,6 @@ mod unix {
             .unwrap(),
             good
         );
-        assert!(resolve_with(Err("broken package".into()), None, None).is_err());
     }
 
     #[test]

@@ -3,18 +3,12 @@
 .metricsSection,
 .activitySection {
   min-width: 0;
-}
-
-.error,
-.loading {
-  margin: 0 0 10px;
-  font-size: type.$font-size-xs;
-}
-
-.error {
-  color: var(--vscode-errorForeground, #f48771);
+  display: grid;
+  gap: 10px;
 }
 
 .loading {
+  margin: 0;
   color: var(--vscode-descriptionForeground);
+  font-size: type.$font-size-xs;
 }

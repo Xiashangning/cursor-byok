@@ -31,6 +31,14 @@ use crate::{
 const TURN_QUEUE: usize = 64;
 const SWITCH_QUEUE: usize = 64;
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(60);
+const GENERATE_IMAGE_TOOL_DEADLINE: Duration = Duration::from_secs(125);
+
+fn tool_deadline(tool: WebTool) -> Duration {
+    match tool {
+        WebTool::GenerateImage => GENERATE_IMAGE_TOOL_DEADLINE,
+        WebTool::Search | WebTool::Fetch => TOOL_DEADLINE,
+    }
+}
 
 /// One client KV GET requested by the Node barrier. The switch coordinator
 /// resolves it against the target request's RunSSE/RunPoll route.
@@ -215,6 +223,7 @@ impl Bridge {
 
     pub async fn start_turn(&self, request: StartTurn) -> ServerResult<LocalTurn> {
         let process = self.ensure_process().await?;
+        let generate_image_enabled = self.tools.image_generation_enabled().await;
         let (sender, receiver) = mpsc::channel(TURN_QUEUE);
         let model_directory = Arc::new(tokio::sync::OnceCell::new());
         {
@@ -250,7 +259,8 @@ impl Bridge {
                     .switch_revision
                     .map(|revision| json!(revision))
                     .unwrap_or(serde_json::Value::Null),
-            );
+            )
+            .value("generate_image_enabled", json!(generate_image_enabled));
         if let Err(error) = process.lifecycle.send(frame).await {
             process.turns.lock().await.remove(&request.request_id);
             process.turns_changed.notify_one();
@@ -983,13 +993,21 @@ async fn handle_tool_request(tools: Arc<dyn AgentTools>, lifecycle: Arc<Lifecycl
             &frame,
             "unsupported-tool",
             "never",
-            "the local loop only proxies WebSearch and WebFetch",
+            "the local loop only proxies WebSearch, WebFetch, and GenerateImage",
         )
         .await;
         return;
     };
     let arguments = frame.binary().map(Vec::from).unwrap_or_default();
-    let result = tokio::time::timeout(TOOL_DEADLINE, tools.run(tool, arguments)).await;
+    let result = tokio::time::timeout(tool_deadline(tool), async {
+        if tool == WebTool::GenerateImage && !tools.image_generation_enabled().await {
+            return Err(ServerError::Protocol(
+                "image generation is not configured".into(),
+            ));
+        }
+        tools.run(tool, arguments).await
+    })
+    .await;
     let frame = match result {
         Ok(Ok(bytes)) => OutboundFrame::new(FrameType::AgentToolResult, lifecycle.id())
             .value("response_to", json!(correlation))

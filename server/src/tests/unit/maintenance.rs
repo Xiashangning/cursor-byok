@@ -160,7 +160,6 @@ fn create_controlled_targets(root: &Path) -> Vec<PathBuf> {
     vec![
         write_file(root, "local-loop/generated/manifest.json", &[0u8; 17]),
         write_file(root, "local-loop.pid", &[0u8; 19]),
-        write_file(root, "service.runtime.json", &[0u8; 23]),
         write_file(root, "cursor-state.vscdb", &[0u8; 29]),
         write_file(root, "cache/web/page.txt", &[0u8; 7]),
         write_file(
@@ -205,9 +204,9 @@ fn reset_scope_counts_only_the_controlled_direct_children() {
     let ca = write_file(root, "ca/root.crt", &[0u8; 1024]);
     let previous = write_file(root, "ca.previous-1/root.crt", &[0u8; 512]);
 
-    let expected = 17 + 19 + 23 + 29 + 7 + 2048 + 13 + 11 + 31;
+    let expected = 17 + 19 + 29 + 7 + 2048 + 13 + 11 + 31;
     assert_eq!(reset_scope_bytes(root).unwrap(), expected);
-    assert_eq!(crate::search::cache_bytes(root).unwrap(), 7);
+    assert_eq!(crate::search::cache_bytes(root).unwrap(), 7 + 11);
     assert!(plugins.is_file());
     assert!(ca.is_file());
     assert!(previous.is_file());

@@ -384,6 +384,7 @@ async fn empty_model_catalog_replaces_stale_models_and_refresh_uses_current_toke
 }
 
 #[tokio::test]
+#[ignore = "requires deno"]
 async fn vendor_browser_callback_persists_resources_and_syncs_models() {
     let executable = PathBuf::from("deno");
     let fixture = tempfile::tempdir().unwrap();

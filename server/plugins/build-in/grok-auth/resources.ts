@@ -1,7 +1,7 @@
 import type { JsonValue, PluginContext } from "cursor-byok:plugin";
 import { isSuccess } from "cursor-byok:plugin";
 import type { CredentialCandidate } from "cursor-byok:credentials";
-import { credentialImportSupport, jwtAccountIdentity } from "cursor-byok:credentials";
+import { accountImportSupport, jwtAccountIdentity } from "cursor-byok:credentials";
 import { clampPercent, jwtDisplayName, number, object, text, timestampMs } from "cursor-byok:json";
 import type {
   ResourceDraft,
@@ -248,7 +248,7 @@ export async function refreshAccount(
   };
 }
 
-export const credentialImport = credentialImportSupport({
+export const credentialImport = accountImportSupport({
   providerName: "Grok",
   envKey: "XAI_API_KEY",
   draft: credentialDraft,

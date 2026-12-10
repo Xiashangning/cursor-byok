@@ -17,7 +17,8 @@ type ModalProps = {
   role?: "dialog" | "alertdialog";
   ariaDescribedBy?: string;
   initialFocus?: "first" | "submit";
-  onClose: () => void;
+  /** Omit for a blocking dialog that offers no way out. */
+  onClose?: () => void;
   onSubmit?: () => void;
   secondaryAction?: ReactNode;
   closeLabel?: string;
@@ -53,7 +54,7 @@ export function Modal({ id, open, title, children, banner, busy, wide, compact, 
     const onKey = (event: KeyboardEvent) => {
       const modals = document.querySelectorAll('[aria-modal="true"]');
       if (event.defaultPrevented || modals.item(modals.length - 1) !== dialog.current) return;
-      if (event.key === "Escape" && !busyRef.current) {
+      if (event.key === "Escape" && !busyRef.current && closeRef.current) {
         event.preventDefault();
         closeRef.current();
         return;
@@ -97,7 +98,7 @@ export function Modal({ id, open, title, children, banner, busy, wide, compact, 
       {banner && <div className={styles.banner}>{banner}</div>}
       <ScrollableContent alwaysShowVertical className={styles.body} contentClassName={styles.bodyContent}>{children}</ScrollableContent>
       <footer>
-        <button type="button" className={controls.secondary} disabled={busy} onClick={onClose}>{closeLabel}</button>
+        {onClose && <button type="button" className={controls.secondary} disabled={busy} onClick={onClose}>{closeLabel}</button>}
         {secondaryAction}
         {onSubmit && <button ref={submitButton} type="button" className={controls.primary} disabled={busy || submitDisabled} onClick={onSubmit}>{busy ? t("处理中…") : submitLabel}</button>}
       </footer>

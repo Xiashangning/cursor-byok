@@ -163,6 +163,7 @@ const RUN_REQUEST_REQUIRED: Fields = fields![
     "conversation_identity" => object(validate_conversation_identity),
     "workspace_override" => nullable_object(validate_workspace_override),
     "switch_revision" => nullable(FieldKind::SwitchRevision),
+    "generate_image_enabled" => field(FieldKind::Bool),
 ];
 const CLIENT_MESSAGE_REQUIRED: Fields = fields![
     "request_id" => field(FieldKind::Id),

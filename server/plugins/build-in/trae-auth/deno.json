@@ -5,6 +5,7 @@
     "cursor-byok:model": "../../../src/plugin/sdk/model.ts",
     "cursor-byok:resource": "../../../src/plugin/sdk/resource.ts",
     "cursor-byok:json": "../../../src/plugin/sdk/json.ts",
+    "cursor-byok:credentials": "../../../src/plugin/sdk/credentials.ts",
     "cursor-byok:stream": "../../../src/plugin/sdk/stream.ts"
   },
   "fmt": {

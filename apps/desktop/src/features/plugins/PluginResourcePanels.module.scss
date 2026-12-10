@@ -1,3 +1,4 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/typography" as type;
 
 .panel {
@@ -11,21 +12,31 @@
   flex-direction: column;
   gap: 10px;
   padding: 16px;
-
-  > span {
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    overflow-wrap: anywhere;
-  }
 }
 
-.actions,
 .toolbar,
 .pagination {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.toolbar {
+  input {
+    min-width: 180px;
+    flex: 1 1 220px;
+  }
+}
+
+.pagination {
+  justify-content: center;
+
+  span {
+    color: var(--vscode-descriptionForeground);
+    font-size: type.$font-size-xs;
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 .deviceCode {
@@ -39,43 +50,15 @@
     color: var(--vscode-descriptionForeground);
     font-size: type.$font-size-xs;
   }
-
-  button {
-    min-width: 0;
-    max-width: 240px;
-    overflow: hidden;
-    padding: 6px 10px;
-    color: var(--vscode-foreground);
-    font-family: var(--oa-code-font);
-    letter-spacing: 0.08em;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    background: var(--vscode-textCodeBlock-background);
-    border: 1px solid var(--vscode-sideBar-border);
-    border-radius: 4px;
-    cursor: pointer;
-  }
-
-  button.copy {
-    padding: 6px 2px;
-    color: var(--vscode-textLink-foreground);
-    font-family: inherit;
-    font-size: type.$font-size-xs;
-    letter-spacing: normal;
-    background: none;
-    border: none;
-
-    &:hover {
-      text-decoration: underline;
-    }
-  }
 }
 
-.toolbar {
-  input {
-    min-width: 180px;
-    flex: 1 1 220px;
-  }
+// The value keeps its code typography; the box comes from controls.secondary.
+.deviceCodeValue {
+  max-width: 240px;
+  overflow: hidden;
+  font-family: var(--oa-code-font);
+  letter-spacing: 0.08em;
+  text-overflow: ellipsis;
 }
 
 .resourceSection,
@@ -85,10 +68,13 @@
   gap: 8px;
 }
 
+.resourceScroller {
+  max-height: min(420px, 60vh);
+}
+
 .providerCard {
   display: flex;
   flex-direction: column;
-  padding: 0;
   overflow: hidden;
 }
 
@@ -113,21 +99,13 @@
   }
 }
 
-.providerActions {
-  flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .resourceRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 12px;
+  cursor: pointer;
 }
 
 .resourceIdentity {
@@ -151,14 +129,19 @@
   gap: 8px;
 }
 
-.resourceStateMessage {
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-xs;
-  overflow-wrap: anywhere;
+.tierBadge {
+  padding: 1px 6px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--vscode-badge-background) 30%, transparent);
 }
 
-.resourceStateMessage[role="alert"] {
-  color: var(--vscode-errorForeground, #f48771);
+.tierPro {
+  color: var(--vscode-foreground);
+  border-color: var(--vscode-sideBar-border);
+}
+
+.rowActions {
+  gap: 6px;
 }
 
 .resourceRowDisabled {
@@ -172,157 +155,12 @@
   gap: 6px;
 }
 
-.metricBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  color: var(--vscode-badge-foreground, #ccc);
-  font-size: type.$font-size-2xs;
-  font-weight: 500;
-  line-height: 1.2;
-  background: color-mix(in srgb, var(--vscode-badge-background, #333) 40%, transparent);
-  border: 1px solid color-mix(in srgb, var(--vscode-sideBar-border, #444) 40%, transparent);
-  border-radius: 4px;
-
-  .metricPrefix {
-    font-weight: 600;
-  }
-
-  .metricValue {
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.proBadge,
-.freeBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-2xs;
+.metricPrefix {
   font-weight: 600;
-  background: color-mix(in srgb, var(--vscode-badge-background, #333) 30%, transparent);
-  border: 1px solid color-mix(in srgb, var(--vscode-sideBar-border, #444) 40%, transparent);
-  border-radius: 4px;
 }
 
-.proBadge {
-  color: var(--vscode-foreground);
-  border-color: var(--vscode-sideBar-border);
-}
-
-.resourceActions {
-  flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.actionIconButton {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  color: var(--vscode-descriptionForeground);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    color: var(--vscode-foreground);
-    background: var(--vscode-list-hoverBackground);
-    border-color: var(--vscode-sideBar-border);
-  }
-
-  &:focus-visible,
-  &.actionDeleteButton:focus-visible {
-    outline: 1px solid var(--vscode-focusBorder);
-    outline-offset: 1px;
-  }
-
-  &:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-}
-
-.actionDeleteButton {
-  &:hover:not(:disabled) {
-    color: var(--vscode-errorForeground, #f48771);
-    background: color-mix(in srgb, var(--vscode-errorForeground, #f48771) 10%, transparent);
-    border-color: color-mix(in srgb, var(--vscode-errorForeground, #f48771) 30%, transparent);
-  }
-}
-
-.refreshingSpin {
-  opacity: 0.7;
-
-  > div {
-    animation: spin 0.8s linear infinite;
-  }
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.readyBadge,
-.coolingBadge,
-.invalidBadge,
-.disabledBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 0;
-  font-size: type.$font-size-2xs;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.badgeDot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-}
-
-.readyBadge {
-  color: var(--vscode-testing-iconPassed, #73c991);
-
-  .badgeDot {
-    background: currentColor;
-  }
-}
-
-.coolingBadge {
-  color: var(--vscode-editorWarning-foreground, #cca700);
-
-  .badgeDot {
-    background: currentColor;
-  }
-}
-
-.invalidBadge {
-  color: var(--vscode-errorForeground, #f48771);
-
-  .badgeDot {
-    background: currentColor;
-  }
-}
-
-.disabledBadge {
-  color: var(--vscode-descriptionForeground);
-
-  .badgeDot {
-    background: currentColor;
-  }
+.metricValue {
+  font-variant-numeric: tabular-nums;
 }
 
 .modelsView {
@@ -338,31 +176,6 @@
   gap: 10px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--vscode-sideBar-border);
-
-  .backButton {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    color: var(--vscode-descriptionForeground);
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    cursor: pointer;
-
-    &:hover {
-      color: var(--vscode-foreground);
-      background: var(--vscode-list-hoverBackground);
-    }
-
-    &:focus-visible {
-      outline: 1px solid var(--vscode-focusBorder);
-      outline-offset: 1px;
-    }
-  }
 
   .headerTitle {
     min-width: 0;
@@ -415,28 +228,7 @@
     position: absolute;
     top: 50%;
     right: 6px;
-    width: 22px;
-    height: 22px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-2xs;
-    background: transparent;
-    border: 0;
-    border-radius: 4px;
-    cursor: pointer;
     transform: translateY(-50%);
-
-    &:hover {
-      color: var(--vscode-foreground);
-      background: var(--vscode-list-hoverBackground);
-    }
-
-    &:focus-visible {
-      outline: 1px solid var(--vscode-focusBorder);
-    }
   }
 }
 
@@ -462,46 +254,10 @@
   }
 }
 
-.modelBatchActions {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-
-  .pillButton {
-    padding: 5px 8px;
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    cursor: pointer;
-
-    &:hover {
-      color: var(--vscode-foreground);
-      background: var(--vscode-list-hoverBackground);
-    }
-
-    &:focus-visible {
-      outline: 1px solid var(--vscode-focusBorder);
-      outline-offset: 1px;
-    }
-  }
-}
-
 .modelsViewList {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.emptySearch {
-  padding: 32px 16px;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-xs;
-  text-align: center;
-  border: 1px dashed var(--vscode-sideBar-border);
-  border-radius: 4px;
 }
 
 .modelItem {
@@ -549,7 +305,7 @@
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--vscode-focusBorder, #007fd4);
+  accent-color: var(--vscode-focusBorder);
   cursor: pointer;
 }
 
@@ -589,12 +345,6 @@
   gap: 8px;
 }
 
-.actionDescription {
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-xs;
-  overflow-wrap: anywhere;
-}
-
 .actionCard {
   display: flex;
   align-items: flex-start;
@@ -617,34 +367,11 @@
 }
 
 .success {
-  color: var(--vscode-testing-iconPassed, #73c991);
+  color: var(--vscode-testing-iconPassed);
   font-size: type.$font-size-xs;
 }
 
-.empty {
-  padding: 24px;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-xs;
-  text-align: center;
-}
-
-.pagination {
-  justify-content: center;
-
-  span {
-    color: var(--vscode-descriptionForeground);
-    font-size: type.$font-size-xs;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.error {
-  color: var(--vscode-errorForeground, #f48771);
-  font-size: type.$font-size-xs;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 640px) {
+@media (max-width: bp.$stack) {
   .providerRow,
   .resourceRow,
   .actionCard {
@@ -652,8 +379,7 @@
     flex-direction: column;
   }
 
-  .providerActions,
-  .resourceActions {
+  .rowActions {
     justify-content: flex-start;
   }
 
@@ -661,25 +387,5 @@
     align-items: stretch;
     flex-direction: column;
     gap: 6px;
-  }
-
-  .modelBatchActions {
-    justify-content: flex-end;
-  }
-}
-
-@media (max-width: 420px) {
-  .resourceIdentity {
-    flex-wrap: wrap;
-  }
-
-  .deviceCode button {
-    max-width: 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .refreshingSpin > div {
-    animation: none;
   }
 }

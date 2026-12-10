@@ -655,7 +655,7 @@ pub fn normalize_model_input(input: &ModelConfigInput) -> Result<ModelConfigInpu
         .map(String::from);
     let base_url = normalize_request_url(&input.base_url)?;
     let api_key = required(&input.api_key, "model API key")?;
-    let tooltip_data = required(&input.tooltip_data, "model tooltip")?;
+    let tooltip_data = input.tooltip_data.trim().to_owned();
     // Empty upstream IDs are editable drafts; execution rejects them.
     let model_id = input.model_id.trim().to_owned();
     let fast_model_id = input.fast_model_id.trim().to_owned();

@@ -163,4 +163,3 @@ Use ? → Need context?
 | Domain error strategy | m13-domain-error |
 | Crate boundaries | m11-ecosystem |
 | Type-safe errors | m05-type-driven |
-| Mental models | m14-mental-model |

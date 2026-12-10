@@ -131,4 +131,3 @@ From design decisions to implementation:
 | Need smart pointers | m02-resource |
 | Need interior mutability | m03-mutability |
 | Data is domain entity | m09-domain |
-| Learning ownership concepts | m14-mental-model |

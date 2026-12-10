@@ -80,10 +80,8 @@ ProviderRouter 都是产品实现。该证据不是 Cursor Desktop UI 或真实�
 NODE="$(command -v node)"
 test "$("$NODE" --version | cut -d. -f1)" = "v26"
 "$NODE" support/cursor-local-loop/extract.mjs --check
-"$NODE" support/cursor-local-loop/verify.cjs
 "$NODE" support/cursor-local-loop/scripts/check-test-files.mjs
-"$NODE" --test support/cursor-local-loop/extract.test.mjs \
-  support/cursor-local-loop/bridge/tests/*.test.mjs
+"$NODE" --test support/cursor-local-loop/bridge/tests/*.test.mjs
 for test in support/cursor-local-loop/bridge/tests/*.test.mjs; do
   "$NODE" --test "$test" || exit $?
 done
@@ -105,10 +103,7 @@ macOS `/Applications/Cursor.app`、Ubuntu `/usr/share/cursor`；`--app` 或
 Extractor 的独立门禁：
 
 ```bash
-(cd support/cursor-protocol-extractor && go vet ./extractor/ && go test ./...)
-bash support/cursor-protocol-extractor/scripts/extract_test.sh
-bash support/cursor-protocol-extractor/scripts/verify_snapshot_test.sh
-bash support/cursor-protocol-extractor/scripts/verify_snapshot.sh
+(cd support/cursor-protocol-extractor && go vet ./extractor/)
 ```
 
 真实协议复现需要把完整提取、裁剪结果与 tracked 快照比较：

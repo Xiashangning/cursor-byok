@@ -224,6 +224,22 @@ pub fn api_router(service: ControlService) -> Router {
             get(settings::get_tab).put(settings::update_tab),
         )
         .route(
+            "/__byok-api__/api/settings/image-generation",
+            get(settings::get_image_generation).put(settings::update_image_generation),
+        )
+        .route(
+            "/__byok-api__/api/cursor/cleanup/scan",
+            get(settings::scan_cursor_cleanup),
+        )
+        .route(
+            "/__byok-api__/api/cursor/cleanup/plan",
+            post(settings::plan_cursor_cleanup),
+        )
+        .route(
+            "/__byok-api__/api/cursor/cleanup/apply",
+            post(settings::apply_cursor_cleanup),
+        )
+        .route(
             "/__byok-api__/api/settings/desktop",
             get(settings::get_desktop).put(settings::update_desktop),
         )

@@ -59,6 +59,20 @@ function editorHarness() {
       target.current = create();
     },
   };
+  // Presentation children are rendered for real when they are function
+  // components, so tests read the fields the editors actually compose.
+  const visit = (value: any, predicate: (node: Node) => boolean): Node | undefined => {
+    if (!value || typeof value !== "object") return;
+    if (typeof value.type === "function") {
+      const found = visit(value.type(value.props), predicate);
+      if (found) return found;
+    }
+    if (value.type && value.props && predicate(value)) return value;
+    for (const child of Object.values(value)) {
+      const found = visit(child, predicate);
+      if (found) return found;
+    }
+  };
   const render = () => {
     for (let pass = 0; pass < 100; pass++) {
       dirty = false;
@@ -79,15 +93,7 @@ function editorHarness() {
     },
     save() { ref.current.save(); return saved.at(-1); },
     node(type: string, predicate: (node: Node) => boolean = () => true): Node {
-      const visit = (value: any): Node | undefined => {
-        if (!value || typeof value !== "object") return;
-        if (value.type === type && value.props && predicate(value)) return value;
-        for (const child of Object.values(value)) {
-          const found = visit(child);
-          if (found) return found;
-        }
-      };
-      const found = visit(tree);
+      const found = visit(tree, (node) => node.type === type && predicate(node));
       assert.ok(found, `missing component ${type}`);
       return found;
     },
@@ -127,39 +133,53 @@ const model: PluginModelDescriptor = {
 async function fixture() {
   const modelDefaults = await import("../src/shared/utils/modelDefaults.ts");
   (globalThis as any).t = (text: string, values: Record<string, string> = {}) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+  const modelAxes = await import("../src/features/models/modelAxes.ts");
   const modelDraft = await import("../src/features/models/modelDraft.ts");
   const modelTooltip = await import("../src/features/models/modelTooltip.ts");
-  const module = { exports: {} as any };
   const h = editorHarness();
-  runInNewContext(await compile("features/models/PluginModelEditor.tsx"), {
-    module,
-    exports: module.exports,
-    t: (text: string) => text,
-    console,
-    Error,
-    require: (id: string) => {
-      if (id === "../../shared/utils/modelDefaults") return modelDefaults;
-      if (id === "./modelDraft") return modelDraft;
-      if (id === "./modelTooltip") return modelTooltip;
-      if (id === "react") return h.hooks;
-      if (id === "react/jsx-runtime") return {
-        jsx: (type: string, props: Record<string, any>) => ({ type, props }),
-        jsxs: (type: string, props: Record<string, any>) => ({ type, props }),
-        Fragment: "Fragment",
-      };
-      const leaves: Record<string, Record<string, string>> = {
-        "../../shared/ui/Checkbox": { Checkbox: "Checkbox" },
-        "../../shared/ui/FormControls": { FormField: "FormField", TextInput: "TextInput" },
-        "../../shared/ui/MarkdownInput": { MarkdownInput: "MarkdownInput" },
-        "../../shared/ui/Select": { Select: "Select" },
-        "./ToggleJsonField": { ToggleJsonField: "ToggleJsonField" },
-      };
-      if (id in leaves) return leaves[id];
-      if (id.endsWith(".scss")) return {};
-      throw new Error(`unmocked module import in test harness: ${id}`);
-    },
+  const leaves: Record<string, Record<string, string>> = {
+    "../../shared/ui/Checkbox": { Checkbox: "Checkbox" },
+    "../../shared/ui/FormControls": { FormField: "FormField", TextInput: "TextInput" },
+    "../../shared/ui/MarkdownInput": { MarkdownInput: "MarkdownInput" },
+    "../../shared/ui/Select": { Select: "Select" },
+    "./ToggleJsonField": { ToggleJsonField: "ToggleJsonField" },
+  };
+  const jsx = {
+    jsx: (type: string, props: Record<string, any>) => ({ type, props }),
+    jsxs: (type: string, props: Record<string, any>) => ({ type, props }),
+    Fragment: "Fragment",
+  };
+  const load = async (path: string, mocks: Record<string, any>) => {
+    const loaded = { exports: {} as any };
+    runInNewContext(await compile(path), {
+      module: loaded,
+      exports: loaded.exports,
+      t: (text: string) => text,
+      console,
+      Error,
+      require: (id: string) => {
+        if (id in mocks) return mocks[id];
+        if (id === "react/jsx-runtime") return jsx;
+        if (id in leaves) return leaves[id];
+        if (id.endsWith(".scss")) return {};
+        throw new Error(`unmocked module import in test harness: ${id}`);
+      },
+    });
+    return loaded.exports;
+  };
+  const modelDetails = await load("features/models/ModelDetailsFields.tsx", {
+    "../../shared/utils/modelDefaults": modelDefaults,
+    "./modelAxes": modelAxes,
   });
-  return { module: module.exports, h };
+  const module = await load("features/models/PluginModelEditor.tsx", {
+    "../../shared/utils/modelDefaults": modelDefaults,
+    "./modelAxes": modelAxes,
+    "./ModelDetailsFields": modelDetails,
+    "./modelDraft": modelDraft,
+    "./modelTooltip": modelTooltip,
+    react: h.hooks,
+  });
+  return { module, h };
 }
 
 test("a blank display name cannot be saved", async () => {

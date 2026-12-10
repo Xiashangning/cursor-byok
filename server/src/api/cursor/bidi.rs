@@ -163,18 +163,26 @@ impl ResolvedTarget {
 fn submitted_model(
     request: &agent::AgentRunRequest,
 ) -> Option<(&str, &[agent::requested_model::ModelParameterValue])> {
-    if let Some(model) = request
+    // A concrete requested_model wins. Legacy model_details may supply the
+    // concrete BYOK target behind Auto's `default` placeholder.
+    let requested = request
         .requested_model
         .as_ref()
-        .filter(|m| !m.model_id.trim().is_empty())
-    {
+        .filter(|model| !model.model_id.trim().is_empty());
+    if let Some(model) = requested.filter(|model| model.model_id.trim() != "default") {
         return Some((&model.model_id, &model.parameters));
     }
-    let details = request
+    if let Some(details) = request
         .model_details
         .as_ref()
-        .filter(|m| !m.model_id.trim().is_empty())?;
-    Some((&details.model_id, &[]))
+        .filter(|model| !model.model_id.trim().is_empty())
+    {
+        let parameters = requested
+            .map(|model| model.parameters.as_slice())
+            .unwrap_or_default();
+        return Some((&details.model_id, parameters));
+    }
+    requested.map(|model| (model.model_id.as_str(), model.parameters.as_slice()))
 }
 
 pub fn requested_selection(
@@ -245,7 +253,8 @@ pub async fn simulated_parallel_build_session(
 }
 
 /// Resolves a first append to Local or Official. Projection continuation is
-/// only used when the request carries no model identity. An explicit different
+/// used when the request carries no model identity, or when a saved Local route
+/// receives Auto's unresolved `default` placeholder. An explicit different
 /// model is a switch.
 pub async fn resolve_target(
     registry: &TransportRegistry,
@@ -259,6 +268,17 @@ pub async fn resolve_target(
     let (session_id, requested) = requested_target(registry, decoded, request).await?;
     let switches = registry.switches();
     if let Some(projection) = registry.store().conversation_route(&session_id).await? {
+        // Cursor omits legacy model_details whenever selectedModels is present.
+        // Auto's `default` therefore supplies no replacement for a saved Local
+        // route. Keep Official Auto switches unchanged; new Auto stays Official.
+        let saved_local = matches!(&projection.route, crate::store::RouteKind::Local);
+        let requested = requested.filter(|selection| {
+            !(saved_local
+                && matches!(
+                    selection,
+                    ModelSelection::Official { model, .. } if model.trim() == "default"
+                ))
+        });
         let retry = switches.retry_required(&session_id);
         let Some(selection) = requested else {
             if retry {

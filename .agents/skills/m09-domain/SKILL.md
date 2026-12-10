@@ -58,7 +58,7 @@ To domain constraints (Layer 3):
 ```
 "How should I model a Transaction?"
     ↑ Ask: What domain rules govern transactions?
-    ↑ Check: domain-fintech (audit, precision requirements)
+    ↑ Check: Business rules (audit, precision requirements)
     ↑ Check: Business stakeholders (what invariants?)
 ```
 

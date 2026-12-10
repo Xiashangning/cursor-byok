@@ -55,17 +55,25 @@ async fn fixed_service_port_is_effective_and_rejects_saved_overrides() {
 }
 
 #[tokio::test]
-async fn zero_service_port_is_rejected_while_zero_proxy_port_stays_random() {
+async fn zero_service_port_preserves_saved_ports_while_zero_proxy_port_is_allowed() {
     let (store, service, _directory) = service().await;
-
+    service
+        .patch_ports(PortSettingsPatch {
+            service_port: Some(40001),
+            proxy_port: Some(40002),
+        })
+        .await
+        .unwrap();
     let error = service
         .patch_ports(PortSettingsPatch {
             service_port: Some(0),
-            ..Default::default()
+            proxy_port: Some(0),
         })
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("1 and 65535"), "{error}");
+    assert!(error.to_string().contains("service_port"), "{error}");
+    let stored = store.port_settings().await.unwrap();
+    assert_eq!((stored.service_port, stored.proxy_port), (40001, 40002));
 
     let saved = service
         .patch_ports(PortSettingsPatch {

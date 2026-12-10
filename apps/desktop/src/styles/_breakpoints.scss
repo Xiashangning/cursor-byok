@@ -1,0 +1,6 @@
+// Every layout collapse in the app uses one of these three widths.
+// Two-column content stacks at $stack, secondary table columns hide at $table,
+// and only the outermost shell chrome shrinks at $shell.
+$stack: 680px;
+$table: 1050px;
+$shell: 1040px;

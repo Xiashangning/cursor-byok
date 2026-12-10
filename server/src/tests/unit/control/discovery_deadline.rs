@@ -55,10 +55,10 @@ async fn overall_deadline_bounds_pagination_that_keeps_advancing() {
     )
     .await
     .unwrap_err();
+    assert!(error.to_string().contains("overall deadline"), "{error}");
     let elapsed = started.elapsed();
     task.abort();
     let _ = task.await;
-    assert!(error.to_string().contains("overall deadline"), "{error}");
     // The handler sleeps 50 ms per page, so a 1 s budget is structural on the
     // low side (the run cannot end earlier) and 1.5 s leaves scheduler
     // headroom. Pinning only the upper bound would accept a regression to a

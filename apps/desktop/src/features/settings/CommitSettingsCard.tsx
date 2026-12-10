@@ -14,6 +14,7 @@ import {
 import { useI18n } from "../../i18n/store";
 import { appStore, useAppStore } from "../../shared/store/appStore";
 import { Button } from "../../shared/ui/Button";
+import row from "../../shared/ui/CardRow.module.scss";
 import { Modal } from "../../shared/ui/Modal";
 import { ModelSelect, type ModelSelectOption } from "../../shared/ui/ModelSelect";
 import { Select } from "../../shared/ui/Select";
@@ -335,51 +336,49 @@ export function CommitSettingsCard() {
   return (
     <>
       <TitledCard title="Commit" action={action}>
-        <div className={styles.content}>
-          <div className={styles.row}>
-            <div className={styles.details}>
-              <strong>{t("调用方式")}</strong>
-              {modeDescription && <small>{modeDescription}</small>}
-            </div>
-            {editing ? <div className={styles.select}>
-              <Select
-                value={modeDraft}
-                ariaLabel={t("调用方式")}
-                disabled={savingModel}
-                options={[
-                  { value: "direct", label: t("直连") },
-                  { value: "custom", label: t("自定义") },
-                ]}
-                onChange={(mode) => setModeDraft(mode as CommitMode)}
-              />
-            </div> : <span className={styles.value}>{view ? commitModeLabel(view.mode) : t("加载中…")}</span>}
+        <div className={row.row}>
+          <div className={row.details}>
+            <strong>{t("调用方式")}</strong>
+            {modeDescription && <small className={row.hint}>{modeDescription}</small>}
           </div>
-          {!editing && view?.mode === "custom" && <div className={styles.row}>
-            <div className={styles.details}>
-              <strong>{t("生成模型")}</strong>
-              {!selectedModel && <small>{t("所选模型已不可用，请重新选择。")}</small>}
-            </div>
-            <span className={styles.value}>{selectedModelLabel}</span>
-          </div>}
-          {editing && modeDraft === "custom" && <div className={styles.row}>
-            <div className={styles.details}>
-              <strong>{t("生成模型")}</strong>
-              <small>{customWithoutModel && modelDraft
-                ? t("所选模型已不可用，请重新选择。")
-                : t("只列出已配置且已启用的内置与插件模型。")}</small>
-            </div>
-            <div className={styles.select}>
-              <ModelSelect
-                mode="single"
-                value={modelDraft}
-                options={modelOptions}
-                disabled={savingModel}
-                label={t("生成模型")}
-                onChange={setModelDraft}
-              />
-            </div>
-          </div>}
+          {editing ? <div className={row.control}>
+            <Select
+              value={modeDraft}
+              ariaLabel={t("调用方式")}
+              disabled={savingModel}
+              options={[
+                { value: "direct", label: t("直连") },
+                { value: "custom", label: t("自定义") },
+              ]}
+              onChange={(mode) => setModeDraft(mode as CommitMode)}
+            />
+          </div> : <span className={row.value}>{view ? commitModeLabel(view.mode) : t("加载中…")}</span>}
         </div>
+        {!editing && view?.mode === "custom" && <div className={row.row}>
+          <div className={row.details}>
+            <strong>{t("生成模型")}</strong>
+            {!selectedModel && <small className={row.hint}>{t("所选模型已不可用，请重新选择。")}</small>}
+          </div>
+          <span className={row.value}>{selectedModelLabel}</span>
+        </div>}
+        {editing && modeDraft === "custom" && <div className={row.row}>
+          <div className={row.details}>
+            <strong>{t("生成模型")}</strong>
+            <small className={row.hint}>{customWithoutModel && modelDraft
+              ? t("所选模型已不可用，请重新选择。")
+              : t("只列出已配置且已启用的内置与插件模型。")}</small>
+          </div>
+          <div className={row.control}>
+            <ModelSelect
+              mode="single"
+              value={modelDraft}
+              options={modelOptions}
+              disabled={savingModel}
+              label={t("生成模型")}
+              onChange={setModelDraft}
+            />
+          </div>
+        </div>}
       </TitledCard>
 
       <Modal

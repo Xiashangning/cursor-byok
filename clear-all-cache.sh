@@ -16,7 +16,7 @@ usage() {
 cursor-db-maintenance 都要求数据库是已存在的普通文件，并拒绝符号链接。
 
 完整清空删除所有可安全结算的 best-of-n worktree 目录与分支、local-loop、
-service.runtime.json、cursor-state.vscdb、cache（含嵌入模型权重）、rules、
+cursor-state.vscdb、cache（含嵌入模型权重）、rules、
 remote-ssh 生成文件、logs，以及 Calls、路由和 worktree 登记。
 保留数据库与 schema、模型配置、应用设置、整个 plugins 目录和本地 CA。
 

@@ -2,15 +2,51 @@
 
 use super::*;
 
-// The web tool wire bytes flow into the real search backend and back
-// backend and back without a second JSON shape.
+// Tool wire bytes cross the bridge without a second JSON shape.
 
 use std::collections::HashMap;
 
-use axum::{routing::get, Router};
+use axum::{
+    body::Bytes,
+    routing::{get, post},
+    Json, Router,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use prost::Message;
 
 use crate::search::{FetchedPage, HtmlEngine, WebFetch, WebSearch};
+
+const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+fn encoded_png(width: u32, height: u32) -> String {
+    let image = image::DynamicImage::new_rgba8(width, height);
+    let mut output = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut output, image::ImageFormat::Png)
+        .unwrap();
+    STANDARD.encode(output.into_inner())
+}
+
+async fn configured_image_tools(address: std::net::SocketAddr) -> WebTools {
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    store
+        .set_image_generation_settings(crate::store::ImageGenerationSettingsInput {
+            base_url: format!("http://{address}/v1"),
+            model: "gpt-image-fixture".into(),
+            api_key: "local-secret".into(),
+        })
+        .await
+        .unwrap();
+    WebTools::managed(store)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .unwrap_or_else(|| panic!("missing bytes: {}", String::from_utf8_lossy(needle)))
+}
 
 fn search_request(term: &str) -> Vec<u8> {
     RunWebSearchRequest {
@@ -28,6 +64,471 @@ fn fetch_request(url: &str) -> Vec<u8> {
         ..Default::default()
     }
     .encode_to_vec()
+}
+
+fn generate_image_request(description: &str, aspect_ratio: Option<&str>) -> Vec<u8> {
+    RunGenerateImageRequest {
+        description: description.into(),
+        reference_images: Vec::new(),
+        model_id: "runtime-chat-model".into(),
+        max_mode: true,
+        aspect_ratio: aspect_ratio.map(Into::into),
+    }
+    .encode_to_vec()
+}
+
+#[test]
+fn official_generate_image_wire_matches_the_installed_runtime() {
+    // Literal tags from Cursor 3.27.22's generated RunGenerateImage* classes.
+    let request_wire = b"\x0a\x04draw\x12\x15\x0a\x08aGVhZA==\x12\x09image/png\x1a\x0druntime-model\x20\x01\x2a\x0416:9";
+    let request = RunGenerateImageRequest::decode(request_wire.as_slice()).unwrap();
+    assert_eq!(request.description, "draw");
+    assert_eq!(
+        request.reference_images,
+        vec![GenerateImageReferenceImage {
+            data: "aGVhZA==".into(),
+            mime_type: "image/png".into(),
+        }]
+    );
+    assert_eq!(request.model_id, "runtime-model");
+    assert!(request.max_mode);
+    assert_eq!(request.aspect_ratio.as_deref(), Some("16:9"));
+    assert_eq!(request.encode_to_vec(), request_wire);
+
+    let success_wire = b"\x0a\x15\x0a\x08aGVhZA==\x12\x09image/png";
+    let response = RunGenerateImageResponse::decode(success_wire.as_slice()).unwrap();
+    match response.result {
+        Some(run_generate_image_response::Result::Success(ref success)) => {
+            assert_eq!(success.image_data, "aGVhZA==");
+            assert_eq!(success.mime_type, "image/png");
+        }
+        other => panic!("expected image success, got {other:?}"),
+    }
+    assert_eq!(response.encode_to_vec(), success_wire);
+
+    let error_wire = b"\x12\x0c\x0a\x03bad\x10\x01\x18\x90\x03\x20\x01";
+    let response = RunGenerateImageResponse::decode(error_wire.as_slice()).unwrap();
+    match response.result {
+        Some(run_generate_image_response::Result::Error(ref error)) => {
+            assert_eq!(error.error, "bad");
+            assert!(error.model_restricted);
+            assert_eq!(error.provider_status_code, Some(400));
+            assert!(error.content_safety_blocked);
+        }
+        other => panic!("expected image error, got {other:?}"),
+    }
+    assert_eq!(response.encode_to_vec(), error_wire);
+}
+
+#[tokio::test]
+async fn generate_image_uses_gpt_image_protocol_and_live_store_configuration() {
+    let captured = Arc::new(std::sync::Mutex::new(None));
+    let request_capture = Arc::clone(&captured);
+    let app = Router::new().route(
+        "/v1/images/generations",
+        post(
+            move |headers: axum::http::HeaderMap, Json(body): Json<serde_json::Value>| {
+                let captured = Arc::clone(&request_capture);
+                async move {
+                    *captured.lock().unwrap() = Some((headers, body));
+                    Json(serde_json::json!({
+                        "created": 1,
+                        "data": [{"b64_json": PNG}],
+                        "output_format": "png"
+                    }))
+                }
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    let tools = WebTools::managed(store.clone());
+    assert!(!tools.image_generation_enabled().await);
+    store
+        .set_image_generation_settings(crate::store::ImageGenerationSettingsInput {
+            base_url: format!("http://{address}/v1"),
+            model: "gpt-image-fixture".into(),
+            api_key: "local-secret".into(),
+        })
+        .await
+        .unwrap();
+    assert!(tools.image_generation_enabled().await);
+
+    let bytes = tools
+        .run(
+            WebTool::GenerateImage,
+            generate_image_request("  draw a local lighthouse  ", Some("16:9")),
+        )
+        .await
+        .unwrap();
+    let response = RunGenerateImageResponse::decode(bytes.as_slice()).unwrap();
+    match response.result {
+        Some(run_generate_image_response::Result::Success(success)) => {
+            assert_eq!(success.image_data, PNG);
+            assert_eq!(success.mime_type, "image/png");
+        }
+        other => panic!("expected generated image, got {other:?}"),
+    }
+    let (headers, body) = captured.lock().unwrap().take().unwrap();
+    assert_eq!(
+        headers.get(axum::http::header::AUTHORIZATION).unwrap(),
+        "Bearer local-secret"
+    );
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "model": "gpt-image-fixture",
+            "prompt": "draw a local lighthouse",
+            "n": 1,
+            "size": "1536x1024"
+        }),
+        "GPT Image must not receive response_format or chat model/max-mode fields"
+    );
+
+    for (ratio, expected_size) in [
+        (Some("4:3"), Some("1536x1024")),
+        (Some("1:1"), Some("1024x1024")),
+        (None, None),
+    ] {
+        tools
+            .run(
+                WebTool::GenerateImage,
+                generate_image_request("draw", ratio),
+            )
+            .await
+            .unwrap();
+        let (_, body) = captured.lock().unwrap().take().unwrap();
+        assert_eq!(
+            body.get("size"),
+            expected_size.map(serde_json::Value::from).as_ref(),
+            "ratio: {ratio:?}"
+        );
+    }
+
+    store
+        .set_image_generation_settings(Default::default())
+        .await
+        .unwrap();
+    assert!(
+        !tools.image_generation_enabled().await,
+        "capability queries must observe settings cleared after construction"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn generate_image_provider_failure_uses_the_runtime_error_wire() {
+    let captured = Arc::new(std::sync::Mutex::new(None));
+    let request_capture = Arc::clone(&captured);
+    let app = Router::new().route(
+        "/v1/images/generations",
+        post(move |Json(body): Json<serde_json::Value>| {
+            *request_capture.lock().unwrap() = Some(body);
+            async {
+                (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": {
+                            "message": "prompt blocked; credential local-secret; body-canary-7f3",
+                            "code": "content_policy_violation"
+                        }
+                    })),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    store
+        .set_image_generation_settings(crate::store::ImageGenerationSettingsInput {
+            base_url: format!("http://{address}"),
+            model: "gpt-image-fixture".into(),
+            api_key: "local-secret".into(),
+        })
+        .await
+        .unwrap();
+
+    let bytes = WebTools::managed(store)
+        .run(
+            WebTool::GenerateImage,
+            generate_image_request("draw", Some("9:16")),
+        )
+        .await
+        .unwrap();
+    let response = RunGenerateImageResponse::decode(bytes.as_slice()).unwrap();
+    match response.result {
+        Some(run_generate_image_response::Result::Error(error)) => {
+            assert_eq!(error.error, "OpenAI image generation failed with HTTP 400");
+            assert!(!error.model_restricted);
+            assert_eq!(error.provider_status_code, Some(400));
+            assert!(error.content_safety_blocked);
+        }
+        other => panic!("expected a typed provider error, got {other:?}"),
+    }
+    let wire_text = String::from_utf8_lossy(&bytes);
+    assert!(!wire_text.contains("prompt blocked"), "{wire_text}");
+    assert!(!wire_text.contains("local-secret"), "{wire_text}");
+    assert!(!wire_text.contains("body-canary-7f3"), "{wire_text}");
+    let body = captured.lock().unwrap().take().unwrap();
+    assert_eq!(body["prompt"], "draw");
+    assert_eq!(body["size"], "1024x1536");
+    server.abort();
+}
+
+#[tokio::test]
+async fn generate_image_does_not_echo_a_non_json_provider_error_body() {
+    let app = Router::new().route(
+        "/v1/images/generations",
+        post(|| async {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                "upstream echoed local-secret and raw-body-canary-91",
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let bytes = configured_image_tools(address)
+        .await
+        .run(WebTool::GenerateImage, generate_image_request("draw", None))
+        .await
+        .unwrap();
+    let response = RunGenerateImageResponse::decode(bytes.as_slice()).unwrap();
+    match response.result {
+        Some(run_generate_image_response::Result::Error(error)) => {
+            assert_eq!(error.error, "OpenAI image generation failed with HTTP 502");
+            assert_eq!(error.provider_status_code, Some(502));
+            assert!(!error.content_safety_blocked);
+        }
+        other => panic!("expected a typed provider error, got {other:?}"),
+    }
+    let wire_text = String::from_utf8_lossy(&bytes);
+    assert!(!wire_text.contains("local-secret"), "{wire_text}");
+    assert!(!wire_text.contains("raw-body-canary-91"), "{wire_text}");
+    server.abort();
+}
+
+#[tokio::test]
+async fn generate_image_fully_decodes_output_with_bounded_dimensions() {
+    let app = Router::new().route(
+        "/v1/images/generations",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            let image_data = if body["prompt"] == "corrupt" {
+                let mut bytes = STANDARD.decode(PNG).unwrap();
+                let data = find_bytes(&bytes, b"IDAT") + 4;
+                bytes[data] ^= 0xff; // Break the compressed pixels, not the PNG header.
+                let reader = image::ImageReader::with_format(
+                    std::io::Cursor::new(&bytes),
+                    image::ImageFormat::Png,
+                );
+                assert_eq!(reader.into_dimensions().unwrap(), (1, 1));
+                STANDARD.encode(bytes)
+            } else {
+                encoded_png(4_097, 1)
+            };
+            Json(serde_json::json!({"data": [{"b64_json": image_data}]}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let tools = configured_image_tools(address).await;
+
+    let error = tools
+        .run(
+            WebTool::GenerateImage,
+            generate_image_request("corrupt", None),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("valid image"), "{error}");
+
+    let error = tools
+        .run(
+            WebTool::GenerateImage,
+            generate_image_request("oversized", None),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("4096"), "{error}");
+    server.abort();
+}
+
+#[tokio::test]
+async fn generate_image_uses_multipart_edits_for_supplied_reference_bytes() {
+    let captured = Arc::new(std::sync::Mutex::new(None));
+    let request_capture = Arc::clone(&captured);
+    let app = Router::new()
+        .route(
+            "/v1/images/generations",
+            post(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }),
+        )
+        .route(
+            "/v1/images/edits",
+            post(move |headers: axum::http::HeaderMap, body: Bytes| {
+                *request_capture.lock().unwrap() = Some((headers, body));
+                async { Json(serde_json::json!({"data": [{"b64_json": PNG}]})) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let tools = configured_image_tools(address).await;
+    let second_reference = encoded_png(2, 1);
+    let mut request = RunGenerateImageRequest::decode(
+        generate_image_request("edit these local references", Some("3:4")).as_slice(),
+    )
+    .unwrap();
+    request.reference_images = vec![
+        GenerateImageReferenceImage {
+            data: PNG.into(),
+            mime_type: "image/png".into(),
+        },
+        GenerateImageReferenceImage {
+            data: second_reference.clone(),
+            mime_type: "image/png".into(),
+        },
+    ];
+
+    let bytes = tools
+        .run(WebTool::GenerateImage, request.encode_to_vec())
+        .await
+        .unwrap();
+    let response = RunGenerateImageResponse::decode(bytes.as_slice()).unwrap();
+    assert!(matches!(
+        response.result,
+        Some(run_generate_image_response::Result::Success(_))
+    ));
+
+    let (headers, body) = captured.lock().unwrap().take().unwrap();
+    assert_eq!(
+        headers.get(axum::http::header::AUTHORIZATION).unwrap(),
+        "Bearer local-secret"
+    );
+    assert!(headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("multipart/form-data; boundary="));
+    let body_text = String::from_utf8_lossy(&body);
+    assert_eq!(body_text.matches("name=\"image[]\"").count(), 2);
+    for (field, value) in [
+        ("model", "gpt-image-fixture"),
+        ("prompt", "edit these local references"),
+        ("n", "1"),
+        ("size", "1024x1536"),
+    ] {
+        let expected = format!("name=\"{field}\"\r\n\r\n{value}\r\n");
+        assert!(
+            body_text.contains(&expected),
+            "missing {field}: {body_text}"
+        );
+    }
+    assert!(!body_text.contains("runtime-chat-model"));
+    assert!(!body_text.contains("max_mode"));
+    assert!(!body_text.contains("response_format"));
+    assert_eq!(
+        body_text
+            .to_ascii_lowercase()
+            .matches("content-type: image/png")
+            .count(),
+        2
+    );
+    for (index, encoded) in [PNG, second_reference.as_str()].into_iter().enumerate() {
+        let marker = format!("name=\"image[]\"; filename=\"reference-{}.png\"", index + 1);
+        let header_start = find_bytes(&body, marker.as_bytes());
+        let data_start = header_start + find_bytes(&body[header_start..], b"\r\n\r\n") + 4;
+        let expected = STANDARD.decode(encoded).unwrap();
+        assert_eq!(&body[data_start..data_start + expected.len()], expected);
+        assert_eq!(&body[data_start + expected.len()..][..2], b"\r\n");
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn generate_image_validates_reference_images_before_any_provider_request() {
+    let tools = configured_image_tools("127.0.0.1:9".parse().unwrap()).await;
+    let reference = || GenerateImageReferenceImage {
+        data: PNG.into(),
+        mime_type: "image/png".into(),
+    };
+    let mut request = RunGenerateImageRequest {
+        description: "draw".into(),
+        reference_images: (0..17).map(|_| reference()).collect(),
+        ..Default::default()
+    };
+    let error = tools
+        .run(WebTool::GenerateImage, request.encode_to_vec())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("at most 16"), "{error}");
+
+    request.reference_images = vec![GenerateImageReferenceImage {
+        data: STANDARD.encode(b"\x89PNG\r\n\x1a\nnot a complete PNG"),
+        mime_type: "image/png".into(),
+    }];
+    let error = tools
+        .run(WebTool::GenerateImage, request.encode_to_vec())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("reference image 1"), "{error}");
+
+    request.reference_images = vec![GenerateImageReferenceImage {
+        data: encoded_png(4_097, 1),
+        mime_type: "image/png".into(),
+    }];
+    let error = tools
+        .run(WebTool::GenerateImage, request.encode_to_vec())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("4096"), "{error}");
+}
+
+#[tokio::test]
+async fn generate_image_rejects_an_oversized_streamed_provider_response() {
+    let chunk = bytes::Bytes::from(vec![b'x'; 1024 * 1024]);
+    let app = Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            let chunk = chunk.clone();
+            async move {
+                axum::body::Body::from_stream(async_stream::stream! {
+                    for _ in 0..=24 {
+                        yield Ok::<_, std::io::Error>(chunk.clone());
+                    }
+                })
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    store
+        .set_image_generation_settings(crate::store::ImageGenerationSettingsInput {
+            base_url: format!("http://{address}/v1"),
+            model: "gpt-image-fixture".into(),
+            api_key: "local-secret".into(),
+        })
+        .await
+        .unwrap();
+
+    let error = WebTools::managed(store)
+        .run(WebTool::GenerateImage, generate_image_request("draw", None))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("25165824-byte limit"),
+        "expected the 24 MiB response bound, got {error}"
+    );
+    server.abort();
 }
 
 #[test]
@@ -89,9 +590,22 @@ fn backend_failures_keep_rpc_classification_and_retry_policy() {
 fn web_tool_names_are_the_only_proxied_tools() {
     assert_eq!(WebTool::parse("web_search"), Some(WebTool::Search));
     assert_eq!(WebTool::parse("web_fetch"), Some(WebTool::Fetch));
-    assert_eq!(WebTool::parse("generate_image"), None);
+    assert_eq!(
+        WebTool::parse("generate_image"),
+        Some(WebTool::GenerateImage)
+    );
     assert_eq!(WebTool::parse("x_search"), None);
     assert_eq!(WebTool::parse("WebSearch"), None);
+}
+
+#[tokio::test]
+async fn image_generation_defaults_off_without_a_managed_store() {
+    assert!(!WebTools::built_in().image_generation_enabled().await);
+    assert!(
+        !WebTools::with_backends(WebSearch::built_in(), WebFetch::built_in())
+            .image_generation_enabled()
+            .await
+    );
 }
 
 #[tokio::test]
@@ -281,6 +795,16 @@ async fn malformed_tool_arguments_are_protocol_errors() {
         .unwrap_err();
     assert!(
         error.to_string().contains("invalid WebFetch arguments"),
+        "{error}"
+    );
+    let error = tools
+        .run(WebTool::GenerateImage, vec![0x0a, 0xff])
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("invalid GenerateImage arguments"),
         "{error}"
     );
 }

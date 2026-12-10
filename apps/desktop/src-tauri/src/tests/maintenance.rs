@@ -362,7 +362,7 @@ fn a_failed_cleanup_still_relaunches_and_reports_failure() {
 }
 
 #[test]
-fn parent_wait_reports_running_failure_and_success_with_bounded_polling() {
+fn parent_wait_reports_running_failure_and_success() {
     let directory = tempfile::tempdir().unwrap();
     let marker_path = directory.path().join("handoff.ok");
     let running = wait_for_parent_with(

@@ -33,14 +33,15 @@
   border-radius: var(--oa-overlay-radius);
   box-shadow: 0 20px 50px rgb(0 0 0 / 45%);
 
-  header {
+  > header {
     flex: 0 0 auto;
     padding: 10px 18px;
     border-bottom: 1px solid var(--vscode-editorWidget-border);
     font-size: type.$font-size-base;
     font-weight: 600;
   }
-  footer {
+
+  > footer {
     flex: 0 0 auto;
     display: flex;
     justify-content: flex-end;

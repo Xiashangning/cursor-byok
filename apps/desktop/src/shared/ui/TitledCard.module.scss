@@ -10,8 +10,15 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 10px;
+    padding: 0 16px;
     border-bottom: 1px solid var(--vscode-sideBar-border);
+  }
+
+  // The body owns the horizontal inset and bottom offset; rows own vertical rhythm.
+  .body {
+    min-width: 0;
+    display: grid;
+    padding: 0 16px 4px;
   }
 
   .title {

@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
 import type { ModelInput, ModelType } from "../../shared/api";
 import { defaultContextOptions, defaultCustomHeadersText, defaultEffortOptions, effectiveCustomHeaders, formatOptions, parseOptions } from "../../shared/utils/modelDefaults";
-import { effectiveContextDefault, effectiveEffortDefault } from "./modelAxes";
 import { modelTooltipMarkdown } from "./modelTooltip";
+import { ModelDetailsFields, type ModelDetailsValue } from "./ModelDetailsFields";
 import { Button } from "../../shared/ui/Button";
 import { Checkbox } from "../../shared/ui/Checkbox";
 import { FormField, SecretTextInput, TextInput } from "../../shared/ui/FormControls";
-import { MarkdownInput } from "../../shared/ui/MarkdownInput";
 import { Combobox, Select, type ComboboxHandle } from "../../shared/ui/Select";
-import { ToggleJsonField } from "./ToggleJsonField";
 import { claudeIcon, openAiIcon } from "../../shared/ui/icons";
 import styles from "./CursorSettings.module.scss";
 
@@ -86,6 +84,57 @@ export function CursorModelEditor({ draft, modelOptions, discovering, editingExi
     });
   };
   const numberValue = (value: string) => value === "" ? null : Math.trunc(Number(value));
+  const numberText = (value: number | null) => value === null ? "" : String(value);
+  const details: ModelDetailsValue = {
+    fastModelId: draft.model.fast_model_id,
+    displayName: draft.model.display_name,
+    tooltip: draft.model.tooltip_data,
+    supportsImages: draft.model.supports_images,
+    effortOptionsText: effortText ?? formatOptions(draft.model.effort_options),
+    contextOptionsText: contextText ?? formatOptions(draft.model.context_options),
+    defaultEffort: draft.model.default_effort,
+    defaultContext: draft.model.default_context,
+    maxOutputTokensText: numberText(draft.model.type === "openai" ? draft.model.max_completion_tokens : draft.model.anthropic_max_tokens),
+    thinkingBudgetText: numberText(draft.model.thinking_budget_tokens),
+    customHeadersEnabled: draft.model.custom_headers_enabled,
+    customHeadersText: draft.customHeadersText,
+    extraParamsEnabled: draft.model.type === "openai" ? draft.model.openai_extra_params_enabled : draft.model.anthropic_extra_params_enabled,
+    extraParamsText: draft.model.type === "openai" ? draft.openAIExtraParamsText : draft.anthropicExtraParamsText,
+  };
+  const patchDetails = (patch: Partial<ModelDetailsValue>) => {
+    const model: Partial<ModelInput> = {};
+    if (patch.fastModelId !== undefined) model.fast_model_id = patch.fastModelId;
+    if (patch.displayName !== undefined) model.display_name = patch.displayName;
+    if (patch.tooltip !== undefined) model.tooltip_data = patch.tooltip;
+    if (patch.supportsImages !== undefined) model.supports_images = patch.supportsImages;
+    if (patch.defaultEffort !== undefined) model.default_effort = patch.defaultEffort;
+    if (patch.defaultContext !== undefined) model.default_context = patch.defaultContext;
+    if (patch.thinkingBudgetText !== undefined) model.thinking_budget_tokens = numberValue(patch.thinkingBudgetText);
+    if (patch.customHeadersEnabled !== undefined) model.custom_headers_enabled = patch.customHeadersEnabled;
+    if (patch.maxOutputTokensText !== undefined) {
+      if (draft.model.type === "openai") model.max_completion_tokens = numberValue(patch.maxOutputTokensText);
+      else model.anthropic_max_tokens = numberValue(patch.maxOutputTokensText);
+    }
+    if (patch.extraParamsEnabled !== undefined) {
+      if (draft.model.type === "openai") model.openai_extra_params_enabled = patch.extraParamsEnabled;
+      else model.anthropic_extra_params_enabled = patch.extraParamsEnabled;
+    }
+    if (patch.effortOptionsText !== undefined) {
+      setEffortText(patch.effortOptionsText);
+      model.effort_options = parseOptions(patch.effortOptionsText);
+    }
+    if (patch.contextOptionsText !== undefined) {
+      setContextText(patch.contextOptionsText);
+      model.context_options = parseOptions(patch.contextOptionsText);
+    }
+    const next: CursorModelDraft = { ...draft, model: { ...draft.model, ...model } };
+    if (patch.customHeadersText !== undefined) next.customHeadersText = patch.customHeadersText;
+    if (patch.extraParamsText !== undefined) {
+      if (draft.model.type === "openai") next.openAIExtraParamsText = patch.extraParamsText;
+      else next.anthropicExtraParamsText = patch.extraParamsText;
+    }
+    onChange(next);
+  };
   // 编辑已有模型时密钥在编辑器里是脱敏占位符,发现请求由服务端从存储回填
   const canDiscover = Boolean(draft.model.base_url.trim() && (draft.model.api_key.trim() || editingExisting));
   const discoverModels = async () => {
@@ -105,12 +154,6 @@ export function CursorModelEditor({ draft, modelOptions, discovering, editingExi
     { value: "builtin/openai", label: "OpenAI", icon: openAiIcon },
     { value: "builtin/anthropic", label: "Anthropic", icon: claudeIcon },
   ];
-  // 与 server `configure` 的 axis_supports_reasoning 对齐:只有轴里存在可启用档位,
-  // 留空 budget 才会落到 adaptive thinking;只有 none/off 的轴是显式关闭。
-  const reasoningCapable = draft.model.effort_options.some((value) => {
-    const normalized = value.trim().toLowerCase();
-    return Boolean(normalized) && normalized !== "none" && normalized !== "off";
-  });
   const setProvider = (providerId: string) => {
     if (providerId === "builtin/openai") setType("openai");
     if (providerId === "builtin/anthropic") setType("anthropic");
@@ -131,46 +174,13 @@ export function CursorModelEditor({ draft, modelOptions, discovering, editingExi
       <FormField label="API Key" hint={editingExisting ? t("占位符表示已保存；输入新值即可替换。") : t("访问模型服务所需的密钥。")}> <SecretTextInput placeholder="sk-xxxxxx" autoComplete="off" value={draft.model.api_key} onChange={(event) => setModel({ api_key: event.target.value })} /></FormField>
 
       <FormField label={t("模型名称")} hint={t("可直接输入，或从接口读取模型列表。")}><Combobox ref={modelCombobox} value={draft.model.model_id} options={modelOptions} placeholder="gpt-5" append={<Button className={styles.discoverButton} disabled={discovering || !canDiscover} onClick={() => void discoverModels()}>{discovering ? t("获取中…") : t("获取模型")}</Button>} onChange={(model_id) => setModel({ model_id, display_name: draft.model.display_name || model_id })} /></FormField>
-      <FormField label={t("Fast 模型名称")} hint={t("Fast 请求使用该模型标识；留空则拒绝 Fast 请求。")}><TextInput aria-label={t("Fast 模型名称")} placeholder={t("留空表示不支持 Fast")} value={draft.model.fast_model_id} onChange={(event) => setModel({ fast_model_id: event.target.value })} /></FormField>
-      <FormField label={t("显示名称")} hint={t("仅用于界面展示，不影响请求的模型名称。")}> <TextInput required placeholder={t("例如：主力模型")} value={draft.model.display_name} onChange={(event) => setModel({ display_name: event.target.value })} /></FormField>
-      <MarkdownInput className={styles.fullWidth} label={t("备注")} hint={t("显示在 Cursor 模型说明中，支持 Markdown。")} placeholder={t("请输入模型备注")} value={draft.model.tooltip_data} previewValue={modelTooltipMarkdown(draft.model.display_name, draft.model.tooltip_data)} onChange={(tooltip_data) => setModel({ tooltip_data })} />
-      <div className={styles.fullWidth}>
-        <Checkbox checked={draft.model.supports_images} label={t("支持图片输入")} onChange={(supports_images) => setModel({ supports_images })} />
-      </div>
-
-      <FormField label={t("Effort 选项")} hint={t("用逗号分隔模型可用的 effort 值。")}> <TextInput aria-label={t("Effort 选项")} value={effortText ?? formatOptions(draft.model.effort_options)} onChange={(event) => { setEffortText(event.target.value); setModel({ effort_options: parseOptions(event.target.value) }); }} onBlur={(event) => setEffortText(formatOptions(parseOptions(event.target.value)))} /></FormField>
-      <FormField label={t("Context 选项")} hint={t("用逗号分隔模型可用的 context 值，例如 200k, 1m。")}> <TextInput aria-label={t("Context 选项")} value={contextText ?? formatOptions(draft.model.context_options)} onChange={(event) => { setContextText(event.target.value); setModel({ context_options: parseOptions(event.target.value) }); }} onBlur={(event) => setContextText(formatOptions(parseOptions(event.target.value)))} /></FormField>
-      <div className={styles.defaultsRow}>
-        <FormField label={t("默认 Effort")}> <Select ariaLabel={t("默认 Effort")} value={effectiveEffortDefault(draft.model.effort_options, draft.model.default_effort) ?? ""} disabled={!draft.model.effort_options.length} options={draft.model.effort_options.map((value) => ({ value, label: value }))} onChange={(value) => setModel({ default_effort: value || null })} /></FormField>
-        <FormField label={t("默认 Context")}> <Select ariaLabel={t("默认 Context")} value={effectiveContextDefault(draft.model.context_options, draft.model.default_context, draft.model.context_window_tokens) ?? ""} disabled={!draft.model.context_options.length || Boolean(draft.model.context_window_tokens && draft.model.context_window_tokens > 0)} options={draft.model.context_options.map((value) => ({ value, label: value }))} onChange={(value) => setModel({ default_context: value || null })} /></FormField>
-        {draft.model.type === "openai" ? <div className={styles.defaultsOutput}>
-          <FormField className={styles.fullWidth} label={t("最大输出 Token")}> <TextInput type="number" min={1} step={1} placeholder={t("留空使用上游默认值")} value={draft.model.max_completion_tokens ?? ""} onChange={(event) => setModel({ max_completion_tokens: numberValue(event.target.value) })} /></FormField>
-        </div> : <div className={styles.defaultsOutput}>
-          <FormField label={t("最大输出 Token")}> <TextInput type="number" min={1} step={1} required placeholder="8192" value={draft.model.anthropic_max_tokens ?? ""} onChange={(event) => setModel({ anthropic_max_tokens: numberValue(event.target.value) })} /></FormField>
-          <FormField label={t("思考预算 Token")}> <TextInput type="number" min={1024} step={1} placeholder={reasoningCapable ? t("留空使用 adaptive thinking") : "1024"} value={draft.model.thinking_budget_tokens ?? ""} onChange={(event) => setModel({ thinking_budget_tokens: numberValue(event.target.value) })} /></FormField>
-        </div>}
-      </div>
-
-      <ToggleJsonField
-        label={t("自定义 Headers")}
-        enabled={draft.model.custom_headers_enabled}
-        text={draft.customHeadersText}
-        onEnabledChange={(custom_headers_enabled) => setModel({ custom_headers_enabled })}
-        onTextChange={(customHeadersText) => onChange({ ...draft, customHeadersText })}
+      <ModelDetailsFields
+        kind={draft.model.type}
+        value={details}
+        tooltipPreview={modelTooltipMarkdown(draft.model.display_name, draft.model.tooltip_data)}
+        contextWindowTokens={draft.model.context_window_tokens}
+        onChange={patchDetails}
       />
-      {draft.model.type === "openai" ? <ToggleJsonField
-        label={t("OpenAI 额外参数")}
-        enabled={draft.model.openai_extra_params_enabled}
-        text={draft.openAIExtraParamsText}
-        onEnabledChange={(openai_extra_params_enabled) => setModel({ openai_extra_params_enabled })}
-        onTextChange={(openAIExtraParamsText) => onChange({ ...draft, openAIExtraParamsText })}
-      /> : <ToggleJsonField
-        label={t("Anthropic 额外参数")}
-        enabled={draft.model.anthropic_extra_params_enabled}
-        text={draft.anthropicExtraParamsText}
-        onEnabledChange={(anthropic_extra_params_enabled) => setModel({ anthropic_extra_params_enabled })}
-        onTextChange={(anthropicExtraParamsText) => onChange({ ...draft, anthropicExtraParamsText })}
-      />}
     </div>
   </div>;
 }

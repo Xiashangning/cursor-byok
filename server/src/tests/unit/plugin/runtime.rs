@@ -22,7 +22,6 @@ fn runtime_presence_is_decided_by_the_executable_alone() {
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     assert!(installation::runtime_present(directory.path(), asset));
-    assert!(!executable.parent().unwrap().join(".ready").exists());
 }
 
 #[test]

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type CallDetail } from "../../shared/api";
 import { CallDetails } from "./CallDetails";
+import { EmptyState } from "../../shared/ui/EmptyState";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import styles from "./CallDetailsPage.module.scss";
 import { ScrollableContent } from "../../shared/virtual/ScrollableContent";
@@ -26,10 +27,10 @@ export function CallDetailsPage() {
   }, [callId]);
 
   const content = error
-    ? <TitledCard title={t("无法加载调用详情")}><div className={styles.state} role="alert">{error}</div></TitledCard>
+    ? <TitledCard title={t("无法加载调用详情")}><EmptyState plain alert>{error}</EmptyState></TitledCard>
     : detail
       ? <CallDetails detail={detail} />
-      : <TitledCard title={t("调用详情")}><div className={styles.state} role="status">{t("正在加载调用详情…")}</div></TitledCard>;
+      : <TitledCard title={t("调用详情")}><EmptyState plain role="status">{t("正在加载调用详情…")}</EmptyState></TitledCard>;
 
   return <main className={styles.root} aria-busy={!detail && !error}>
     <ScrollableContent className={styles.scroller} contentClassName={styles.content}>

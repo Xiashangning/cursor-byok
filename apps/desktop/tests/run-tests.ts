@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { run } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,6 @@ function testTimeoutMs(): number {
 }
 
 const testsDirectory = fileURLToPath(new URL(".", import.meta.url));
-const roots = [testsDirectory, resolve(testsDirectory, "..", "src")];
 function collect(root: string): string[] {
   if (!existsSync(root)) return [];
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -28,7 +27,7 @@ function collect(root: string): string[] {
     return (entry.isFile() || entry.isSymbolicLink()) && /\.test\.(ts|mjs|tsx)$/.test(entry.name) ? [path] : [];
   });
 }
-const discovered = roots.flatMap(collect);
+const discovered = collect(testsDirectory);
 const unsupported = discovered.filter((path) => path.endsWith(".tsx"));
 if (unsupported.length) {
   console.error(`Unsupported desktop test files:\n${unsupported.join("\n")}\n.test.tsx requires a JSX transform`);
@@ -36,7 +35,7 @@ if (unsupported.length) {
 }
 const files = [...new Set(discovered.map((path) => realpathSync(path)))].sort();
 if (!files.length) {
-  console.error("No desktop test files found in apps/desktop/tests or apps/desktop/src");
+  console.error("No desktop test files found in apps/desktop/tests");
   process.exit(1);
 }
 

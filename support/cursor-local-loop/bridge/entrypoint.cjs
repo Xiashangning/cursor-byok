@@ -933,6 +933,7 @@ async function main(env = process.env) {
     inferenceClient,
     agentToolsClient: agentTools,
     sendMessageToAgent: (input) => host.sessions.sendMessageToAgent(input),
+    generateImageEnabled: () => turnContext.getStore()?.generateImageEnabled === true,
   });
 
   const storage = createHostStorage({

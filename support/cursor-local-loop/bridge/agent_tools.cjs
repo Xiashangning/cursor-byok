@@ -1,8 +1,6 @@
-// WebSearch/WebFetch frame client for the real 3.27 aiToolsClient surface.
-// The runtime passes `RunWebSearchRequest` / `RunWebFetchRequest` protobuf
-// objects and consumes `RunWebSearchResponse` / `RunWebFetchResponse` objects;
-// frames only carry the raw protobuf bytes. GenerateImage/XSearch stay fixed
-// unsupported tools.
+// WebSearch/WebFetch/GenerateImage frame client for the real 3.27 aiToolsClient surface.
+// The runtime passes protobuf messages and consumes matching protobuf results;
+// frames only carry raw protobuf bytes.
 "use strict";
 
 const { protocolError } = require("./protocol.cjs");
@@ -119,6 +117,37 @@ function decodeWebFetchResponse(bytes) {
   return { result: { case: undefined } };
 }
 
+function decodeGenerateImageResponse(bytes) {
+  const fields = readFields(bytes);
+  const success = fields.get(1);
+  if (success) {
+    const entry = readFields(success.at(-1));
+    return {
+      result: {
+        case: "success",
+        value: { imageData: textField(entry, 1), mimeType: textField(entry, 2) },
+      },
+    };
+  }
+  const failure = fields.get(2);
+  if (failure) {
+    const entry = readFields(failure.at(-1));
+    const providerStatusCode = entry.get(3)?.at(-1);
+    return {
+      result: {
+        case: "error",
+        value: {
+          error: textField(entry, 1),
+          modelRestricted: boolField(entry, 2),
+          ...(providerStatusCode === undefined ? {} : { providerStatusCode }),
+          contentSafetyBlocked: boolField(entry, 4),
+        },
+      },
+    };
+  }
+  return { result: { case: undefined } };
+}
+
 function createAgentToolsClient(options) {
   if (!options?.transport || typeof options.transport.request !== "function") {
     throw new TypeError("createAgentToolsClient requires a frame transport");
@@ -172,8 +201,8 @@ function createAgentToolsClient(options) {
     async runWebFetch(request, callOptions) {
       return decodeWebFetchResponse(await call(WEB_FETCH, request, callOptions));
     },
-    async runGenerateImage() {
-      return unsupported(GENERATE_IMAGE);
+    async runGenerateImage(request, callOptions) {
+      return decodeGenerateImageResponse(await call(GENERATE_IMAGE, request, callOptions));
     },
     async runXSearch() {
       return unsupported(X_SEARCH);

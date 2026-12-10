@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, type AppApiSettings } from "../../shared/api";
 import { Button } from "../../shared/ui/Button";
+import row from "../../shared/ui/CardRow.module.scss";
 import controls from "../../shared/ui/Controls.module.scss";
 import { Switch } from "../../shared/ui/Switch";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
-import styles from "./AppApiSettingsCard.module.scss";
 
 export function AppApiSettingsCard({ servicePort }: { servicePort: number }) {
   const message = useMessage();
@@ -54,23 +54,21 @@ export function AppApiSettingsCard({ servicePort }: { servicePort: number }) {
   );
 
   return <TitledCard title={t("应用控制")} action={action}>
-    <div className={styles.content}>
-      {editing ? <div className={styles.row}>
-        <div className={styles.description}>
-          <strong>{t("开启应用控制 API")}</strong>
-          <small>{t("允许本机应用配置模型并调用管理接口。")}</small>
-        </div>
-        <Switch label={t("开启应用控制 API")} checked={enabled} disabled={saving} onChange={setEnabled} />
-      </div> : <div className={styles.row}>
-        <strong>{t("状态")}</strong>
-        <span className={styles.value}>{saved ? (saved.enabled ? t("已启用") : t("未启用")) : t("加载中…")}</span>
-      </div>}
-      {active && <>
-        {servicePort > 0 ? <div className={styles.row}>
-          <strong>{t("基础地址")}</strong>
-          <code className={styles.value}>{address}</code>
-        </div> : <p className={styles.hint}>{t("服务端口由 CURSOR_LISTEN_ADDR 动态分配。")}</p>}
-      </>}
-    </div>
+    {editing ? <div className={[row.row, row.auto].join(" ")}>
+      <div className={row.details}>
+        <strong>{t("开启应用控制 API")}</strong>
+        <small className={row.hint}>{t("允许本机应用配置模型并调用管理接口。")}</small>
+      </div>
+      <Switch label={t("开启应用控制 API")} checked={enabled} disabled={saving} onChange={setEnabled} />
+    </div> : <div className={row.row}>
+      <strong>{t("状态")}</strong>
+      <span className={row.value}>{saved ? (saved.enabled ? t("已启用") : t("未启用")) : t("加载中…")}</span>
+    </div>}
+    {active && <>
+      {servicePort > 0 ? <div className={row.row}>
+        <strong>{t("基础地址")}</strong>
+        <code className={row.value}>{address}</code>
+      </div> : <p className={row.hint}>{t("服务端口由 CURSOR_LISTEN_ADDR 动态分配。")}</p>}
+    </>}
   </TitledCard>;
 }

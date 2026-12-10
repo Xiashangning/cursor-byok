@@ -1,3 +1,4 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/typography" as type;
 
 .root {
@@ -13,9 +14,9 @@
 }
 
 .content {
-  width: calc(100% - 36px);
-  max-width: var(--app-page-max-width);
-  padding: 28px 0 40px;
+  width: 100%;
+  max-width: var(--app-page-max-width, 1280px);
+  padding: 28px var(--app-page-padding, 18px) 40px;
   margin-right: auto;
   margin-left: auto;
 
@@ -27,16 +28,6 @@
   }
 }
 
-.state {
-  padding: 24px 16px;
-  color: var(--vscode-descriptionForeground);
-  font-size: type.$font-size-base;
-  text-align: center;
-}
-
-@media (max-width: 520px) {
-  .content {
-    width: calc(100% - 24px);
-    padding-top: 20px;
-  }
+@media (max-width: bp.$stack) {
+  .content { padding-top: 20px; }
 }

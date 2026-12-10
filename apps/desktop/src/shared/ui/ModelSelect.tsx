@@ -78,8 +78,7 @@ export function ModelSelect(props: ModelSelectProps) {
   const firstOption = useRef<HTMLLabelElement>(null);
   const menuId = useId();
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState({ left: 0, top: 0, width: 220, maxHeight: 280 });
-  const items = useMemo(() => groupedItems(options), [options]);
+  const [position, setPosition] = useState({ left: 0, top: 0, width: 220, maxHeight: 280 });  const items = useMemo(() => groupedItems(options), [options]);
   const selected = useMemo(
     () => new Set(mode === "multiple" ? props.value : [props.value]),
     [mode, props.value],
@@ -183,13 +182,13 @@ export function ModelSelect(props: ModelSelectProps) {
         role="listbox"
         aria-label={label}
         aria-multiselectable={mode === "multiple" ? "true" : undefined}
-        style={{ height: Math.min(items.length * 32, Math.max(32, position.maxHeight - (mode === "multiple" ? 45 : 0))) }}
+        style={{ height: Math.min(items.length * 30, Math.max(30, position.maxHeight - (mode === "multiple" ? 45 : 0))) }}
       ><VirtualList
           items={items}
           itemKey="key"
           className={styles.list}
           style={{ height: "100%" }}
-          estimatedItemHeight={32}
+          estimatedItemHeight={30}
           overscan={4}
           empty={<div className={styles.empty}>{t("暂无选项")}</div>}
         >{(item, index) => item.kind === "group"

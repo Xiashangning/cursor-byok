@@ -1840,6 +1840,40 @@ async fn ordinary_local_prepare_gets_missing_blobs_through_the_client_kv_route()
 }
 
 #[tokio::test]
+async fn auto_continuation_without_legacy_details_rewrites_default_before_local_execution() {
+    let harness = harness().await;
+    let first = "request-auto-1";
+    harness
+        .append_ok(first, 0, harness.run_message(&harness.model_b.model_hash))
+        .await;
+    let output = drive(&harness, first, harness.start(first).await, None).await;
+    assert_eq!(output.text, "hello world");
+
+    let mut resumed = harness.run_message(&harness.model_b.model_hash);
+    let Some(pb::agent_client_message::Message::RunRequest(request)) = resumed.message.as_mut()
+    else {
+        unreachable!("run_message builds a RunRequest");
+    };
+    request.requested_model.as_mut().unwrap().model_id = "default".into();
+    request.model_details = None;
+
+    let second = "request-auto-2";
+    harness.append_ok(second, 0, resumed).await;
+    let output = drive(&harness, second, harness.start(second).await, None).await;
+    assert_eq!(output.text, "hello world");
+    assert!(output
+        .terminal
+        .as_ref()
+        .is_some_and(|value| value.get("error").is_none()));
+    assert_eq!(harness.requests.load(Ordering::SeqCst), 2);
+    assert!(harness
+        .registry
+        .switches()
+        .state("conversation-switch")
+        .is_none());
+}
+
+#[tokio::test]
 async fn same_model_continuation_reuses_the_route_without_a_switch() {
     let harness = harness().await;
     let first = "request-same-1";

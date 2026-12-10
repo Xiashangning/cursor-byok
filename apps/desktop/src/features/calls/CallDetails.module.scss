@@ -1,3 +1,4 @@
+@use "../../styles/breakpoints" as bp;
 @use "../../styles/typography" as type;
 
 .root {
@@ -38,26 +39,12 @@
   flex-wrap: wrap;
   gap: 6px 16px;
   margin-bottom: 10px;
-}
-.meta,
-.empty {
   color: var(--vscode-descriptionForeground);
   font-size: type.$font-size-xs;
 }
 
-.empty {
-  padding: 24px 16px;
-  text-align: center;
-  background: var(--vscode-editorWidget-background);
-  border: 1px dashed var(--vscode-sideBar-border);
-  border-radius: 6px;
-}
-
-@media (max-width: 900px) {
+@media (max-width: bp.$stack) {
   .details { grid-template-columns: minmax(0, 1fr); }
   .wide { grid-column: auto; }
-}
-
-@media (max-width: 520px) {
   .details > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }

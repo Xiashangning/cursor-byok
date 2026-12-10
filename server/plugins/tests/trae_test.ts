@@ -18,6 +18,7 @@ import { traeProvider } from "../build-in/trae-auth/provider.ts";
 import {
   accountExpiring,
   accountPrivateData,
+  credentialImport,
   parseCreditUsage,
   parsePlanType,
   planFromPacks,
@@ -401,6 +402,37 @@ Deno.test("models.list 对全失败、空目录与部分失败给出确定结果
 });
 
 // Resources
+
+Deno.test("批量导出格式导入恢复设备身份与档位缓存", async () => {
+  const exported = accountPrivateData({
+    ...account,
+    planType: "PRO",
+    credit: {
+      usedCount: 651,
+      remainingCount: 899,
+      totalCount: 1_550,
+      updatedAtMs: 1,
+    },
+  });
+  const imported = await credentialImport.parse([
+    {
+      name: "trae.json",
+      content: JSON.stringify({
+        accounts: [exported, { ...exported, access_token: "" }],
+      }),
+    },
+    { name: "broken.json", content: "not json" },
+  ], context({}));
+
+  assertEquals(imported.resources, [{
+    key: "trae-cn:user-1",
+    privateData: exported,
+  }]);
+  assertEquals(imported.warnings, [
+    "trae.json: account 2 is invalid: Trae account credential or device identity is incomplete",
+    "broken.json: not valid JSON",
+  ]);
+});
 
 Deno.test("refreshAccount 轮换令牌并解析档位与积分", async () => {
   const resource = snapshot(

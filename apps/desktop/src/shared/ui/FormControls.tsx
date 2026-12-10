@@ -18,12 +18,12 @@ export function SecretTextInput({ className, ...props }: InputHTMLAttributes<HTM
   </div>;
 }
 
-export function FormField({ label, hint, className, children }: { label: string; hint?: string; className?: string; children: React.ReactNode }) {
-  return <label className={[styles.field, className].filter(Boolean).join(" ")}>
+export function FormField({ label, hint, className, as: Component = "label", children }: { label: string; hint?: string; className?: string; as?: "label" | "div"; children: React.ReactNode }) {
+  return <Component className={[styles.field, className].filter(Boolean).join(" ")}>
     <div className={styles.label}>
       <div>{label}</div>
       {hint && <TooltipTrigger label={hint}><button type="button" className={styles.hint} aria-label={t("查看{label}的说明", { label })}><Icon icon={informationOutlineIcon} size="1.1em" /></button></TooltipTrigger>}
     </div>
     {children}
-  </label>;
+  </Component>;
 }

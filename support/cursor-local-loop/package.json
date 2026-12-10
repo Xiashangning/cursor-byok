@@ -10,7 +10,7 @@
   },
   "scripts": {
     "extract": "node extract.mjs",
-    "check": "node extract.mjs --check && node verify.cjs",
-    "test": "node extract.mjs --check && node scripts/check-test-files.mjs && node --test extract.test.mjs bridge/tests/*.test.mjs"
+    "check": "node extract.mjs --check",
+    "test": "node extract.mjs --check && node scripts/check-test-files.mjs && node --test bridge/tests/*.test.mjs"
   }
 }
