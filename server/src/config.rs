@@ -198,7 +198,6 @@ fn resolve_database_url_in_root(
 pub enum ProviderKind {
     OpenAiChat,
     OpenAiResponses,
-    Anthropic,
 }
 
 #[derive(Clone)]

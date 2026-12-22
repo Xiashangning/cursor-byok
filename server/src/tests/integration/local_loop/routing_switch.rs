@@ -314,7 +314,7 @@ async fn local_model(
     input.model_id = upstream.into();
     input.base_url = format!("http://{address}/v1/chat/completions");
     input.use_full_url = true;
-    store.create_model(&input).await.unwrap()
+    support::create_model(store, &input).await
 }
 
 impl Harness {

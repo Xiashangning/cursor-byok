@@ -3,6 +3,9 @@
 #[path = "../support/model.rs"]
 mod support;
 
+#[path = "../support/deno.rs"]
+mod deno_support;
+
 mod reset_offline;
 mod routing_switch;
 mod storage_turn;

@@ -96,6 +96,18 @@ async fn fresh_database_applies_the_single_final_migration() {
     assert_eq!(applied[0].get::<i64, _>("version"), 1);
     assert!(applied[0].get::<bool, _>("success"));
 
+    let migrator = sqlx::migrate!("./migrations");
+    let embedded = migrator.iter().next().expect("embedded migration");
+    assert_eq!(embedded.version, 1);
+    assert_eq!(embedded.description, "initial");
+    let (description, stored_checksum): (String, Vec<u8>) =
+        sqlx::query_as("SELECT description, checksum FROM _sqlx_migrations WHERE version = 1")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(description, "initial");
+    assert_eq!(stored_checksum.as_slice(), embedded.checksum.as_ref());
+
     let mut tables = sqlx::query(
         "SELECT name FROM sqlite_master
          WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
@@ -118,7 +130,6 @@ async fn fresh_database_applies_the_single_final_migration() {
 
     // The migration is byte-identical to the embedded one and re-running it is
     // a no-op, not a second schema version.
-    let migrator = sqlx::migrate!("./migrations");
     assert_eq!(migrator.iter().count(), 1);
     migrator.run(store.pool()).await.unwrap();
     assert_eq!(
@@ -148,7 +159,6 @@ async fn model_configs_and_service_settings_keep_their_definition() {
             "sort_order",
             "display_name",
             "group_name",
-            "model_type",
             "base_url",
             "use_full_url",
             "api_key",
@@ -164,12 +174,8 @@ async fn model_configs_and_service_settings_keep_their_definition() {
             "openai_extra_params_json",
             "custom_headers_enabled",
             "custom_headers_json",
-            "anthropic_extra_params_enabled",
-            "anthropic_extra_params_json",
             "context_window_tokens",
             "max_completion_tokens",
-            "anthropic_max_tokens",
-            "thinking_budget_tokens",
             "supports_images",
             "created_at_ms",
             "updated_at_ms",
@@ -418,6 +424,16 @@ async fn calls_reject_null_ids_invalid_scalars_and_detail_orphans() {
         assert!(
             rejects(store.pool(), &sql).await,
             "constraint must reject {column} = {value}"
+        );
+    }
+
+    // The removed provider value is rejected by both call type CHECKs.
+    let removed_type = concat!("'anth", "ropic'");
+    for column in ["provider_type", "request_type"] {
+        let sql = format!("UPDATE llm_calls SET {column} = {removed_type} WHERE call_id = 'call'");
+        assert!(
+            rejects(store.pool(), &sql).await,
+            "constraint must reject {column} = {removed_type}"
         );
     }
 }

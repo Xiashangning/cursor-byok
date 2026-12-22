@@ -2,19 +2,10 @@ use std::collections::HashMap;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
-use crate::model::ProviderType;
-
-pub(crate) const CODEX_USER_AGENT: &str = "codex_cli_rs/0.172.0 (external, cli)";
-pub(crate) const CLAUDE_CODE_USER_AGENT: &str = "claude-cli/2.1.332 (external, cli)";
 pub(crate) const KIMI_CODE_CLI_VERSION: &str = "2.7.3";
 pub(crate) const QODER_CLI_VERSION: &str = "1.1.97";
 
-const OPENAI_HEADERS: &[(&str, &str)] = &[
-    ("User-Agent", CODEX_USER_AGENT),
-    ("originator", "codex_cli_rs"),
-];
-const ANTHROPIC_HEADERS: &[(&str, &str)] =
-    &[("User-Agent", CLAUDE_CODE_USER_AGENT), ("x-app", "cli")];
+const OPENAI_HEADERS: &[(&str, &str)] = crate::model::DEFAULT_OPENAI_HEADERS;
 const GROK_HEADERS: &[(&str, &str)] = &[
     ("User-Agent", "xai-grok-workspace/1.0.92"),
     ("x-grok-client-version", "1.0.92"),
@@ -38,18 +29,12 @@ fn headers(values: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
-pub(crate) fn protocol_headers(provider_type: ProviderType) -> HashMap<String, String> {
-    headers(match provider_type {
-        ProviderType::Anthropic => ANTHROPIC_HEADERS,
-        ProviderType::OpenAiChat | ProviderType::OpenAiResponses | ProviderType::Plugin => {
-            OPENAI_HEADERS
-        }
-    })
+pub(crate) fn protocol_headers() -> HashMap<String, String> {
+    headers(OPENAI_HEADERS)
 }
 
 pub(crate) fn plugin_headers(provider_type: &str) -> HashMap<String, String> {
     headers(match provider_type {
-        "anthropic" => ANTHROPIC_HEADERS,
         "xai" => GROK_HEADERS,
         "kimi" => KIMI_HEADERS,
         "qoder" => QODER_HEADERS,

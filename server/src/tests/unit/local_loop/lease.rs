@@ -217,14 +217,19 @@ fn child_inherits_the_lock_as_fd_9_without_and_with_a_parent_fd_9() {
 }
 
 #[cfg(unix)]
+fn spawn_sleep_child(lease: &LocalLoopLease) -> std::process::Child {
+    let mut command = Command::new("sleep");
+    command.arg("30");
+    lease.configure_child(&mut command).unwrap();
+    command.spawn().unwrap()
+}
+
+#[cfg(unix)]
 #[test]
 fn an_orphaned_child_keeps_the_lock_after_the_guard_is_dropped() {
     let root = fixture();
     let lease = LocalLoopLease::acquire(&data_dir(&root)).unwrap();
-    let mut command = Command::new("sh");
-    command.arg("-c").arg("sleep 30");
-    lease.configure_child(&mut command).unwrap();
-    let mut child = command.spawn().unwrap();
+    let mut child = spawn_sleep_child(&lease);
     drop(lease);
 
     let error = LocalLoopLease::acquire(&data_dir(&root)).unwrap_err();
@@ -240,14 +245,8 @@ fn an_orphaned_child_keeps_the_lock_after_the_guard_is_dropped() {
 fn two_children_keep_the_lock_until_both_exit() {
     let root = fixture();
     let lease = LocalLoopLease::acquire(&data_dir(&root)).unwrap();
-    let spawn = || {
-        let mut command = Command::new("sh");
-        command.arg("-c").arg("sleep 30");
-        lease.configure_child(&mut command).unwrap();
-        command.spawn().unwrap()
-    };
-    let mut first = spawn();
-    let mut second = spawn();
+    let mut first = spawn_sleep_child(&lease);
+    let mut second = spawn_sleep_child(&lease);
     drop(lease);
 
     assert!(LocalLoopLease::acquire(&data_dir(&root)).is_err());

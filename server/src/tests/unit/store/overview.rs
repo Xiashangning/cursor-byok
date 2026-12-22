@@ -208,8 +208,8 @@ async fn overview_aggregates_llm_calls_and_normalizes_token_usage() {
     .unwrap();
     let now = Utc::now().timestamp_millis();
     insert_call(&store, "openai", "openai-responses", now, [100, 20, 80, 0]).await;
-    insert_call(&store, "anthropic", "anthropic", now, [30, 10, 50, 5]).await;
-    sqlx::query("UPDATE llm_calls SET status = 'error' WHERE call_id = 'anthropic'")
+    insert_call(&store, "secondary", "openai-chat", now, [30, 10, 50, 5]).await;
+    sqlx::query("UPDATE llm_calls SET status = 'error' WHERE call_id = 'secondary'")
         .execute(&store.pool)
         .await
         .unwrap();
@@ -226,12 +226,12 @@ async fn overview_aggregates_llm_calls_and_normalizes_token_usage() {
     assert_eq!(overview.metrics.llm_calls, 3);
     assert_eq!(overview.metrics.successful_calls, 2);
     assert_eq!(overview.metrics.failed_calls, 1);
-    assert_eq!(overview.metrics.input_tokens, 60);
+    assert_eq!(overview.metrics.input_tokens, 30);
     assert_eq!(overview.metrics.cache_read_tokens, 130);
     assert_eq!(overview.metrics.cache_write_tokens, 5);
     assert_eq!(overview.metrics.output_tokens, 35);
-    assert_eq!(overview.metrics.prompt_tokens, 195);
-    assert_eq!(overview.metrics.token_usage, 230);
+    assert_eq!(overview.metrics.prompt_tokens, 165);
+    assert_eq!(overview.metrics.token_usage, 200);
     assert_eq!(overview.token_usage_granularity, TokenUsageGranularity::Day);
     assert_eq!(overview.token_usage_series.len(), OVERVIEW_DAYS as usize);
 
@@ -245,11 +245,11 @@ async fn overview_aggregates_llm_calls_and_normalizes_token_usage() {
     assert_eq!(fixed.metrics.llm_calls, 2);
     assert_eq!(fixed.token_usage_series.len(), 1);
     let bucket = &fixed.token_usage_series[0];
-    assert_eq!(bucket.input_tokens, 50); // (100 - 80) + 30
+    assert_eq!(bucket.input_tokens, 20); // (100 - 80) + max(0, 30 - 50 - 5)
     assert_eq!(bucket.cache_read_tokens, 130); // 80 + 50
     assert_eq!(bucket.cache_write_tokens, 5);
     assert_eq!(bucket.output_tokens, 30); // 20 + 10
-    assert_eq!(bucket.total_tokens(), 215); // 50 + 130 + 5 + 30
+    assert_eq!(bucket.total_tokens(), 185); // 20 + 130 + 5 + 30
 }
 
 #[tokio::test]
@@ -262,11 +262,11 @@ async fn overview_filters_metrics_and_usage_by_time_range() {
     .await
     .unwrap();
     let now = 1_800_000_030_000;
-    insert_call(&store, "inside", "anthropic", now, [20, 5, 10, 2]).await;
+    insert_call(&store, "inside", "openai-responses", now, [20, 5, 10, 2]).await;
     insert_call(
         &store,
         "outside",
-        "anthropic",
+        "openai-chat",
         now - Duration::hours(2).num_milliseconds(),
         [100, 50, 40, 20],
     )
@@ -278,7 +278,7 @@ async fn overview_filters_metrics_and_usage_by_time_range() {
         .unwrap();
 
     assert_eq!(overview.metrics.llm_calls, 1);
-    assert_eq!(overview.metrics.input_tokens, 20);
+    assert_eq!(overview.metrics.input_tokens, 8);
     assert_eq!(overview.metrics.cache_read_tokens, 10);
     assert_eq!(overview.metrics.cache_write_tokens, 2);
     assert_eq!(overview.metrics.output_tokens, 5);
@@ -287,7 +287,7 @@ async fn overview_filters_metrics_and_usage_by_time_range() {
         TokenUsageGranularity::Minute
     );
     assert_eq!(overview.token_usage_series.len(), 1);
-    assert_eq!(overview.token_usage_series[0].total_tokens(), 37);
+    assert_eq!(overview.token_usage_series[0].total_tokens(), 25);
 
     let filtered = store
         .overview(
@@ -317,7 +317,7 @@ async fn overview_honors_explicit_bucket_ms_within_range() {
     insert_call(
         &store,
         "before",
-        "anthropic",
+        "openai-chat",
         base_ms - HOUR_MS,
         [500, 0, 0, 0],
     )
@@ -325,7 +325,7 @@ async fn overview_honors_explicit_bucket_ms_within_range() {
     insert_call(
         &store,
         "first",
-        "anthropic",
+        "openai-chat",
         base_ms + MINUTE_MS,
         [10, 0, 0, 0],
     )
@@ -333,7 +333,7 @@ async fn overview_honors_explicit_bucket_ms_within_range() {
     insert_call(
         &store,
         "second",
-        "anthropic",
+        "openai-chat",
         base_ms + 20 * MINUTE_MS,
         [30, 0, 0, 0],
     )
@@ -374,7 +374,7 @@ async fn running_calls_are_excluded_from_metrics_and_the_token_series() {
     insert_call_with_status(
         &store,
         "completed",
-        "anthropic",
+        "openai-responses",
         base,
         [10, 0, 0, 0],
         "completed",
@@ -383,13 +383,21 @@ async fn running_calls_are_excluded_from_metrics_and_the_token_series() {
     insert_call_with_status(
         &store,
         "running",
-        "anthropic",
+        "openai-responses",
         base,
         [900, 0, 0, 0],
         "running",
     )
     .await;
-    insert_call_with_status(&store, "failed", "anthropic", base, [5, 0, 0, 0], "error").await;
+    insert_call_with_status(
+        &store,
+        "failed",
+        "openai-responses",
+        base,
+        [5, 0, 0, 0],
+        "error",
+    )
+    .await;
 
     let overview = store
         .overview(Some(base), Some(base + MINUTE_MS), None, None, None)
@@ -412,7 +420,7 @@ async fn single_boundary_range_reports_the_requested_bucket_only() {
     .await
     .unwrap();
     let base = 1_800_000_000_000;
-    insert_call(&store, "at-boundary", "anthropic", base, [7, 0, 0, 0]).await;
+    insert_call(&store, "at-boundary", "openai-chat", base, [7, 0, 0, 0]).await;
 
     let overview = store
         .overview(Some(base), Some(base), None, None, None)

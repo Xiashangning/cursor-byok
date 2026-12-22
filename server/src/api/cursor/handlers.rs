@@ -1314,7 +1314,7 @@ async fn resolved_local(
     selection: crate::model::ModelSelection,
 ) -> Result<(serde_json::Value, String)> {
     let directory =
-        crate::model::ModelDirectory::configured(registry.store(), registry.plugins()).await?;
+        crate::model_catalog::configured_directory(registry.store(), registry.plugins()).await?;
     let entry = directory
         .require_available(selection.id())
         .map_err(|error| crate::Error::Protocol(error.to_string()))?;

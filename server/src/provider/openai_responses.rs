@@ -86,7 +86,7 @@ impl Provider for OpenAiResponsesProvider {
             }
             apply_model(&mut body, &request.model, config.max_output_tokens)?;
             merge_extra_params(&mut body, &request.model.extra_params)?;
-            super::apply_request_overrides(&mut body, &request.model, super::FastTierField::ServiceTier);
+            super::apply_request_overrides(&mut body, &request.model);
             validate_effort_body(&body)?;
             super::validate_output_tokens(&body, "max_output_tokens", super::output_token_limit(request.model.max_output_tokens, config.max_output_tokens))?;
             apply_openai_prompt_cache_key(&mut body, &request.model.model_id, &conversation_id)?;

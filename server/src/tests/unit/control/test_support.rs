@@ -3,10 +3,17 @@
 
 use std::sync::{Arc, Mutex};
 
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+    Router,
+};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 
 use crate::{
-    model::{ModelConfig, ModelConfigInput, ModelInvocation, ModelType},
+    model::{ModelConfig, ModelConfigInput, ModelInvocation},
     plugin::{PluginRegistry, PluginRuntime},
     provider::{FinishReason, ModelEvent, Provider, ProviderStream},
     store::Store,
@@ -61,13 +68,13 @@ impl Provider for CancellationProvider {
 }
 
 pub(super) async fn create_test_model(store: &Store) -> ModelConfig {
-    store
-        .create_model(&ModelConfigInput {
+    crate::model_catalog::test_support::create_model(
+        store,
+        &ModelConfigInput {
             model_id: "reasoning-model".into(),
             fast_model_id: String::new(),
             display_name: "Reasoning Model".into(),
             group_name: None,
-            model_type: ModelType::OpenAi,
             base_url: "https://example.com/v1/responses".into(),
             use_full_url: true,
             api_key: "secret".into(),
@@ -84,16 +91,13 @@ pub(super) async fn create_test_model(store: &Store) -> ModelConfig {
             openai_extra_params: serde_json::json!({}),
             custom_headers_enabled: false,
             custom_headers: serde_json::json!({}),
-            anthropic_extra_params_enabled: false,
-            anthropic_extra_params: serde_json::json!({}),
             context_window_tokens: None,
             max_completion_tokens: None,
-            anthropic_max_tokens: None,
-            thinking_budget_tokens: None,
             supports_images: false,
-        })
-        .await
-        .unwrap()
+        },
+    )
+    .await
+    .unwrap()
 }
 
 pub(super) fn service_for(
@@ -108,6 +112,7 @@ pub(super) fn service_for(
         data_root.to_path_buf(),
     )
     .unwrap();
+    plugins.mark_catalog_warmed_empty_for_test();
     let clients = crate::network::NetworkClients::new(store.clone());
     ControlService::at(
         store,
@@ -122,37 +127,55 @@ pub(super) fn service_for(
     )
 }
 
-pub(super) async fn model_with_headers(store: &crate::store::Store) -> crate::model::ModelConfig {
-    let input = ModelConfigInput {
-        model_id: "header-model".into(),
-        fast_model_id: String::new(),
-        display_name: "Header Model".into(),
-        group_name: None,
-        model_type: ModelType::OpenAi,
-        base_url: "https://example.com/v1/responses".into(),
-        use_full_url: true,
-        api_key: "secret".into(),
-        tooltip_data: "Header Model".into(),
-        sort_order: 0,
-        default_context: None,
-        default_effort: None,
-        effort_options: Vec::new(),
-        context_options: Vec::new(),
-        openai_endpoint: "/v1/responses".into(),
-        openai_extra_params_enabled: false,
-        openai_extra_params: serde_json::json!({}),
-        custom_headers_enabled: true,
-        custom_headers: serde_json::json!({
-            "Authorization": "Bearer token",
-            "X-Tenant": "tenant-a"
-        }),
-        anthropic_extra_params_enabled: false,
-        anthropic_extra_params: serde_json::json!({}),
-        context_window_tokens: None,
-        max_completion_tokens: None,
-        anthropic_max_tokens: None,
-        thinking_budget_tokens: None,
-        supports_images: false,
+pub(super) async fn request(
+    router: Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", "Bearer test")
+        .header("content-type", "application/json");
+    let body = match body {
+        Some(value) => Body::from(value.to_string()),
+        None => Body::empty(),
     };
-    store.create_model(&input).await.unwrap()
+    let response = router.oneshot(builder.body(body).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    (status, value)
+}
+
+pub(super) async fn raw_request(
+    router: Router,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (StatusCode, Value) {
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", "Bearer test")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }

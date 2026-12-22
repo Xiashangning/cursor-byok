@@ -5,7 +5,6 @@
 //! transport, OutputHub, and Calls store are the production implementations.
 
 use std::{
-    path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -31,7 +30,7 @@ use cursor_server::{
         bridge::Bridge, inference::InferenceService, LocalLoop, Options as LocalLoopOptions,
     },
     network::NetworkClients,
-    plugin::{InstallPluginResponse, PluginRegistry, PluginRuntime, PluginRuntimeState},
+    plugin::{InstallPluginResponse, PluginRegistry, PluginRuntime},
     provider::ProviderRouter,
     store::Store,
 };
@@ -162,41 +161,6 @@ async fn harness_with_plugin(mode: ProviderMode) -> Harness {
     harness_with_options(mode, Duration::from_secs(600), true).await
 }
 
-async fn ready_plugin_runtime(data_root: &Path) -> PluginRuntime {
-    let asset = cursor_server::deno::RuntimeAsset::current().unwrap();
-    let runtime_root = data_root.join("plugins/runtime");
-    let executable = runtime_root
-        .join("deno")
-        .join(format!("v{}", cursor_server::deno::version()))
-        .join(asset.target)
-        .join(asset.executable_name());
-    std::fs::create_dir_all(executable.parent().unwrap()).unwrap();
-    std::fs::copy(cursor_server::deno::resolve().unwrap(), &executable).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let runtime = PluginRuntime::at(runtime_root).unwrap();
-    for _ in 0..1200 {
-        let status = runtime.status();
-        match status.state {
-            PluginRuntimeState::Ready => return runtime,
-            PluginRuntimeState::Failed => {
-                panic!(
-                    "plugin runtime validation failed: {}",
-                    status.error.unwrap_or_default()
-                )
-            }
-            _ => tokio::time::sleep(Duration::from_millis(25)).await,
-        }
-    }
-    panic!(
-        "plugin runtime did not become ready: {:?}",
-        runtime.status()
-    );
-}
-
 async fn install_text_plugin(plugins: &PluginRegistry) -> String {
     let source = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -246,18 +210,14 @@ async fn harness_with_options(mode: ProviderMode, retention: Duration, plugin: b
     let release = Arc::new(Notify::new());
     let (provider_address, provider_server) =
         provider_server(mode, Arc::clone(&requests), Arc::clone(&release)).await;
-    let model = store
-        .create_model(&support::openai_model_input("byok-model", None))
-        .await
-        .unwrap();
+    let model =
+        support::create_model(&store, &support::openai_model_input("byok-model", None)).await;
     let model_hash = model.model_hash.clone();
     let mut input = model.into_input();
     input.base_url = format!("http://{provider_address}/v1/chat/completions");
     input.use_full_url = true;
-    let model_hash = store
-        .update_model(&model_hash, &input)
+    let model_hash = support::update_model(&store, &model_hash, &input)
         .await
-        .unwrap()
         .model_hash;
 
     let data_dir = directory.path().join("data");
@@ -267,7 +227,11 @@ async fn harness_with_options(mode: ProviderMode, retention: Duration, plugin: b
         cursor_server::local_loop::assets_dir(),
     ));
     let runtime = if plugin {
-        ready_plugin_runtime(directory.path()).await
+        super::deno_support::ready_plugin_runtime(
+            directory.path(),
+            &cursor_server::deno::resolve().unwrap(),
+        )
+        .await
     } else {
         PluginRuntime::at(directory.path().join("plugins/runtime")).unwrap()
     };

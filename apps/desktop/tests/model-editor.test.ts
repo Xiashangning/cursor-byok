@@ -5,8 +5,7 @@ import { runInNewContext } from "node:vm";
 import { build } from "vite";
 
 // Execute the real CursorModelEditor through the shared Vite/JSX harness. The
-// editor's blank-default and numeric-limit contracts must match the
-// save/validate path, not just the rendered label text.
+// editor's field contracts must match the save path, not just rendered labels.
 
 type Node = { type: string; props: Record<string, any> };
 const compiled = new Map<string, Promise<string>>();
@@ -58,7 +57,7 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
         "../../shared/ui/MarkdownInput": { MarkdownInput: "MarkdownInput" },
         "../../shared/ui/Select": { Combobox: "Combobox", Select: "Select" },
         "../../shared/ui/Switch": { Switch: "Switch" },
-        "../../shared/ui/icons": { claudeIcon: "claudeIcon", openAiIcon: "openAiIcon" },
+        "../../shared/ui/icons": { openAiIcon: "openAiIcon" },
         "./ToggleJsonField": { ToggleJsonField: "ToggleJsonField" },
       };
       if (id in leaves) return leaves[id];
@@ -133,53 +132,114 @@ function onlyChild(node: Node): Node {
   return elements[0];
 }
 
-async function fixture(initialDraft?: any) {
+const serverDefaults = () => ({
+  sort_order: 0,
+  group_name: null,
+  base_url: "",
+  use_full_url: false,
+  tooltip_data: "",
+  model_id: "",
+  fast_model_id: "",
+  default_context: null,
+  default_effort: null,
+  effort_options: ["low", "medium", "high", "xhigh", "max"],
+  context_options: ["200k", "356k", "800k", "1m"],
+  openai_endpoint: "/v1/responses",
+  openai_extra_params_enabled: false,
+  openai_extra_params: {},
+  custom_headers_enabled: false,
+  custom_headers: {
+    "User-Agent": "codex_cli_rs/0.172.0 (external, cli)",
+    originator: "codex_cli_rs",
+  },
+  context_window_tokens: null,
+  max_completion_tokens: null,
+  supports_images: false,
+});
+
+const savedModel = (overrides: Record<string, any> = {}) => ({
+  model_hash: "hash",
+  created_at_ms: 1,
+  updated_at_ms: 2,
+  sort_order: 1,
+  display_name: "Saved",
+  group_name: null,
+  base_url: "https://example.com/v1",
+  use_full_url: false,
+  api_key: "••••••••",
+  tooltip_data: "Note",
+  model_id: "model",
+  fast_model_id: "",
+  default_context: "1m",
+  default_effort: "medium",
+  effort_options: ["low", "medium"],
+  context_options: ["200k", "1m"],
+  openai_endpoint: "/v1/responses",
+  openai_extra_params_enabled: false,
+  openai_extra_params: {},
+  custom_headers_enabled: false,
+  custom_headers: {},
+  context_window_tokens: null,
+  max_completion_tokens: null,
+  supports_images: false,
+  ...overrides,
+});
+
+const withT = (run: () => void) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "t");
+  Object.defineProperty(globalThis, "t", {
+    configurable: true,
+    value: (text: string, values: Record<string, string> = {}) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match),
+  });
+  try { run(); } finally {
+    if (original) Object.defineProperty(globalThis, "t", original);
+    else Reflect.deleteProperty(globalThis, "t");
+  }
+};
+
+async function fixture(initialDraft?: any, editingExisting = false) {
   const modelDefaults = await import("../src/shared/utils/modelDefaults.ts");
-  const modelAxes = await import("../src/features/models/modelAxes.ts");
+  const modelDraft = await import("../src/features/models/modelDraft.ts");
   const modelTooltip = await import("../src/features/models/modelTooltip.ts");
   const h = editorHarness();
   // The detail fields are a shared child component; execute the real one so
   // tests read the props the editor actually passes to each field.
   const modelDetails = await load("features/models/ModelDetailsFields.tsx", {
     "../../shared/utils/modelDefaults": modelDefaults,
-    "./modelAxes": modelAxes,
   }, h.hooks);
   const mocks = {
     "../../shared/utils/modelDefaults": modelDefaults,
-    "./modelAxes": modelAxes,
+    "./modelDraft": modelDraft,
     "./modelTooltip": modelTooltip,
     "./ModelDetailsFields": modelDetails,
   };
   const module = await load("features/models/CursorModelEditor.tsx", mocks, h.hooks);
-  let latest = initialDraft ?? module.emptyCursorModelDraft();
+  let latest = initialDraft ?? modelDraft.draftFromDefaults(serverDefaults());
   h.mount(() => {
     const [draft, setDraft] = h.hooks.useState(latest);
     latest = draft;
     return module.CursorModelEditor({
-      draft, modelOptions: [], discovering: false, editingExisting: false,
+      draft, modelOptions: [], discovering: false, editingExisting,
       onChange: (next: any) => { latest = next; setDraft(next); },
       onDiscover: async () => false,
     });
   });
-  return { h, module, current: () => latest };
+  return { h, module, modelDraft, current: () => latest };
 }
 
-function anthropicDraft(baseDraft: any, patch: Record<string, any> = {}) {
-  return {
-    ...baseDraft,
-    providerId: "builtin/anthropic",
-    model: {
-      ...baseDraft.model,
-      type: "anthropic",
-      base_url: "https://api.anthropic.com",
-      model_id: "claude-sonnet",
-      display_name: "Claude Sonnet",
-      tooltip_data: "Note",
-      api_key: "sk-test",
-      openai_endpoint: "",
-      ...patch,
-    },
+async function configuredDraft(patch: Record<string, any> = {}) {
+  const modelDraft = await import("../src/features/models/modelDraft.ts");
+  const draft = modelDraft.draftFromDefaults(serverDefaults());
+  draft.model = {
+    ...draft.model,
+    base_url: "https://api.example.com/v1",
+    model_id: "gpt-test",
+    display_name: "Example Model",
+    tooltip_data: "Note",
+    ...patch,
   };
+  draft.apiKey = { op: "replace", value: "sk-test" };
+  return draft;
 }
 
 test("display name is explicitly required", async () => {
@@ -189,33 +249,18 @@ test("display name is explicitly required", async () => {
   assert.equal(input.props.required, true);
 });
 
+test("output token input keeps its positive minimum control and note preview", async () => {
+  const f = await fixture(await configuredDraft({ max_completion_tokens: 128 }));
+  const output = f.h.node("TextInput", (node) => node.props.type === "number");
+  assert.equal(output.props.min, 1);
+  assert.equal(output.props.value, "128");
+  assert.equal(output.props.placeholder, "留空使用上游默认值");
+});
+
 test("note preview shows the display name prefix the client receives", async () => {
-  const base = await fixture();
-  const f = await fixture(anthropicDraft(base.module.emptyCursorModelDraft()));
+  const f = await fixture(await configuredDraft());
   const note = f.h.node("MarkdownInput", (node) => node.props.label === "备注");
-  assert.equal(note.props.previewValue, "**Claude Sonnet**<br>Note");
-});
-
-test("Anthropic output limit is required instead of promising a blank default", async () => {
-  const base = await fixture();
-  const f = await fixture(anthropicDraft(base.module.emptyCursorModelDraft()));
-  const field = f.h.node("FormField", (node) => node.props.label === "最大输出 Token");
-  assert.equal(field.props.hint, undefined, "a required field must not promise a server default");
-  const input = onlyChild(field);
-  assert.equal(input.props.required, true);
-  assert.equal(input.props.min, 1);
-});
-
-test("thinking budget uses the 1024 minimum with or without an effort axis", async () => {
-  const base = await fixture();
-
-  const noAxis = await fixture(anthropicDraft(base.module.emptyCursorModelDraft(), { effort_options: [] }));
-  const noAxisField = noAxis.h.node("FormField", (node) => node.props.label === "思考预算 Token");
-  assert.equal(onlyChild(noAxisField).props.min, 1024);
-
-  const withAxis = await fixture(anthropicDraft(base.module.emptyCursorModelDraft(), { effort_options: ["low", "high"] }));
-  const withAxisField = withAxis.h.node("FormField", (node) => node.props.label === "思考预算 Token");
-  assert.equal(onlyChild(withAxisField).props.min, 1024);
+  assert.equal(note.props.previewValue, "**Example Model**<br>Note");
 });
 
 test("image capability is explicit and defaults off", async () => {
@@ -233,8 +278,7 @@ test("image capability is explicit and defaults off", async () => {
 });
 
 test("option fields keep raw text while typing and format on blur", async () => {
-  const base = await fixture();
-  const draft = base.module.emptyCursorModelDraft();
+  const draft = await configuredDraft();
   draft.model.effort_options = ["low", "high"];
   draft.model.context_options = ["200k"];
   const f = await fixture(draft);
@@ -256,4 +300,70 @@ test("option fields keep raw text while typing and format on blur", async () => 
   f.h.render();
   assert.equal(field("Context 选项").props.value, "200k, 1m");
   assert.deepEqual(f.current().model.context_options, ["200k", "1m"]);
+});
+
+test("API key starts in explicit preserve state when editing and switches on input", async () => {
+  const modelDraft = await import("../src/features/models/modelDraft.ts");
+  const existing = await fixture(modelDraft.draftFromModel(savedModel()), true);
+  const input = () => existing.h.node("SecretTextInput", (node) => Boolean(node.props));
+  assert.equal(input().props.value, "");
+  assert.equal(input().props.placeholder, "••••••••");
+  assert.equal(existing.current().apiKey.op, "preserve");
+  input().props.onChange({ target: { value: "sk-new" } });
+  existing.h.render();
+  assert.deepEqual(existing.current().apiKey, { op: "replace", value: "sk-new" });
+  assert.equal(input().props.value, "sk-new");
+  input().props.onChange({ target: { value: "••••••••" } });
+  existing.h.render();
+  assert.deepEqual(existing.current().apiKey, { op: "replace", value: "••••••••" });
+  input().props.onChange({ target: { value: "" } });
+  existing.h.render();
+  assert.equal(existing.current().apiKey.op, "preserve");
+  assert.equal(input().props.placeholder, "••••••••");
+
+  const fresh = await fixture();
+  const freshInput = fresh.h.node("SecretTextInput", (node) => Boolean(node.props));
+  assert.equal(freshInput.props.value, "");
+  assert.equal(freshInput.props.placeholder, "sk-xxxxxx");
+  assert.deepEqual(fresh.current().apiKey, { op: "replace", value: "" });
+});
+
+test("header edits preserve untouched stored entries and replace or remove edited ones", async () => {
+  const modelDraft = await import("../src/features/models/modelDraft.ts");
+  const draft = modelDraft.draftFromModel(savedModel({
+    custom_headers: { Authorization: "••••••••", "X-Tenant": "tenant-a" },
+  }));
+  const f = await fixture(draft, true);
+  const headers = () => f.h.node("ToggleJsonField", (node) => node.props.label === "自定义 Headers");
+  assert.equal(headers().props.text, JSON.stringify({ Authorization: "••••••••", "X-Tenant": "tenant-a" }, null, 2));
+
+  headers().props.onTextChange('{"Authorization":"Bearer new","X-Tenant":"tenant-a"}');
+  f.h.render();
+  withT(() => {
+    const target = modelDraft.draftInput(f.current(), false);
+    assert.deepEqual(target.api_key, { op: "preserve" });
+    assert.deepEqual(target.custom_headers, {
+      Authorization: "Bearer new",
+      "X-Tenant": { op: "preserve" },
+    });
+  });
+
+  headers().props.onTextChange('{"Authorization":"Bearer new","X-New":"••••••••"}');
+  f.h.render();
+  withT(() => {
+    const target = modelDraft.draftInput(f.current(), false);
+    assert.deepEqual(target.custom_headers, {
+      Authorization: "Bearer new",
+      "X-New": "••••••••",
+    });
+  });
+});
+
+test("existing stored headers are shown verbatim without default header merging", async () => {
+  const modelDraft = await import("../src/features/models/modelDraft.ts");
+  const draft = modelDraft.draftFromModel(savedModel({ custom_headers: {} }));
+  const f = await fixture(draft, true);
+  const headers = f.h.node("ToggleJsonField", (node) => node.props.label === "自定义 Headers");
+  assert.equal(headers.props.text, "{}");
+  assert.doesNotMatch(headers.props.text, /User-Agent|originator/);
 });

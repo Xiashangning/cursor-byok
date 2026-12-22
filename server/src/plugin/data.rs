@@ -140,6 +140,34 @@ impl PluginDataStore {
         .expect("plugin data write task panicked")
     }
 
+    /// Reports whether any plugin directory holds a persisted file whose name
+    /// starts with `prefix`. A missing root is genuinely empty; an unreadable
+    /// entry returns an error so callers fail closed on unknown state.
+    pub(super) async fn has_file_with_prefix(&self, prefix: &str) -> Result<bool> {
+        let mut plugins = match tokio::fs::read_dir(&self.root).await {
+            Ok(plugins) => plugins,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        while let Some(plugin) = plugins.next_entry().await? {
+            // Internal `.locks` lives beside plugin data directories.
+            if plugin.file_name() == ".locks" {
+                continue;
+            }
+            let path = plugin.path();
+            if !tokio::fs::metadata(&path).await?.is_dir() {
+                continue;
+            }
+            let mut files = tokio::fs::read_dir(path).await?;
+            while let Some(file) = files.next_entry().await? {
+                if file.file_name().to_string_lossy().starts_with(prefix) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) async fn readable_values(
         &self,
         plugin_id: &str,

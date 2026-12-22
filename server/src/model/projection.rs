@@ -25,8 +25,6 @@ pub enum ProjectedContent {
         #[serde(default, skip_serializing_if = "OpenAiPhase::is_unset")]
         openai_phase: OpenAiPhase,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        anthropic_native_content: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         lineage_tag: Option<String>,
     },
     ToolResult(ToolResultContent),
@@ -43,7 +41,6 @@ impl ProjectedContent {
             reasoning: Vec::new(),
             provider_message_id: None,
             openai_phase: OpenAiPhase::Unset,
-            anthropic_native_content: None,
             lineage_tag: None,
         }
     }

@@ -830,7 +830,7 @@ impl InferenceService {
                     aliases: std::iter::once(model.fast_model_id.clone())
                         .filter(|value| !value.trim().is_empty())
                         .collect(),
-                    max_output_tokens: model.max_completion_tokens.or(model.anthropic_max_tokens),
+                    max_output_tokens: model.max_completion_tokens,
                     supports_fast: !model.fast_model_id.trim().is_empty(),
                     axis: model.variant_axis(),
                 },
@@ -1390,8 +1390,8 @@ fn is_input_token_limit_text(message: &str) -> bool {
         || (message.contains("max tokens of") && message.contains("exceeded"))
 }
 
-/// The runtime's output-limit substring plus the real Anthropic and OpenAI
-/// messages. `max_tokens` on its own stays a generic provider error.
+/// The runtime's output-limit substring plus the real provider messages.
+/// `max_tokens` on its own stays a generic provider error.
 fn is_output_token_limit_text(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     [

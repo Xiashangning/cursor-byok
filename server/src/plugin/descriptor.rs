@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::state::{ResourceRecord, ResourceState, StoredModel};
+use crate::model::PluginModelDescriptor;
 use crate::store::PluginModelOverride;
 
 /// 由 collect.ts 输出的能力摘要;不含任何可执行内容。
@@ -127,45 +128,6 @@ pub struct PluginProviderDescriptor {
     /// 已满足调用条件:模型目录非空,且需要资源时至少有一条资源。
     pub configured: bool,
     pub models: Vec<PluginModelDescriptor>,
-}
-
-/// 一个可直接被 Cursor 调用的插件模型。
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginModelDescriptor {
-    /// Stable 6-hex plugin/provider/upstream identity, encoded by plugin_model_id.
-    pub id: String,
-    pub plugin_id: String,
-    pub plugin_name: String,
-    pub provider_id: String,
-    pub model_id: String,
-    pub display_name: String,
-    pub description: Option<String>,
-    /// 目录 hover 的实时额度摘要;控制面预览使用,不参与持久化。
-    pub quota_summary: Option<String>,
-    /// 该模型的实时动态备注(限免、额度消耗倍率等);控制面预览使用,不持久化。
-    pub model_note: Option<String>,
-    pub icon: String,
-    pub provider_type: String,
-    pub max_output_tokens: Option<u64>,
-    pub images: bool,
-    pub enabled: bool,
-    /// Upstream model id used when the request selects Fast; configured by the
-    /// user. `None` disables Fast support for this model.
-    pub fast_model_id: Option<String>,
-    /// 生效的 Effort 轴:宿主默认值,可被用户覆盖整体替换。
-    pub effort_options: Vec<String>,
-    /// 生效的 Context 档位轴:宿主默认值,可被用户覆盖整体替换。
-    pub context_options: Vec<String>,
-    /// 显式默认 Effort 档位(None 表示回退到 Effort 轴第一项)。
-    pub default_effort: Option<String>,
-    /// 显式默认 Context 档位(None 表示回退到 Context 轴第一项)。
-    pub default_context: Option<String>,
-    pub custom_headers_enabled: bool,
-    pub custom_headers: std::collections::HashMap<String, String>,
-    pub default_headers: std::collections::HashMap<String, String>,
-    pub extra_params_enabled: bool,
-    pub extra_params: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -296,7 +258,7 @@ impl PluginResourceView {
 
 /// 插件模型的默认 Effort 与 Context 档位轴;插件描述符不声明这两项,
 /// 由宿主统一提供,用户覆盖可整体替换。
-use crate::model::{DEFAULT_CONTEXT_OPTIONS, DEFAULT_EFFORT_OPTIONS};
+use crate::model::{default_context_options, default_effort_options};
 
 impl PluginModelDescriptor {
     pub fn new(
@@ -323,18 +285,12 @@ impl PluginModelDescriptor {
             enabled: true,
             fast_model_id: None,
             effort_options: if model.effort_options.is_empty() {
-                DEFAULT_EFFORT_OPTIONS
-                    .iter()
-                    .map(|value| (*value).to_owned())
-                    .collect()
+                default_effort_options()
             } else {
                 model.effort_options.clone()
             },
             context_options: if model.context_options.is_empty() {
-                DEFAULT_CONTEXT_OPTIONS
-                    .iter()
-                    .map(|value| (*value).to_owned())
-                    .collect()
+                default_context_options()
             } else {
                 model.context_options.clone()
             },
@@ -348,27 +304,8 @@ impl PluginModelDescriptor {
         }
     }
 
-    /// 目录同款变体轴:描述符的生效档位(已并入用户覆盖)。
-    pub fn variant_axis(&self) -> crate::model::ModelVariantAxis {
-        crate::model::ModelVariantAxis {
-            context_options: self.context_options.clone(),
-            effort_options: self.effort_options.clone(),
-            default_context: self.default_context.clone(),
-            default_effort: self.default_effort.clone(),
-        }
-    }
-
-    pub fn redact_secrets(mut self) -> Self {
-        for (name, value) in &mut self.custom_headers {
-            if crate::model::is_sensitive_header(name) && !value.is_empty() {
-                *value = crate::model::REDACTED_SECRET.into();
-            }
-        }
-        self
-    }
-
-    /// 把归一后的用户覆盖合并进描述符;None/空文本表示该项保持默认。
-    pub fn with_override(self, over: &PluginModelOverride) -> Self {
+    /// 把已归一的用户覆盖合并进描述符;None/空文本表示该项保持默认。
+    pub(crate) fn with_normalized_override(self, over: &PluginModelOverride) -> Self {
         let mut descriptor = self;
         if let Some(name) = over.display_name.as_deref().filter(|name| !name.is_empty()) {
             descriptor.display_name = name.to_owned();
@@ -421,6 +358,12 @@ impl PluginModelDescriptor {
             descriptor.extra_params = params.clone();
         }
         descriptor
+    }
+
+    /// Normalizes a possibly damaged or external override before merging it.
+    pub fn with_override(self, over: &PluginModelOverride) -> Self {
+        let over = super::override_policy::normalize_stored(over.clone());
+        self.with_normalized_override(&over)
     }
 }
 

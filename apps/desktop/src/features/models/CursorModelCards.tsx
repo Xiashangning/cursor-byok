@@ -6,7 +6,7 @@ import { StateBadge } from "../../shared/ui/Badge";
 import { Card } from "../../shared/ui/Card";
 import controls from "../../shared/ui/Controls.module.scss";
 import { Icon } from "../../shared/ui/Icon";
-import { claudeIcon, dragIcon, editIcon, flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
+import { dragIcon, editIcon, flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
 import { TruncatedButton } from "../../shared/ui/TruncatedButton";
 import { CursorModelTestResult, type CursorModelTestState } from "./CursorModelTestResult";
 import { moveModelHash } from "./modelOrder";
@@ -278,8 +278,8 @@ function ModelGrid({
                 {configured ? t("已配置") : t("未配置")}
               </StateBadge>
               <span className={styles.modelTypeBadge}>
-                <Icon icon={model.type === "anthropic" ? claudeIcon : openAiIcon} />
-                {model.type === "anthropic" ? "Anthropic" : "OpenAI"}
+                <Icon icon={openAiIcon} />
+                OpenAI
               </span>
             </div>
           </div>

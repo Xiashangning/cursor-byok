@@ -4,14 +4,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { openExternalUrl, reserveExternalUrl } from "./native/externalUrl";
 import { appStore } from "./store/appStore";
 
-export type ModelType = "openai" | "anthropic";
-
 export interface Model {
   model_hash: string;
   sort_order: number;
   display_name: string;
   group_name: string | null;
-  type: ModelType;
   base_url: string;
   use_full_url: boolean;
   api_key: string;
@@ -27,36 +24,80 @@ export interface Model {
   openai_extra_params: Record<string, unknown>;
   custom_headers_enabled: boolean;
   custom_headers: Record<string, string>;
-  anthropic_extra_params_enabled: boolean;
-  anthropic_extra_params: Record<string, unknown>;
   context_window_tokens: number | null;
   max_completion_tokens: number | null;
-  anthropic_max_tokens: number | null;
-  thinking_budget_tokens: number | null;
   supports_images: boolean;
   created_at_ms: number;
   updated_at_ms: number;
 }
 
-export type ModelInput = Omit<Model, "model_hash" | "created_at_ms" | "updated_at_ms">;
+export type SecretOperation =
+  | { op: "preserve" }
+  | { op: "replace"; value: string }
+  | { op: "clear" };
 
-/** 分组设置整批编辑:仅携带用户编辑的字段;占位符密钥由服务端回填。 */
-export interface ModelGroupEdit {
-  model_hash: string;
-  /** Omitted keeps the current name; an empty string clears it. */
-  group_name?: string;
-  base_url?: string;
-  api_key?: string;
+export type HeaderTarget = string | { op: "preserve" };
+
+export type HeaderTargetMap = Record<string, HeaderTarget>;
+
+export interface ModelTargetInput {
+  sort_order: number;
+  display_name: string;
+  group_name: string | null;
+  base_url: string;
+  use_full_url: boolean;
+  api_key: SecretOperation;
+  tooltip_data: string;
+  model_id: string;
+  fast_model_id: string;
+  default_context: string | null;
+  default_effort: string | null;
+  effort_options: string[];
+  context_options: string[];
+  openai_endpoint: string;
+  openai_extra_params_enabled: boolean;
+  openai_extra_params: Record<string, unknown>;
+  custom_headers_enabled: boolean;
+  custom_headers: HeaderTargetMap;
+  context_window_tokens: number | null;
+  max_completion_tokens: number | null;
+  supports_images: boolean;
+}
+
+export interface ModelBatchUpdateItem {
+  current_hash: string;
+  input: ModelTargetInput;
+}
+
+export interface ModelEditorDefaults {
+  sort_order: number;
+  group_name: string | null;
+  base_url: string;
+  use_full_url: boolean;
+  tooltip_data: string;
+  model_id: string;
+  fast_model_id: string;
+  default_context: string | null;
+  default_effort: string | null;
+  effort_options: string[];
+  context_options: string[];
+  openai_endpoint: string;
+  openai_extra_params_enabled: boolean;
+  openai_extra_params: Record<string, unknown>;
+  custom_headers_enabled: boolean;
+  custom_headers: Record<string, string>;
+  context_window_tokens: number | null;
+  max_completion_tokens: number | null;
+  supports_images: boolean;
 }
 
 export interface ModelDiscoveryInput {
-  type: ModelType;
   base_url: string;
-  api_key: string;
-  /** 编辑已有模型时传入:脱敏后的占位符密钥与敏感头由服务端从存储回填,空串表示清除。 */
+  api_key: SecretOperation;
+  /** 编辑或复制已有模型时传入源模型哈希,preserve 凭据由服务端从源模型解析。 */
   model_hash: string | null;
   custom_headers_enabled: boolean;
-  custom_headers: Record<string, string>;
+  custom_headers: HeaderTargetMap;
 }
 
 export interface ModelConnectivityResult {
@@ -388,14 +429,14 @@ export interface PluginModelOverrideInput {
   displayName: string;      // "" ⇒ 重置为插件默认
   tooltip: string;          // "" ⇒ 重置
   effortOptions: string[];  // [] ⇒ 重置 effort 轴与默认
-  contextOptions: string[]; // [] ⇒ 重置
+  contextOptions: string[]; // [] ⇒ 重置轴与默认
   maxOutputTokens: number | null; // null ⇒ 重置
   defaultEffort: string | null;   // null/"" ⇒ 重置
   defaultContext: string | null;  // "" ⇒ 重置
   fastModelId: string;            // "" ⇒ 无 Fast 变体,不发布 Fast 支持
   supportsImages: boolean;
   customHeadersEnabled: boolean;
-  customHeaders: Record<string, string>;
+  customHeaders: HeaderTargetMap; // 完整目标表: preserve、字面替换或省略清除
   extraParamsEnabled: boolean;
   extraParams: Record<string, unknown>;
 }
@@ -674,6 +715,18 @@ export function consumeAccessTokenParam(): void {
   window.history.replaceState(null, "", url);
 }
 
+export class ApiError extends Error {
+  status: number;
+  code: string | null;
+
+  constructor(message: string, status: number, code: string | null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -692,14 +745,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.text();
     let message = body;
+    let code: string | null = null;
     try {
       const parsed = JSON.parse(body) as { code?: unknown; message?: unknown };
       if (response.status === 403 && parsed.code === "unauthenticated") appStore.setAccessTokenRequired(true);
+      if (typeof parsed.code === "string") code = parsed.code;
       if (typeof parsed.message === "string") message = parsed.message;
     } catch {
       // Plain-text errors are already suitable for display.
     }
-    throw new Error(message || `${response.status} ${response.statusText}`);
+    throw new ApiError(message || `${response.status} ${response.statusText}`, response.status, code);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -707,12 +762,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   models: () => request<Model[]>("/models"),
-  createModels: (models: ModelInput[]) => request<Model[]>("/models", { method: "POST", body: JSON.stringify({ models }) }),
+  modelDefaults: () => request<ModelEditorDefaults>("/models/defaults"),
+  createModels: (models: ModelTargetInput[]) => request<Model[]>("/models", { method: "POST", body: JSON.stringify({ models }) }),
+  updateModelsBatch: (models: ModelBatchUpdateItem[]) => request<Model[]>("/models/batch", { method: "PUT", body: JSON.stringify({ models }) }),
   reorderModels: (modelHashes: string[]) => request<Model[]>("/models/order", { method: "PUT", body: JSON.stringify({ model_hashes: modelHashes }) }),
   discoverModels: (input: ModelDiscoveryInput) => request<{ models: string[] }>("/models/discover", { method: "POST", body: JSON.stringify(input) }),
-  updateModel: (hash: string, model: ModelInput) => request<Model>(`/models/${hash}`, { method: "PUT", body: JSON.stringify(model) }),
-  updateModelGroup: (edits: ModelGroupEdit[]) => request<Model[]>("/models/group-batch", { method: "PUT", body: JSON.stringify({ edits }) }),
-  duplicateModel: (hash: string, input: { display_name: string; sort_order: number }) => request<Model>(`/models/${encodeURIComponent(hash)}/duplicate`, { method: "POST", body: JSON.stringify(input) }),
+  duplicateModel: (sourceHash: string, input: ModelTargetInput) => request<Model>(`/models/${encodeURIComponent(sourceHash)}/duplicate`, { method: "POST", body: JSON.stringify(input) }),
   deleteModel: (hash: string) => request<void>(`/models/${hash}`, { method: "DELETE" }),
   testModel: (hash: string, testId: string, signal?: AbortSignal) => request<ModelConnectivityResult>(`/models/${encodeURIComponent(hash)}/test/${encodeURIComponent(testId)}`, { method: "POST", signal }),
   cancelModelTest: (hash: string, testId: string) => request<void>(`/models/${encodeURIComponent(hash)}/test/${encodeURIComponent(testId)}`, { method: "DELETE" }),
@@ -750,7 +805,7 @@ export const api = {
   pluginResourceAction: (pluginId: string, resourceType: string, resourceId: string, actionId: string, input: unknown = {}) => request<PluginResourceActionResult>(`/plugins/${encodeURIComponent(pluginId)}/resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}/actions/${encodeURIComponent(actionId)}`, { method: "POST", body: JSON.stringify(input) }),
   deletePluginResource: (pluginId: string, resourceType: string, resourceId: string) => request<void>(`/plugins/${encodeURIComponent(pluginId)}/resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}`, { method: "DELETE" }),
   syncPluginModels: (pluginId: string, providerId: string) => request<{ models: number }>(`/plugins/${encodeURIComponent(pluginId)}/providers/${encodeURIComponent(providerId)}/models/sync`, { method: "POST" }),
-  setPluginModelOverride: (input: PluginModelOverrideInput) => request<void>("/plugins/model-overrides", { method: "PUT", body: JSON.stringify(input) }),
+  setPluginModelOverride: (input: PluginModelOverrideInput) => request<PluginModelDescriptor>("/plugins/model-overrides", { method: "PUT", body: JSON.stringify(input) }),
   exportPluginResources: async (pluginId: string, resourceType: string) => {
     const path = `/plugins/${encodeURIComponent(pluginId)}/resources/${encodeURIComponent(resourceType)}/export`;
     if (packagedDesktop) {

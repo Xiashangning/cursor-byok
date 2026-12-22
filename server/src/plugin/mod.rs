@@ -7,6 +7,7 @@ mod descriptor;
 mod installation;
 mod manifest;
 mod oauth_callback;
+mod override_policy;
 mod protocol;
 mod quota;
 mod registry;
@@ -22,9 +23,9 @@ mod worker;
 mod wire_tests;
 
 pub use descriptor::{
-    PluginDescriptor, PluginModelDescriptor, PluginProviderDescriptor, PluginResourceDescriptor,
-    PluginResourceView,
+    PluginDescriptor, PluginProviderDescriptor, PluginResourceDescriptor, PluginResourceView,
 };
+pub use override_policy::SetModelOverrideInput;
 pub use registry::{
     ImportResponse, InstallPluginResponse, OAuthBeginResponse, OAuthPollResponse, PluginRegistry,
 };

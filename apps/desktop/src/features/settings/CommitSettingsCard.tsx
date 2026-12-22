@@ -18,7 +18,7 @@ import row from "../../shared/ui/CardRow.module.scss";
 import { Modal } from "../../shared/ui/Modal";
 import { ModelSelect, type ModelSelectOption } from "../../shared/ui/ModelSelect";
 import { Select } from "../../shared/ui/Select";
-import { claudeIcon, flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
+import { flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
 import controls from "../../shared/ui/Controls.module.scss";
@@ -30,7 +30,7 @@ type SettingsRequest = { modelId: string | null; builtIn: boolean };
 
 
 /** A built-in model executes only when it has an upstream model name and a
- *  usable endpoint; the server rejects drafts and incomplete models. */
+ *  usable endpoint; the server rejects incomplete models. */
 export function isCustomCommitModel(model: Model) {
   return model.model_id.trim() !== ""
     && model.base_url.trim() !== ""
@@ -52,7 +52,7 @@ export function customCommitModelOptions(
         ? `${model.display_name}（${model.model_id}）`
         : model.display_name || model.model_id,
       group: modelProviderName(model),
-      icon: model.type === "anthropic" ? claudeIcon : openAiIcon,
+      icon: openAiIcon,
     })),
     ...plugins.flatMap((plugin) => plugin.providers.flatMap((provider) =>
       provider.configured

@@ -6,7 +6,6 @@ fn input() -> ModelConfigInput {
         sort_order: 1,
         display_name: "Model A".into(),
         group_name: None,
-        model_type: ModelType::OpenAi,
         base_url: "https://example.com/custom/generate".into(),
         use_full_url: true,
         api_key: "secret".into(),
@@ -22,12 +21,8 @@ fn input() -> ModelConfigInput {
         openai_extra_params: empty_object(),
         custom_headers_enabled: false,
         custom_headers: empty_object(),
-        anthropic_extra_params_enabled: false,
-        anthropic_extra_params: empty_object(),
         context_window_tokens: Some(200_000),
         max_completion_tokens: None,
-        anthropic_max_tokens: None,
-        thinking_budget_tokens: None,
         supports_images: false,
     }
 }
@@ -38,7 +33,6 @@ fn config(input: &ModelConfigInput) -> ModelConfig {
         sort_order: input.sort_order,
         display_name: input.display_name.clone(),
         group_name: None,
-        model_type: input.model_type,
         base_url: input.base_url.clone(),
         use_full_url: input.use_full_url,
         api_key: input.api_key.clone(),
@@ -54,61 +48,12 @@ fn config(input: &ModelConfigInput) -> ModelConfig {
         openai_extra_params: input.openai_extra_params.clone(),
         custom_headers_enabled: input.custom_headers_enabled,
         custom_headers: input.custom_headers.clone(),
-        anthropic_extra_params_enabled: input.anthropic_extra_params_enabled,
-        anthropic_extra_params: input.anthropic_extra_params.clone(),
         context_window_tokens: input.context_window_tokens,
         max_completion_tokens: input.max_completion_tokens,
-        anthropic_max_tokens: input.anthropic_max_tokens,
-        thinking_budget_tokens: input.thinking_budget_tokens,
         supports_images: input.supports_images,
         created_at_ms: 0,
         updated_at_ms: 0,
     }
-}
-
-#[test]
-fn a_thinking_budget_flows_to_the_spec_and_enables_reasoning_for_anthropic_only() {
-    let mut anthropic = input();
-    anthropic.model_type = ModelType::Anthropic;
-    anthropic.effort_options.clear();
-    anthropic.default_effort = None;
-    anthropic.thinking_budget_tokens = Some(8_000);
-    let mut spec = super::super::ModelSpec::new("model-a");
-
-    config(&anthropic).configure(&mut spec);
-
-    assert_eq!(spec.thinking_budget_tokens, Some(8_000));
-    assert!(spec.reasoning.enabled);
-    assert_eq!(spec.reasoning.effort, None);
-
-    // OpenAI 模型不消费该字段,也不应因此开启 reasoning。
-    let mut openai = input();
-    openai.effort_options.clear();
-    openai.default_effort = None;
-    openai.thinking_budget_tokens = Some(8_000);
-    let mut spec = super::super::ModelSpec::new("model-a");
-
-    config(&openai).configure(&mut spec);
-
-    assert!(!spec.reasoning.enabled);
-
-    // 显式关闭 reasoning 优先于预算。
-    let mut spec = super::super::ModelSpec::new("model-a");
-    spec.reasoning.explicitly_disabled = true;
-
-    config(&anthropic).configure(&mut spec);
-
-    assert!(!spec.reasoning.enabled);
-}
-
-#[test]
-fn group_patch_distinguishes_omitted_and_cleared_names() {
-    let omitted: ModelGroupEdit =
-        serde_json::from_value(serde_json::json!({"model_hash":"id"})).unwrap();
-    let cleared: ModelGroupEdit =
-        serde_json::from_value(serde_json::json!({"model_hash":"id", "group_name":""})).unwrap();
-    assert_eq!(omitted.group_name, None);
-    assert_eq!(cleared.group_name, Some(String::new()));
 }
 
 #[test]
@@ -151,17 +96,17 @@ fn effort_axis_rejects_foreign_values_and_out_of_axis_defaults() {
     input.effort_options = vec!["turbo".into(), "low".into()];
     assert!(matches!(
         normalize_model_input(&input),
-        Err(Error::Config(_))
+        Err(Error::ModelValidation(_))
     ));
     input.effort_options = vec!["turbo".into()];
     assert!(matches!(
         normalize_model_input(&input),
-        Err(Error::Config(_))
+        Err(Error::ModelValidation(_))
     ));
     input.effort_options = vec!["  ".into()];
     assert!(matches!(
         normalize_model_input(&input),
-        Err(Error::Config(_))
+        Err(Error::ModelValidation(_))
     ));
 
     // 轴合法但默认不在轴上(也不是 none/off):回退轴首项,不改写 provider 域。
@@ -223,6 +168,10 @@ fn plugin_effort_override_keeps_permissive_normalization() {
     );
     assert_eq!(
         normalize_plugin_effort_override(Some(Vec::new()), None),
+        (None, None)
+    );
+    assert_eq!(
+        normalize_plugin_effort_override(Some(axis(&["  "])), Some("high".into())),
         (None, None)
     );
     // `None` 与显式空轴一样是无 effort 覆盖;默认值不能脱离轴单独存在。
@@ -292,7 +241,6 @@ fn hash_covers_url_model_and_key() {
 fn request_url_is_exact_and_protocol_does_not_depend_on_its_path() {
     assert_eq!(
         resolve_request_url(
-            ModelType::OpenAi,
             "https://example.com/custom/generate?api-version=2026-01-01",
             OPENAI_RESPONSES_ENDPOINT,
             true,
@@ -302,7 +250,6 @@ fn request_url_is_exact_and_protocol_does_not_depend_on_its_path() {
     );
     assert_eq!(
         resolve_request_url(
-            ModelType::OpenAi,
             "https://example.com/another/arbitrary/path",
             OPENAI_CHAT_ENDPOINT,
             true,
@@ -311,32 +258,12 @@ fn request_url_is_exact_and_protocol_does_not_depend_on_its_path() {
         "https://example.com/another/arbitrary/path"
     );
     assert_eq!(
-        resolve_request_url(ModelType::Anthropic, "https://example.com/claude", "", true).unwrap(),
-        "https://example.com/claude"
-    );
-    assert_eq!(
-        resolve_request_url(
-            ModelType::Anthropic,
-            "https://example.com/claude/",
-            "",
-            true
-        )
-        .unwrap(),
-        "https://example.com/claude/"
-    );
-    assert_eq!(
-        resolve_request_url(
-            ModelType::OpenAi,
-            "https://example.com/v1",
-            OPENAI_RESPONSES_ENDPOINT,
-            false,
-        )
-        .unwrap(),
+        resolve_request_url("https://example.com/v1", OPENAI_RESPONSES_ENDPOINT, false,).unwrap(),
         "https://example.com/v1/responses"
     );
     assert_eq!(
-        resolve_request_url(ModelType::Anthropic, "https://example.com/v1", "", false).unwrap(),
-        "https://example.com/v1/messages"
+        resolve_request_url("https://example.com/v1", OPENAI_CHAT_ENDPOINT, false).unwrap(),
+        "https://example.com/v1/chat/completions"
     );
 }
 
@@ -677,8 +604,8 @@ fn custom_header_names_and_values_reject_illegal_boundaries() {
         candidate
     };
     let error = |candidate: &ModelConfigInput| match normalize_model_input(candidate) {
-        Err(Error::Config(message)) => message,
-        other => panic!("expected a Config error, got {other:?}"),
+        Err(Error::ModelValidation(message)) => message,
+        other => panic!("expected a ModelValidation error, got {other:?}"),
     };
 
     for name in [
@@ -737,8 +664,8 @@ fn custom_headers_require_an_object_of_strings() {
         candidate
     };
     let error = |candidate: &ModelConfigInput| match normalize_model_input(candidate) {
-        Err(Error::Config(message)) => message,
-        other => panic!("expected a Config error, got {other:?}"),
+        Err(Error::ModelValidation(message)) => message,
+        other => panic!("expected a ModelValidation error, got {other:?}"),
     };
 
     for headers in [
@@ -782,7 +709,7 @@ fn custom_header_disabled_still_validates_and_allows_obs_text() {
     illegal.custom_headers = serde_json::json!({"Bad Header": "value"});
     assert!(matches!(
         normalize_model_input(&illegal),
-        Err(Error::Config(message)) if message.starts_with("invalid custom header name:")
+        Err(Error::ModelValidation(message)) if message.starts_with("invalid custom header name:")
     ));
 
     let mut legal = base;

@@ -56,14 +56,12 @@ async fn fixture() -> (
         }),
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let model = store
-        .create_model(&support::openai_model_input("router-text", None))
-        .await
-        .unwrap();
+    let model =
+        support::create_model(&store, &support::openai_model_input("router-text", None)).await;
     let mut input = model.clone().into_input();
     input.base_url = format!("http://{address}/v1/chat/completions");
     input.use_full_url = true;
-    store.update_model(&model.model_hash, &input).await.unwrap();
+    support::update_model(&store, &model.model_hash, &input).await;
     let model_hash = store
         .models()
         .await
@@ -153,7 +151,7 @@ async fn router_custom_headers_replace_cli_defaults_case_insensitively() {
     let mut input = model.into_input();
     input.custom_headers_enabled = true;
     input.custom_headers = serde_json::json!({"uSeR-aGeNt": "custom-agent"});
-    store.update_model(&model_hash, &input).await.unwrap();
+    support::update_model(&store, &model_hash, &input).await;
 
     let events = provider
         .stream(invocation(&model_hash), CancellationToken::new())
@@ -194,14 +192,12 @@ async fn recorder_start_failure_prevents_provider_dispatch() {
     ))
     .await
     .unwrap();
-    let model = store
-        .create_model(&support::openai_model_input("router-text", None))
-        .await
-        .unwrap();
+    let model =
+        support::create_model(&store, &support::openai_model_input("router-text", None)).await;
     let mut input = model.clone().into_input();
     input.base_url = format!("http://{address}/v1/chat/completions");
     input.use_full_url = true;
-    store.update_model(&model.model_hash, &input).await.unwrap();
+    support::update_model(&store, &model.model_hash, &input).await;
     let model_hash = store
         .models()
         .await

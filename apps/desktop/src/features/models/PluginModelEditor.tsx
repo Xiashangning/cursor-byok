@@ -1,10 +1,9 @@
 import { forwardRef, useImperativeHandle, useState } from "react";
 import type { PluginModelDescriptor, PluginModelOverrideInput } from "../../shared/api";
 import { FormField } from "../../shared/ui/FormControls";
-import { formatOptions, mergeHeaders, parseOptions } from "../../shared/utils/modelDefaults";
-import { effectiveContextDefault, effectiveEffortDefault } from "./modelAxes";
+import { formatOptions, parseOptions } from "../../shared/utils/modelDefaults";
 import { ModelDetailsFields, type ModelDetailsValue } from "./ModelDetailsFields";
-import { parseHeaders, parseObject } from "./modelDraft";
+import { applyHeaderStateText, headerStateFromValues, headerTargetsFromText, parseObject } from "./modelDraft";
 import { pluginTooltipMarkdown } from "./modelTooltip";
 import styles from "./CursorSettings.module.scss";
 
@@ -28,14 +27,12 @@ export const PluginModelEditor = forwardRef<PluginModelEditorHandle, PluginModel
     defaultContext: model.defaultContext,
     maxOutputTokensText: model.maxOutputTokens === null ? "" : String(model.maxOutputTokens),
     customHeadersEnabled: model.customHeadersEnabled,
-    customHeadersText: JSON.stringify(
-      mergeHeaders(model.defaultHeaders, model.customHeadersEnabled ? model.customHeaders : {}),
-      null,
-      2,
-    ),
+    customHeadersText: JSON.stringify(model.customHeaders, null, 2),
+    defaultHeadersText: JSON.stringify(model.defaultHeaders, null, 2),
     extraParamsEnabled: model.extraParamsEnabled,
     extraParamsText: JSON.stringify(model.extraParams, null, 2),
   }));
+  const [headerState, setHeaderState] = useState(() => headerStateFromValues(model.customHeaders, "preserve"));
   useImperativeHandle(ref, () => ({
     save: () => {
       const name = details.displayName.trim();
@@ -52,12 +49,19 @@ export const PluginModelEditor = forwardRef<PluginModelEditorHandle, PluginModel
         fastModelId: details.fastModelId.trim(),
         supportsImages: details.supportsImages,
         customHeadersEnabled: details.customHeadersEnabled,
-        customHeaders: parseHeaders(details.customHeadersText),
+        customHeaders: headerTargetsFromText(details.customHeadersText, headerState),
         extraParamsEnabled: details.extraParamsEnabled,
         extraParams: parseObject(details.extraParamsText, t("额外参数")),
       });
     },
   }));
+  const patchDetails = (patch: Partial<ModelDetailsValue>) => {
+    const { customHeadersText } = patch;
+    if (customHeadersText !== undefined) {
+      setHeaderState((current) => applyHeaderStateText(current, customHeadersText));
+    }
+    setDetails((current) => ({ ...current, ...patch }));
+  };
   return <div className={styles.editor}>
     <div className={styles.grid}>
       <FormField label={t("模型名称")}><div className={styles.staticValue}>{model.modelId}</div></FormField>
@@ -66,13 +70,7 @@ export const PluginModelEditor = forwardRef<PluginModelEditorHandle, PluginModel
         value={details}
         tooltipPreview={pluginTooltipMarkdown(details.displayName, details.tooltip, model.quotaSummary, model.modelNote)}
         disabled={busy}
-        onChange={(patch) => setDetails((current) => {
-          const next = { ...current, ...patch };
-          // 轴编辑后默认值归一，与服务端契约保持一致。
-          if (patch.effortOptionsText !== undefined) next.defaultEffort = effectiveEffortDefault(parseOptions(patch.effortOptionsText), next.defaultEffort);
-          if (patch.contextOptionsText !== undefined) next.defaultContext = effectiveContextDefault(parseOptions(patch.contextOptionsText), next.defaultContext, null);
-          return next;
-        })}
+        onChange={patchDetails}
       />
     </div>
   </div>;

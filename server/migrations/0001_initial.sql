@@ -4,15 +4,14 @@
 -- migration version 或 checksum 与本文件不符时启动明确失败,由用户完全退出后
 -- 删除重建;不存在升级、兼容视图、旧 trigger 或后续 migration。
 
--- 用户自建 BYOK 模型配置(协议、地址、密钥、推理/上下文参数轴、展示元数据),
--- model_hash 主键,按 sort_order, display_name 排序供桌面端分组。本次重构
--- 不改变模型设置,定义保持原样。
+-- 用户自建 BYOK 模型配置(OpenAI Responses/Chat 协议、地址、密钥、推理/上下文
+-- 参数轴、展示元数据),model_hash 主键,按 sort_order, display_name 排序供
+-- 桌面端分组。
 CREATE TABLE model_configs (
     model_hash TEXT PRIMARY KEY,
     sort_order INTEGER NOT NULL DEFAULT 0,
     display_name TEXT NOT NULL,
     group_name TEXT,
-    model_type TEXT NOT NULL CHECK(model_type IN ('openai', 'anthropic')),
     base_url TEXT NOT NULL,
     use_full_url INTEGER NOT NULL DEFAULT 0 CHECK(use_full_url IN (0, 1)),
     api_key TEXT NOT NULL,
@@ -30,12 +29,8 @@ CREATE TABLE model_configs (
     openai_extra_params_json TEXT NOT NULL DEFAULT '{}',
     custom_headers_enabled INTEGER NOT NULL DEFAULT 0 CHECK(custom_headers_enabled IN (0, 1)),
     custom_headers_json TEXT NOT NULL DEFAULT '{}',
-    anthropic_extra_params_enabled INTEGER NOT NULL DEFAULT 0 CHECK(anthropic_extra_params_enabled IN (0, 1)),
-    anthropic_extra_params_json TEXT NOT NULL DEFAULT '{}',
     context_window_tokens INTEGER,
     max_completion_tokens INTEGER,
-    anthropic_max_tokens INTEGER,
-    thinking_budget_tokens INTEGER,
     -- 用户声明的输入能力;目录不从模型名猜测。
     supports_images INTEGER NOT NULL DEFAULT 0 CHECK(supports_images IN (0, 1)),
     created_at_ms INTEGER NOT NULL,
@@ -123,10 +118,10 @@ CREATE TABLE llm_calls (
     -- 可空以容纳没有 model_configs 行的真实插件 provider。
     model_hash TEXT,
     provider_type TEXT NOT NULL CHECK (provider_type IN
-      ('openai-chat', 'openai-responses', 'anthropic', 'plugin')),
+      ('openai-chat', 'openai-responses', 'plugin')),
     provider_url TEXT NOT NULL,
     request_type TEXT NOT NULL CHECK (request_type IN
-      ('openai-chat', 'openai-responses', 'anthropic', 'plugin')),
+      ('openai-chat', 'openai-responses', 'plugin')),
     request_url TEXT NOT NULL,
     model_id TEXT NOT NULL,
     display_name TEXT NOT NULL,

@@ -205,9 +205,10 @@ async fn requested_target(
     decoded: &DecodedAppend,
     request: &agent::AgentRunRequest,
 ) -> Result<(String, Option<ModelSelection>)> {
-    let directory = ModelDirectory::configured(registry.store(), registry.plugins())
-        .await
-        .map_err(|error| Error::Protocol(error.to_string()))?;
+    let directory =
+        crate::model_catalog::configured_directory(registry.store(), registry.plugins())
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?;
     let session_id = decoded
         .conversation_id()
         .map(str::to_owned)
@@ -330,9 +331,10 @@ async fn ensure_configured_local(
     let ModelSelection::Local { id, .. } = selection else {
         return Ok(());
     };
-    let directory = ModelDirectory::configured(registry.store(), registry.plugins())
-        .await
-        .map_err(|error| Error::Protocol(error.to_string()))?;
+    let directory =
+        crate::model_catalog::configured_directory(registry.store(), registry.plugins())
+            .await
+            .map_err(|error| Error::Protocol(error.to_string()))?;
     match directory.require_available(id) {
         Ok(_) => Ok(()),
         Err(Error::Config(message)) if message.ends_with("is not configured") => {

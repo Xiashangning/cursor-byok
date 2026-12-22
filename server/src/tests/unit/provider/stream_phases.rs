@@ -54,7 +54,6 @@ async fn response_with_history(
     let provider: Box<dyn Provider> = match kind {
         ProviderKind::OpenAiChat => Box::new(OpenAiChatProvider::new(client, config)),
         ProviderKind::OpenAiResponses => Box::new(OpenAiResponsesProvider::new(client, config)),
-        ProviderKind::Anthropic => Box::new(AnthropicProvider::new(client, config)),
     };
     let invocation = ModelInvocation {
         call_id: "call".into(),
@@ -138,7 +137,6 @@ async fn responses_phases_survive_a_real_stream_and_the_next_http_input() {
             reasoning: Vec::new(),
             provider_message_id: None,
             openai_phase: Default::default(),
-            anthropic_native_content: None,
             lineage_tag: None,
 
             text: "checkingdone".into(),
@@ -182,30 +180,6 @@ async fn responses_length_preserves_reasoning_and_phase_without_truncated_calls(
     assert!(events
         .iter()
         .any(|event| matches!(event, Ok(ModelEvent::Done(FinishReason::Length)))));
-}
-
-#[tokio::test]
-async fn anthropic_invalid_block_lifecycles_are_protocol_errors() {
-    let text = |index| json!({"type":"content_block_start","index":index,"content_block":{"type":"text","text":""}});
-    let stop = |index| json!({"type":"content_block_stop","index":index});
-    for events in [
-        vec![text(0), stop(0), text(0)],
-        vec![text(0), text(1)],
-        vec![text(1)],
-        vec![stop(0)],
-        vec![
-            json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tool","name":"Read","input":{"path":"x"}}}),
-            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
-        ],
-    ] {
-        let (events, _) = response(ProviderKind::Anthropic, events, ModelSpec::new("test")).await;
-        assert!(events
-            .iter()
-            .any(|event| matches!(event, Err(crate::Error::Protocol(_)))));
-        assert!(!events
-            .iter()
-            .any(|event| matches!(event, Ok(ModelEvent::Done(_)))));
-    }
 }
 
 #[tokio::test]
@@ -301,7 +275,6 @@ async fn output_extra_params_cannot_increase_or_zero_the_effective_limit() {
     for (kind, field) in [
         (ProviderKind::OpenAiChat, "max_completion_tokens"),
         (ProviderKind::OpenAiResponses, "max_output_tokens"),
-        (ProviderKind::Anthropic, "max_tokens"),
     ] {
         for invalid in [0, 17] {
             let mut model = ModelSpec::new("test");
@@ -333,11 +306,6 @@ async fn explicit_reasoning_disable_wins_over_saved_extra_params() {
             "reasoning",
             json!({"reasoning":{"effort":"high"}}),
         ),
-        (
-            ProviderKind::Anthropic,
-            "thinking",
-            json!({"thinking":{"type":"enabled","budget_tokens":2048}}),
-        ),
     ] {
         let mut model = ModelSpec::new("test");
         model.reasoning.explicitly_disabled = true;
@@ -345,17 +313,6 @@ async fn explicit_reasoning_disable_wins_over_saved_extra_params() {
         let (_, body) = response(kind, vec![], model).await;
         assert!(body.get(field).is_none());
     }
-}
-
-#[tokio::test]
-async fn anthropic_full_start_text_is_not_dropped() {
-    let (events, _) = response(ProviderKind::Anthropic, vec![
-        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"initial text"}}),
-        json!({"type":"content_block_stop","index":0}), json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}), json!({"type":"message_stop"}),
-    ], ModelSpec::new("test")).await;
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Ok(ModelEvent::TextDelta(text)) if text == "initial text")));
 }
 
 /// Close contract: every started text/thinking/tool block gets exactly
@@ -534,126 +491,6 @@ async fn chat_eof_error_does_not_double_close_normal_ends() {
         events.last(),
         Some(Err(crate::Error::Provider(message))) if message.contains("without finish_reason")
     ));
-}
-
-#[tokio::test]
-async fn anthropic_terminal_errors_close_each_started_block_exactly_once() {
-    let text = |index| json!({"type":"content_block_start","index":index,"content_block":{"type":"text","text":"partial"}});
-    let thinking = |index| json!({"type":"content_block_start","index":index,"content_block":{"type":"thinking","thinking":"why","signature":""}});
-    let tool = |index, id| json!({"type":"content_block_start","index":index,"content_block":{"type":"tool_use","id":id,"name":"Read","input":{}}});
-    let window = json!({
-        "type":"message_delta",
-        "delta":{"stop_reason":"model_context_window_exceeded"},
-        "usage":{"output_tokens":2}
-    });
-    let refusal = json!({
-        "type":"message_delta",
-        "delta":{"stop_reason":"refusal"},
-        "usage":{"output_tokens":2}
-    });
-
-    // No started block.
-    let (events, _) = response(
-        ProviderKind::Anthropic,
-        vec![window.clone()],
-        ModelSpec::new("test"),
-    )
-    .await;
-    assert_closed_before_terminal_error(&events, 0, 0, &[]);
-    assert!(matches!(
-        events.last(),
-        Some(Err(crate::Error::Provider(_)))
-    ));
-
-    // Open text block; the usage observed on the terminal delta stays before the error.
-    let (events, _) = response(
-        ProviderKind::Anthropic,
-        vec![text(0), window.clone()],
-        ModelSpec::new("test"),
-    )
-    .await;
-    assert_closed_before_terminal_error(&events, 1, 0, &[]);
-    assert_eq!(usage_count(&events), 1);
-    assert!(matches!(
-        events.last(),
-        Some(Err(crate::Error::Provider(_)))
-    ));
-
-    // Open thinking block.
-    let (events, _) = response(
-        ProviderKind::Anthropic,
-        vec![thinking(0), window],
-        ModelSpec::new("test"),
-    )
-    .await;
-    assert_closed_before_terminal_error(&events, 0, 1, &[]);
-
-    // Two tool blocks (Anthropic closes one before opening the next) plus a
-    // refusal: the already-closed tool stays closed and the open one closes.
-    let (events, _) = response(
-        ProviderKind::Anthropic,
-        vec![
-            tool(0, "call_0"),
-            json!({"type":"content_block_stop","index":0}),
-            tool(1, "call_1"),
-            refusal,
-        ],
-        ModelSpec::new("test"),
-    )
-    .await;
-    assert_closed_before_terminal_error(&events, 0, 0, &[0, 1]);
-    assert_eq!(usage_count(&events), 1);
-    assert!(matches!(
-        events.last(),
-        Some(Err(crate::Error::ProviderRefusal(_)))
-    ));
-}
-
-#[tokio::test]
-async fn anthropic_protocol_and_eof_close_started_blocks() {
-    let text = |index| json!({"type":"content_block_start","index":index,"content_block":{"type":"text","text":"partial"}});
-
-    // Delta for an index with no open block.
-    let (events, _) = response(
-        ProviderKind::Anthropic,
-        vec![
-            text(0),
-            json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"late"}}),
-        ],
-        ModelSpec::new("test"),
-    )
-    .await;
-    assert_closed_before_terminal_error(&events, 1, 0, &[]);
-    assert!(matches!(
-        events.last(),
-        Some(Err(crate::Error::Protocol(_)))
-    ));
-
-    // EOF without message_stop.
-    let (events, _) = response(
-        ProviderKind::Anthropic,
-        vec![text(0)],
-        ModelSpec::new("test"),
-    )
-    .await;
-    assert_closed_before_terminal_error(&events, 1, 0, &[]);
-    assert!(matches!(
-        events.last(),
-        Some(Err(crate::Error::Provider(message))) if message.contains("without message_stop")
-    ));
-
-    // A block closed by content_block_stop must not be closed twice by the error path.
-    let (events, _) = response(
-        ProviderKind::Anthropic,
-        vec![
-            text(0),
-            json!({"type":"content_block_stop","index":0}),
-            json!({"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"}}),
-        ],
-        ModelSpec::new("test"),
-    )
-    .await;
-    assert_closed_before_terminal_error(&events, 1, 0, &[]);
 }
 
 #[tokio::test]

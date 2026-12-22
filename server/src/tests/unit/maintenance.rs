@@ -88,9 +88,9 @@ async fn clean_worktree(manager: &WorktreeManager, repo: &Path, id: &str, tool: 
 async fn seed_business_data(store: &Store) {
     sqlx::query(
         "INSERT INTO model_configs(
-            model_hash, sort_order, display_name, model_type, base_url, api_key,
+            model_hash, sort_order, display_name, base_url, api_key,
             tooltip_data, model_id, created_at_ms, updated_at_ms)
-         VALUES ('model-hash', 0, 'Model', 'openai', 'https://provider.invalid/v1',
+         VALUES ('model-hash', 0, 'Model', 'https://provider.invalid/v1',
                  'secret', 'Model', 'upstream', 1, 1)",
     )
     .execute(store.pool())

@@ -1,7 +1,7 @@
 //! Run-ready metadata, six modes, rules, and subagent catalog tests.
 
 use super::*;
-use crate::model::{ModelSelection, ModelType, ModelVariantAxis, SelectionParameters};
+use crate::model::{ModelSelection, ModelVariantAxis, SelectionParameters};
 
 fn selection(reasoning: Option<&str>) -> ModelSelection {
     ModelSelection::Local {
@@ -18,7 +18,6 @@ fn config() -> ModelConfig {
     ModelConfig {
         model_hash: "byok-model".into(),
         display_name: "BYOK Model".into(),
-        model_type: ModelType::OpenAi,
         model_id: "gpt-5.3-codex".into(),
         effort_options: vec!["low".into(), "high".into()],
         default_effort: Some("low".into()),

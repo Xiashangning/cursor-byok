@@ -30,7 +30,9 @@ async fn registry_with_one_model() -> (crate::store::Store, TransportRegistry, S
         .unwrap();
     let mut input = model().into_input();
     input.context_options = vec!["200k".into(), "1m".into()];
-    let configured = store.create_model(&input).await.unwrap();
+    let configured = crate::model_catalog::test_support::create_model(&store, &input)
+        .await
+        .unwrap();
     let registry = TransportRegistry::test_new(store.clone(), Arc::new(EmptyProvider));
     (store, registry, configured.model_hash)
 }
@@ -534,25 +536,6 @@ async fn official_identity_forwards_the_official_cli_default_model() {
 #[path = "provider_identity.rs"]
 mod provider_identity;
 use crate::model::OPENAI_CHAT_ENDPOINT;
-
-#[tokio::test]
-async fn copied_drafts_are_not_published_as_available_models() {
-    let store = crate::store::Store::connect("sqlite::memory:")
-        .await
-        .unwrap();
-    let input = model().into_input();
-    let configured = store.create_model(&input).await.unwrap();
-    let mut draft = input;
-    draft.display_name = "Draft copy".into();
-    draft.model_id.clear();
-    store.create_model(&draft).await.unwrap();
-    let directory = crate::model::ModelDirectory::configured(&store, None)
-        .await
-        .unwrap();
-    let published = directory.published().collect::<Vec<_>>();
-    assert_eq!(published.len(), 1);
-    assert_eq!(published[0].id, configured.model_hash);
-}
 
 fn model() -> ModelConfig {
     ModelConfig {

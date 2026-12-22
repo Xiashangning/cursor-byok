@@ -14,9 +14,9 @@ fn extra_params_override_effort_without_axis_validation() {
             serde_json::json!({"effort":"turbo"}),
         ),
         (
-            "output_config",
-            serde_json::json!({"effort":"low"}),
-            serde_json::json!({"effort":"turbo"}),
+            "response_format",
+            serde_json::json!({"type":"text"}),
+            serde_json::json!({"type":"json_object"}),
         ),
     ] {
         let mut body = serde_json::json!({"model":"model"});
@@ -59,13 +59,16 @@ fn extra_params_merge_nested_objects_and_replace_other_values() {
     merge_extra_params(&mut body, &serde_json::json!({"reasoning": null})).unwrap();
     assert_eq!(body["reasoning"], serde_json::Value::Null);
     // A custom object replaces a generated non-object leaf.
-    let mut body = serde_json::json!({"model": "model", "output_config": "generated"});
+    let mut body = serde_json::json!({"model": "model", "response_format": "generated"});
     merge_extra_params(
         &mut body,
-        &serde_json::json!({"output_config": {"effort": "high"}}),
+        &serde_json::json!({"response_format": {"type": "json_object"}}),
     )
     .unwrap();
-    assert_eq!(body["output_config"], serde_json::json!({"effort": "high"}));
+    assert_eq!(
+        body["response_format"],
+        serde_json::json!({"type": "json_object"})
+    );
 }
 
 #[test]
@@ -99,14 +102,6 @@ fn provider_error_events_extract_flat_and_nested_messages() {
             "error": {"message": "quota exceeded", "type": "server_error"}
         }),
         "OpenAI Chat error: quota exceeded",
-    );
-    assert_provider_error(
-        "Anthropic",
-        serde_json::json!({
-            "type": "error",
-            "error": {"type": "overloaded_error", "message": "Overloaded"}
-        }),
-        "Anthropic error: Overloaded",
     );
     assert_provider_error(
         "OpenAI Responses",

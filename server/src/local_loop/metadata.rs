@@ -130,7 +130,6 @@ pub fn fingerprint(selection: &ModelSelection, config: Option<&ModelConfig>) -> 
     let model = config.map(|config| {
         serde_json::json!({
             "hash": config.model_hash,
-            "model_type": config.model_type,
             "base_url": config.base_url,
             "use_full_url": config.use_full_url,
             "model_id": config.model_id,
@@ -143,10 +142,8 @@ pub fn fingerprint(selection: &ModelSelection, config: Option<&ModelConfig>) -> 
             "openai_extra_params_enabled": config.openai_extra_params_enabled,
             "openai_extra_params": config.openai_extra_params,
             "custom_headers_enabled": config.custom_headers_enabled,
-            "thinking_budget_tokens": config.thinking_budget_tokens,
             "context_window_tokens": config.context_window_tokens,
             "max_completion_tokens": config.max_completion_tokens,
-            "anthropic_max_tokens": config.anthropic_max_tokens,
         })
     });
     let bytes = serde_json::to_vec(&serde_json::json!({
@@ -448,15 +445,9 @@ fn prompt_model_metadata(
             || model_id.contains("gpt-5.6")
             || model_id.contains("gpt56")
             || model_id.contains("codex"));
-    let (vendor, prompt_version) = match resolved.provider_type {
-        ProviderType::Anthropic => ("anthropic", "claude"),
-        ProviderType::Plugin | ProviderType::OpenAiChat | ProviderType::OpenAiResponses => {
-            (VENDOR, PROMPT_VERSION)
-        }
-    };
     inference_pb::RunInferencePromptModelMetadata {
-        vendor: vendor.into(),
-        prompt_version: prompt_version.into(),
+        vendor: VENDOR.into(),
+        prompt_version: PROMPT_VERSION.into(),
         is_codex_family,
         is_gpt56,
         is_gpt5_family,

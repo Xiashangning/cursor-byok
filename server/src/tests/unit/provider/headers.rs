@@ -1,37 +1,21 @@
 use super::*;
+use crate::model::CODEX_USER_AGENT;
 
 #[test]
 fn protocol_identities_match_the_current_cli_releases() {
     assert_eq!(
-        protocol_headers(ProviderType::OpenAiResponses),
+        protocol_headers(),
         HashMap::from([
             ("User-Agent".into(), CODEX_USER_AGENT.into()),
             ("originator".into(), "codex_cli_rs".into()),
-        ])
-    );
-    assert_eq!(
-        protocol_headers(ProviderType::Anthropic),
-        HashMap::from([
-            ("User-Agent".into(), CLAUDE_CODE_USER_AGENT.into()),
-            ("x-app".into(), "cli".into()),
         ])
     );
 }
 
 #[test]
 fn plugin_identities_use_their_cli_or_protocol_fallback() {
-    assert_eq!(
-        plugin_headers("openai"),
-        protocol_headers(ProviderType::OpenAiResponses)
-    );
-    assert_eq!(
-        plugin_headers("anthropic"),
-        protocol_headers(ProviderType::Anthropic)
-    );
-    assert_eq!(
-        plugin_headers("unknown"),
-        protocol_headers(ProviderType::OpenAiResponses)
-    );
+    assert_eq!(plugin_headers("openai"), protocol_headers());
+    assert_eq!(plugin_headers("unknown"), protocol_headers());
     assert_eq!(
         plugin_headers("xai")["User-Agent"],
         "xai-grok-workspace/1.0.92"
@@ -51,7 +35,7 @@ fn plugin_identities_use_their_cli_or_protocol_fallback() {
 #[test]
 fn overrides_replace_header_names_case_insensitively() {
     let merged = merge_headers(
-        protocol_headers(ProviderType::OpenAiResponses),
+        protocol_headers(),
         &HashMap::from([("uSeR-aGeNt".into(), "custom".into())]),
     );
     assert_eq!(merged.len(), 2);

@@ -122,12 +122,13 @@ pub fn api_router(service: ControlService) -> Router {
             "/__byok-api__/api/models",
             get(models::list).post(models::create),
         )
+        .route(
+            "/__byok-api__/api/models/defaults",
+            get(models::defaults),
+        )
+        .route("/__byok-api__/api/models/batch", put(models::update_batch))
         .route("/__byok-api__/api/models/discover", post(models::discover))
         .route("/__byok-api__/api/models/order", put(models::reorder))
-        .route(
-            "/__byok-api__/api/models/group-batch",
-            put(models::update_group),
-        )
         .route(
             "/__byok-api__/api/models/{model_hash}/duplicate",
             post(models::duplicate),
@@ -135,7 +136,7 @@ pub fn api_router(service: ControlService) -> Router {
         .route("/__byok-api__/api/overview", get(overview::get))
         .route(
             "/__byok-api__/api/models/{model_hash}",
-            put(models::update).delete(models::remove),
+            axum::routing::delete(models::remove),
         )
         .route(
             "/__byok-api__/api/models/{model_hash}/test/{test_id}",

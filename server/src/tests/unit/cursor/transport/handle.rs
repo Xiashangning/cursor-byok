@@ -202,7 +202,7 @@ struct CatalogOnce(std::sync::atomic::AtomicUsize);
 impl crate::provider::Provider for CatalogOnce {
     fn plugin_catalog(
         &self,
-    ) -> futures_util::future::BoxFuture<'_, crate::Result<Vec<crate::plugin::PluginModelDescriptor>>>
+    ) -> futures_util::future::BoxFuture<'_, crate::Result<Vec<crate::model::PluginModelDescriptor>>>
     {
         Box::pin(async {
             if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -268,7 +268,9 @@ async fn task_launch_uses_the_catalog_advertised_before_model_settings_changed()
         effort_options: vec!["none".into(), "high".into()],
         ..Default::default()
     };
-    let config = store.create_model(&config.into_input()).await.unwrap();
+    let config = crate::model_catalog::test_support::create_model(&store, &config.into_input())
+        .await
+        .unwrap();
     let id = config.model_hash.clone();
     let provider = Arc::new(CatalogOnce(Default::default()));
     let service =
@@ -316,7 +318,9 @@ async fn task_launch_uses_the_catalog_advertised_before_model_settings_changed()
     updated.context_options = vec!["200k".into()];
     updated.effort_options = vec!["none".into()];
     updated.fast_model_id.clear();
-    store.update_model(&id, &updated).await.unwrap();
+    crate::model_catalog::test_support::update_model(&store, &id, &updated)
+        .await
+        .unwrap();
     for (model, resume, context, effort, fast) in [
         (format!("{id}-1m-high-fast"), None, "1m", "high", "true"),
         (

@@ -5,21 +5,16 @@ use super::support;
 use cursor_server::{
     config::{ProviderConfig, ProviderKind},
     cursor::protocol::proto::inference::aiserver::v1 as inference_pb,
-    local_loop::protocol_projection::{
-        model_request, replay_responses, response_info, StreamAccumulator,
-    },
+    local_loop::protocol_projection::{model_request, response_info, StreamAccumulator},
     model::{
         AssistantPart, ContentPart, ModelConfigInput, ModelInvocation, ModelRequest, ModelSpec,
-        ModelType, OpenAiPhase, ProjectedContent, ProjectedMessage, PromptSpec,
-        ProviderReplayState, ReasoningPart, Role, ToolCallContent, ToolDefinition, ToolSource,
+        OpenAiPhase, ProjectedContent, ProjectedMessage, PromptSpec, ProviderReplayState,
+        ReasoningPart, Role, ToolCallContent, ToolDefinition, ToolSource,
         OPENAI_RESPONSES_ENDPOINT,
     },
     network::NetworkClients,
     plugin::{PluginRegistry, PluginRuntime},
-    provider::{
-        AnthropicProvider, ModelEvent, OpenAiChatProvider, OpenAiResponsesProvider, Provider,
-        ProviderRouter,
-    },
+    provider::{ModelEvent, OpenAiChatProvider, OpenAiResponsesProvider, Provider, ProviderRouter},
     store::Store,
 };
 use futures_util::StreamExt;
@@ -47,12 +42,6 @@ fn model_input(kind: ProviderKind, address: std::net::SocketAddr) -> ModelConfig
         ProviderKind::OpenAiResponses => {
             input.model_id = "gpt-5".into();
             input.openai_endpoint = OPENAI_RESPONSES_ENDPOINT.into();
-        }
-        ProviderKind::Anthropic => {
-            input.model_type = ModelType::Anthropic;
-            input.model_id = "claude".into();
-            input.openai_endpoint = String::new();
-            input.anthropic_max_tokens = Some(4096);
         }
     }
     input
@@ -106,10 +95,7 @@ async fn router_fixture_with_bodies(
         }),
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let model = store
-        .create_model(&model_input(kind, address))
-        .await
-        .unwrap();
+    let model = support::create_model(&store, &model_input(kind, address)).await;
     let model_hash = model.model_hash.clone();
     let runtime = PluginRuntime::at(directory.path().join("plugins/runtime")).unwrap();
     let plugins = PluginRegistry::at(
@@ -172,12 +158,10 @@ fn replays_from(events: &[cursor_server::Result<ModelEvent>]) -> Vec<ProviderRep
     replays
 }
 
-struct ReplayProjection {
-    frames: Vec<inference_pb::InferenceStreamResponse>,
-    response_info: inference_pb::InferenceStreamResponse,
-}
-
-fn project_replays(replays: &[ProviderReplayState], text: &str) -> ReplayProjection {
+fn project_replays(
+    replays: &[ProviderReplayState],
+    text: &str,
+) -> inference_pb::InferenceStreamResponse {
     let mut state = StreamAccumulator::default();
     if !text.is_empty() {
         for event in [
@@ -191,10 +175,7 @@ fn project_replays(replays: &[ProviderReplayState], text: &str) -> ReplayProject
     for replay in replays {
         state.apply_event(&ModelEvent::ProviderReplayState(replay.clone()));
     }
-    ReplayProjection {
-        frames: replays.iter().flat_map(replay_responses).collect(),
-        response_info: response_info(&state, &ModelSpec::new("test")),
-    }
+    response_info(&state, &ModelSpec::new("test"))
 }
 
 fn project_events(events: &[ModelEvent]) -> inference_pb::InferenceStreamResponse {
@@ -242,7 +223,6 @@ async fn capture(
     let provider: Box<dyn Provider> = match config.kind.clone() {
         ProviderKind::OpenAiChat => Box::new(OpenAiChatProvider::new(client, config)),
         ProviderKind::OpenAiResponses => Box::new(OpenAiResponsesProvider::new(client, config)),
-        ProviderKind::Anthropic => Box::new(AnthropicProvider::new(client, config)),
     };
     let invocation = ModelInvocation {
         call_id: "call".into(),
@@ -278,78 +258,24 @@ fn terminal(kind: ProviderKind, saw_tool: bool) -> Vec<Value> {
             "choices":[{"delta":{},"finish_reason": if saw_tool {"tool_calls"} else {"stop"}}]
         })],
         ProviderKind::OpenAiResponses => vec![json!({"type":"response.completed","response":{}})],
-        ProviderKind::Anthropic => vec![
-            json!({"type":"message_delta","delta":{"stop_reason": if saw_tool {"tool_use"} else {"end_turn"}}}),
-            json!({"type":"message_stop"}),
-        ],
     }
 }
 
 #[tokio::test]
-async fn real_router_wrapped_anthropic_replay_reaches_response_info() {
+async fn real_router_events_preserve_assistant_order() {
     let sse = concat!(
-        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"model\":\"claude\",\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"A\",\"signature\":\"sigA\"}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"B\",\"signature\":\"sigB\"}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-        "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"answer\"}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
-        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
-        "data: {\"type\":\"message_stop\"}\n\n",
+        "data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"A\"}\n\n",
+        "data: {\"type\":\"response.reasoning_summary_text.done\",\"output_index\":0}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"answer\"}\n\n",
+        "data: {\"type\":\"response.output_text.done\",\"output_index\":1,\"text\":\"answer\"}\n\n",
+        "data: {\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"call_id\":\"call-1\",\"name\":\"Read\",\"arguments\":\"\"}}\n\n",
+        "data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":2,\"delta\":\"{\\\"path\\\":\\\"a.rs\\\"}\"}\n\n",
+        "data: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"call_id\":\"call-1\",\"name\":\"Read\",\"arguments\":\"{\\\"path\\\":\\\"a.rs\\\"}\"}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"reasoning\",\"id\":\"rs-1\",\"encrypted_content\":\"enc\",\"summary\":[]}]}}\n\n",
     )
     .to_owned();
     let (_directory, _store, router, model_hash, server) =
-        router_fixture(ProviderKind::Anthropic, sse).await;
-    let events = collect_router(&router, router_invocation(&model_hash)).await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    let replays = replays_from(&events);
-    assert!(
-        replays
-            .iter()
-            .all(|replay| replay.value.get("route").is_some()
-                && replay.value.get("payload").is_some()),
-        "ProviderRouter must wrap replay persistence state"
-    );
-    let projection = project_replays(&replays, "answer");
-    assert_eq!(projection.frames.len(), 3);
-    let Some(inference_pb::inference_stream_response::Response::ResponseInfo(info)) =
-        projection.response_info.response
-    else {
-        panic!("response info");
-    };
-    assert_eq!(info.messages[0].reasoning_parts.len(), 3);
-    assert_eq!(
-        info.messages[0].reasoning_parts[1].signature.as_deref(),
-        Some("sigB")
-    );
-    assert!(info.messages[0].reasoning_parts[2].is_redacted);
-    assert!(info.messages[0].anthropic_native_content.is_some());
-    server.abort();
-}
-
-#[tokio::test]
-async fn real_router_events_preserve_interleaved_assistant_order() {
-    let sse = concat!(
-        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-2\",\"model\":\"claude\"}}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"A\",\"signature\":\"sigA\"}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"answer\"}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"Read\",\"input\":{\"path\":\"a.rs\"}}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
-        "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"B\",\"signature\":\"sigB\"}}\n\n",
-        "data: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
-        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n",
-        "data: {\"type\":\"message_stop\"}\n\n",
-    )
-    .to_owned();
-    let (_directory, _store, router, model_hash, server) =
-        router_fixture(ProviderKind::Anthropic, sse).await;
+        router_fixture(ProviderKind::OpenAiResponses, sse).await;
     let events = collect_router(&router, router_invocation(&model_hash)).await;
     let ok_events = events
         .iter()
@@ -369,17 +295,11 @@ async fn real_router_events_preserve_interleaved_assistant_order() {
             inference_pb::InferenceAssistantPartKind::Reasoning as i32,
             inference_pb::InferenceAssistantPartKind::Text as i32,
             inference_pb::InferenceAssistantPartKind::ToolCall as i32,
-            inference_pb::InferenceAssistantPartKind::Reasoning as i32,
         ]
     );
     assert_eq!(message.assistant_text_parts, vec!["answer"]);
-    let native: Vec<serde_json::Value> =
-        serde_json::from_str(message.anthropic_native_content.as_deref().unwrap()).unwrap();
-    assert_eq!(native.len(), 4);
-    assert_eq!(native[0]["type"], "thinking");
-    assert_eq!(native[1]["type"], "text");
-    assert_eq!(native[2]["type"], "tool_use");
-    assert_eq!(native[3]["type"], "thinking");
+    assert_eq!(message.tool_calls.len(), 1);
+    assert_eq!(message.tool_calls[0].tool_name, "Read");
     server.abort();
 }
 
@@ -402,7 +322,7 @@ async fn real_router_wrapped_responses_reasoning_reaches_response_info() {
         .all(|replay| replay.value.get("route").is_some()));
     let projection = project_replays(&replays, "answer");
     let Some(inference_pb::inference_stream_response::Response::ResponseInfo(info)) =
-        projection.response_info.response
+        projection.response
     else {
         panic!("response info");
     };
@@ -478,7 +398,7 @@ async fn real_router_restores_replay_only_on_the_same_route() {
         .into_input();
     other_input.model_id = "other-model".into();
     other_input.display_name = "Other model".into();
-    let other = store.create_model(&other_input).await.unwrap();
+    let other = support::create_model(&store, &other_input).await;
     let mut cross = router_invocation(&other.model_hash);
     cross.request.history = mapped.history;
     assert!(collect_router(&router, cross)
@@ -614,10 +534,8 @@ async fn two_real_router_streams_and_one_cancel_keep_calls_isolated() {
         .route("/", axum::routing::post(handler))
         .with_state(gate.clone());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let model = store
-        .create_model(&model_input(ProviderKind::OpenAiChat, address))
-        .await
-        .unwrap();
+    let model =
+        support::create_model(&store, &model_input(ProviderKind::OpenAiChat, address)).await;
     let runtime = PluginRuntime::at(directory.path().join("plugins/runtime")).unwrap();
     let plugins = PluginRegistry::at(
         store.clone(),
@@ -696,16 +614,11 @@ async fn outbound(
     history: Vec<ProjectedMessage>,
     tools: Vec<ToolDefinition>,
 ) -> Value {
-    let model = if matches!(kind, ProviderKind::Anthropic) {
-        "claude"
-    } else {
-        "gpt-5"
-    };
     let (events, body) = capture(
         kind.clone(),
         terminal(kind, false),
         history,
-        ModelSpec::new(model),
+        ModelSpec::new("gpt-5"),
         tools,
     )
     .await;
@@ -764,7 +677,7 @@ async fn chat_preserves_tool_schemas_and_appends_the_next_turn() {
 }
 
 #[tokio::test]
-async fn assistant_history_preserves_chat_raw_arguments_and_anthropic_blocks() {
+async fn assistant_history_preserves_chat_raw_arguments_and_reasoning() {
     let raw = r#"{ "path" : "a.rs" }"#;
     let call = ToolCallContent {
         index: 0,
@@ -778,7 +691,7 @@ async fn assistant_history_preserves_chat_raw_arguments_and_anthropic_blocks() {
         signature: Some("sig".into()),
         ..Default::default()
     };
-    let assistant = |native| ProjectedMessage {
+    let assistant = ProjectedMessage {
         message_id: "assistant".into(),
         role: Role::Assistant,
         content: ProjectedContent::Assistant {
@@ -793,27 +706,17 @@ async fn assistant_history_preserves_chat_raw_arguments_and_anthropic_blocks() {
             thinking: "plan".into(),
             calls: vec![call.clone()],
             reasoning: vec![reasoning.clone()],
-            anthropic_native_content: native,
             openai_phase: OpenAiPhase::Unset,
             replay_state: None,
             provider_message_id: None,
             lineage_tag: None,
         },
     };
-    let chat = outbound(ProviderKind::OpenAiChat, vec![assistant(None)], vec![]).await;
+    let chat = outbound(ProviderKind::OpenAiChat, vec![assistant], vec![]).await;
     assert_eq!(
         chat["messages"][1],
         json!({"role":"assistant", "content":"answer", "reasoning_content":"plan", "tool_calls":[{"id":"call-1","type":"function","function":{"name":"Read","arguments":raw}}]})
     );
-    let native = json!([{"type":"thinking","thinking":"native plan","signature":"native sig"},{"type":"text","text":"native answer"}]);
-    let fallback = json!([{"type":"text","text":"answer"},{"type":"thinking","thinking":"plan","signature":"sig"},{"type":"tool_use","id":"call-1","name":"Read","input":{"path":"a.rs"}}]);
-    for (input, expected) in [(Some(native.to_string()), native), (None, fallback)] {
-        let body = outbound(ProviderKind::Anthropic, vec![assistant(input)], vec![]).await;
-        assert_eq!(
-            body["messages"],
-            json!([{"role":"assistant", "content":expected}])
-        );
-    }
 }
 
 #[tokio::test]

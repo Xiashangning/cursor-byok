@@ -36,42 +36,6 @@ async fn discovery_reports_http_status_before_decoding_html() {
 }
 
 #[tokio::test]
-async fn anthropic_discovery_rejects_repeated_and_cyclic_cursors() {
-    for cursors in [vec!["same", "same"], vec!["a", "b", "a"]] {
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let observed = calls.clone();
-        let limit = cursors.len();
-        let (url, task) =
-            endpoint(Router::new().route(
-                "/models",
-                get(move || {
-                    let index = observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let cursor = cursors[index.min(cursors.len() - 1)];
-                    async move {
-                        Json(serde_json::json!({"data": [], "has_more": true, "last_id": cursor}))
-                    }
-                }),
-            ))
-            .await;
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            anthropic_models_at(
-                &reqwest::Client::builder().no_proxy().build().unwrap(),
-                url.parse().unwrap(),
-                "",
-                &serde_json::json!({}),
-            ),
-        )
-        .await;
-        task.abort();
-        let _ = task.await;
-        let error = result.expect("cursor loop must terminate").unwrap_err();
-        assert!(error.to_string().contains("cursor"), "{error}");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), limit);
-    }
-}
-
-#[tokio::test]
 async fn discovery_does_not_probe_an_alternate_endpoint_after_failure() {
     let alternate_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = alternate_calls.clone();
@@ -91,7 +55,6 @@ async fn discovery_does_not_probe_an_alternate_endpoint_after_failure() {
     let base = url.trim_end_matches("/models");
     let result = discover_models_from_endpoint(
         &reqwest::Client::builder().no_proxy().build().unwrap(),
-        ProviderType::OpenAiResponses,
         base,
         "",
         &serde_json::json!({}),

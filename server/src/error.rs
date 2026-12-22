@@ -11,6 +11,12 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("configuration error: {0}")]
     Config(String),
+    #[error("model validation error: {0}")]
+    ModelValidation(String),
+    #[error("model not found: {0}")]
+    ModelNotFound(String),
+    #[error("model conflict: {0}")]
+    ModelConflict(String),
     #[error("protocol error: {0}")]
     Protocol(String),
     #[error("provider error: {0}")]
@@ -54,10 +60,13 @@ pub enum Error {
 impl Error {
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::Config(_) | Self::Protocol(_) | Self::Decode(_) | Self::Json(_) => {
-                StatusCode::BAD_REQUEST
-            }
-            Self::RunNotFound(_) => StatusCode::NOT_FOUND,
+            Self::Config(_)
+            | Self::ModelValidation(_)
+            | Self::Protocol(_)
+            | Self::Decode(_)
+            | Self::Json(_) => StatusCode::BAD_REQUEST,
+            Self::RunNotFound(_) | Self::ModelNotFound(_) => StatusCode::NOT_FOUND,
+            Self::ModelConflict(_) => StatusCode::CONFLICT,
             Self::InitialAppendTimeout => StatusCode::SERVICE_UNAVAILABLE,
             Self::RequestTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Provider(_)
@@ -72,6 +81,13 @@ impl Error {
             | Self::MigrationTimeout { .. }
             | Self::Encode(_)
             | Self::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::ModelConflict(_) => "conflict",
+            _ => connect_code(self.status()),
         }
     }
 }
@@ -97,10 +113,31 @@ impl IntoResponse for Error {
         (
             status,
             Json(serde_json::json!({
-                "code": connect_code(status),
+                "code": self.code(),
                 "message": self.to_string(),
             })),
         )
             .into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_errors_have_distinct_statuses_and_codes() {
+        let validation = Error::ModelValidation("bad".into());
+        assert_eq!(validation.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(validation.code(), "invalid_argument");
+        let missing = Error::ModelNotFound("model absent".into());
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(missing.code(), "not_found");
+        let conflict = Error::ModelConflict("duplicate".into());
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+        assert_eq!(conflict.code(), "conflict");
+        assert_eq!(Error::Cancelled.code(), "aborted");
+        assert_eq!(connect_code(StatusCode::CONFLICT), "aborted");
+        assert_eq!(connect_code(StatusCode::BAD_REQUEST), "invalid_argument");
     }
 }

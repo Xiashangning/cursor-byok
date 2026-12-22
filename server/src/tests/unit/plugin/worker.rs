@@ -537,7 +537,7 @@ async fn resource_actions_keep_worker_cancellation_isolated() {
         ..Default::default()
     };
     store
-        .set_plugin_model_override(id, over.clone())
+        .save_plugin_model_override(id, Some(over.clone()))
         .await
         .unwrap();
     store

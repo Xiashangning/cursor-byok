@@ -15,6 +15,7 @@ pub mod local_app;
 pub mod local_loop;
 pub mod maintenance;
 pub mod model;
+pub mod model_catalog;
 pub mod network;
 pub mod node;
 pub mod plugin;

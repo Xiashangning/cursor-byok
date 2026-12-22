@@ -129,18 +129,14 @@ async fn harness() -> Harness {
         .await
         .unwrap();
     });
-    let model = store
-        .create_model(&support::openai_model_input("byok-model", None))
-        .await
-        .unwrap();
+    let model =
+        support::create_model(&store, &support::openai_model_input("byok-model", None)).await;
     let model_hash = model.model_hash.clone();
     let mut input = model.into_input();
     input.base_url = format!("http://{provider_address}/v1/chat/completions");
     input.use_full_url = true;
-    let model_hash = store
-        .update_model(&model_hash, &input)
+    let model_hash = support::update_model(&store, &model_hash, &input)
         .await
-        .unwrap()
         .model_hash;
     let data_dir = directory.path().join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
@@ -203,6 +199,17 @@ impl Harness {
         seqno: i64,
         message: pb::AgentClientMessage,
     ) -> reqwest::StatusCode {
+        self.append_status_with(&self.client(), request_id, seqno, message)
+            .await
+    }
+
+    async fn append_status_with(
+        &self,
+        client: &reqwest::Client,
+        request_id: &str,
+        seqno: i64,
+        message: pb::AgentClientMessage,
+    ) -> reqwest::StatusCode {
         let append = ai::BidiAppendRequest {
             request_id: Some(ai::BidiRequestId {
                 request_id: request_id.into(),
@@ -212,8 +219,7 @@ impl Harness {
             data_binary: message.encode_to_vec(),
         };
         let body = connect::encode_message(&append).unwrap();
-        let response = self
-            .client()
+        let response = client
             .post(format!(
                 "http://{}/aiserver.v1.BidiService/BidiAppend",
                 self.address
@@ -233,12 +239,16 @@ impl Harness {
         status
     }
 
-    async fn start_turn(&self, request_id: &str) -> reqwest::Response {
+    async fn start_turn_with(
+        &self,
+        client: &reqwest::Client,
+        request_id: &str,
+    ) -> reqwest::Response {
         let body = connect::encode_message(&ai::BidiRequestId {
             request_id: request_id.into(),
         })
         .unwrap();
-        self.client()
+        client
             .post(format!(
                 "http://{}/agent.v1.AgentService/RunSSE",
                 self.address
@@ -421,13 +431,17 @@ async fn invalid_child_workspace_fails_before_model_dispatch() {
 #[tokio::test]
 async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox() {
     let harness = harness().await;
+    // Reuse one client: per-append client setup blocks the current-thread test
+    // runtime long enough for the child turn to finish before cancel arrives.
+    let client = harness.client();
     let request_id = "child-remote-http";
     let conversation_id = "child-remote-http";
     let root = PathBuf::from("/remote/repo");
     let plan = cursor_server::worktree::Worktrees::plan(conversation_id, &root, true);
     let head = "a".repeat(40);
     let commands = Arc::new(Mutex::new(Vec::new()));
-    let append = harness.append_status(
+    let append = harness.append_status_with(
+        &client,
         request_id,
         0,
         child_message(
@@ -438,7 +452,7 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
         ),
     );
     let drive = async {
-        let response = harness.start_turn(request_id).await;
+        let response = harness.start_turn_with(&client, request_id).await;
         assert_eq!(response.status(), reqwest::StatusCode::OK);
         let mut stream = response.bytes_stream();
         let mut decoder = connect::FrameDecoder::default();
@@ -477,7 +491,8 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
                                     _ => String::new(),
                                 };
                                 let status = harness
-                                    .append_status(
+                                    .append_status_with(
+                                        &client,
                                         request_id,
                                         seqno,
                                         remote_shell_result(exec.id, exec.exec_id, 0, stdout),
@@ -488,7 +503,8 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
                             }
                             Some(pb::exec_server_message::Message::RequestContextArgs(_)) => {
                                 let status = harness
-                                    .append_status(
+                                    .append_status_with(
+                                        &client,
                                         request_id,
                                         seqno,
                                         request_context_result(exec.id),
@@ -544,7 +560,9 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
                             }
                             _ => continue,
                         };
-                        let status = harness.append_status(request_id, seqno, response).await;
+                        let status = harness
+                            .append_status_with(&client, request_id, seqno, response)
+                            .await;
                         assert_eq!(status, reqwest::StatusCode::OK);
                         seqno += 1;
                     }
@@ -556,7 +574,7 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
                     {
                         cancelled = true;
                         let status = harness
-                            .append_status(request_id, seqno, cancel_message())
+                            .append_status_with(&client, request_id, seqno, cancel_message())
                             .await;
                         assert_eq!(status, reqwest::StatusCode::OK);
                         seqno += 1;
@@ -616,6 +634,9 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
 #[tokio::test]
 async fn local_best_of_n_child_prepares_and_settles_through_the_real_bridge() {
     let harness = harness().await;
+    // Reuse one client: per-append client setup blocks the current-thread test
+    // runtime long enough for the child turn to finish before cancel arrives.
+    let client = harness.client();
     let repo = repository(harness._directory.path());
     let workspace = format!("file://{}", repo.display());
     let mut message = child_message(&harness.model_hash, "child-local", &workspace, "tool-1");
@@ -639,7 +660,9 @@ async fn local_best_of_n_child_prepares_and_settles_through_the_real_bridge() {
             ..Default::default()
         });
     }
-    let status = harness.append_status("child-local", 0, message).await;
+    let status = harness
+        .append_status_with(&client, "child-local", 0, message)
+        .await;
     assert_eq!(status, reqwest::StatusCode::OK);
 
     let row = harness
@@ -659,7 +682,7 @@ async fn local_best_of_n_child_prepares_and_settles_through_the_real_bridge() {
         .unwrap();
     assert_eq!(route.subagent_kind.as_deref(), Some(BEST_OF_N_SUBAGENT));
 
-    let response = harness.start_turn("child-local").await;
+    let response = harness.start_turn_with(&client, "child-local").await;
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let mut stream = response.bytes_stream();
     let mut decoder = connect::FrameDecoder::default();
@@ -687,7 +710,12 @@ async fn local_best_of_n_child_prepares_and_settles_through_the_real_bridge() {
                         Some(pb::exec_server_message::Message::RequestContextArgs(_))
                     ) {
                         harness
-                            .append_status("child-local", seqno, request_context_result(exec.id))
+                            .append_status_with(
+                                &client,
+                                "child-local",
+                                seqno,
+                                request_context_result(exec.id),
+                            )
                             .await;
                         seqno += 1;
                     }
@@ -704,7 +732,9 @@ async fn local_best_of_n_child_prepares_and_settles_through_the_real_bridge() {
                                 },
                             )),
                         };
-                        harness.append_status("child-local", seqno, ack).await;
+                        harness
+                            .append_status_with(&client, "child-local", seqno, ack)
+                            .await;
                         seqno += 1;
                     }
                     Some(pb::kv_server_message::Message::GetBlobArgs(_)) => {
@@ -726,7 +756,9 @@ async fn local_best_of_n_child_prepares_and_settles_through_the_real_bridge() {
                                 },
                             )),
                         };
-                        harness.append_status("child-local", seqno, response).await;
+                        harness
+                            .append_status_with(&client, "child-local", seqno, response)
+                            .await;
                         seqno += 1;
                     }
                     None => {}
@@ -739,7 +771,7 @@ async fn local_best_of_n_child_prepares_and_settles_through_the_real_bridge() {
                 {
                     cancelled = true;
                     harness
-                        .append_status("child-local", seqno, cancel_message())
+                        .append_status_with(&client, "child-local", seqno, cancel_message())
                         .await;
                     seqno += 1;
                 }

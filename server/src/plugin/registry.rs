@@ -21,10 +21,10 @@ use super::{
     catalog::{PluginCatalog, PluginEntry},
     data::PluginDataStore,
     descriptor::{
-        ModelNote, PluginDescriptor, PluginModelDescriptor, PluginProviderDescriptor,
-        PluginResourceDescriptor, PluginResourceView, ProviderDefinition, ResourceActionResponse,
-        ResourceActionResult, ResourceDefinition, ResourcePresentation,
-        OAUTH2_AUTHORIZATION_CODE_ADD_METHOD, OAUTH2_BROWSER_ADD_METHOD,
+        ModelNote, PluginDescriptor, PluginProviderDescriptor, PluginResourceDescriptor,
+        PluginResourceView, ProviderDefinition, ResourceActionResponse, ResourceActionResult,
+        ResourceDefinition, ResourcePresentation, OAUTH2_AUTHORIZATION_CODE_ADD_METHOD,
+        OAUTH2_BROWSER_ADD_METHOD,
     },
     oauth_callback::{self, CallbackHandle, CallbackOutcome, CallbackRequest},
     quota,
@@ -36,10 +36,10 @@ use super::{
 };
 use crate::{
     config,
-    model::ModelInvocation,
+    model::{ModelDirectory, ModelInvocation, PluginModelDescriptor},
     provider::ProviderStream,
     provider::{CallRecorder, ModelEvent},
-    store::Store,
+    store::{PluginModelOverride, Store},
     Error, Result,
 };
 
@@ -111,6 +111,17 @@ struct OAuthSession {
     poll_interval_ms: i64,
     next_poll_at_ms: i64,
     flow: OAuthFlow,
+}
+
+struct ConfiguredSettings {
+    disabled_models: HashSet<String>,
+    overrides: HashMap<String, PluginModelOverride>,
+    disabled_accounts: HashSet<String>,
+}
+
+struct CachedOverrideModel {
+    descriptor: PluginModelDescriptor,
+    quota_key: Option<String>,
 }
 
 enum OAuthFlow {
@@ -227,6 +238,173 @@ impl PluginRegistry {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn catalog_test_registry(store: Store, data_dir: PathBuf) -> Result<Self> {
+        let runtime = PluginRuntime::for_test(
+            data_dir.join("plugins/runtime"),
+            PathBuf::from("unused-test-runtime"),
+        )?;
+        let registry = Self::at(store, runtime, "test".into(), data_dir)?;
+        registry.mark_catalog_warmed_empty_for_test();
+        Ok(registry)
+    }
+
+    /// Test-only helper for fixtures that need a known empty warmed inventory.
+    #[cfg(test)]
+    pub(crate) fn mark_catalog_warmed_empty_for_test(&self) {
+        let mut entries = self
+            .inner
+            .entries
+            .try_write()
+            .expect("entries cache uncontended during test setup");
+        entries.get_or_insert_with(Vec::new);
+    }
+
+    /// Test-only readiness toggle for deterministic transition regressions.
+    #[cfg(test)]
+    pub(crate) fn set_runtime_ready_for_test(&self, ready: bool) {
+        self.inner
+            .runtime
+            .set_test_executable(ready.then(|| PathBuf::from("unused-test-runtime")));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn model_gate_held_for_test(&self) -> bool {
+        self.inner.model_writes.try_lock().is_err()
+    }
+
+    /// Test-only registry with records in its warmed entries cache and a
+    /// non-empty full inventory, without launching a Deno worker.
+    #[cfg(test)]
+    pub(crate) async fn seed_catalog_model_for_test(
+        &self,
+        plugin_id: &str,
+        provider_id: &str,
+        model_id: &str,
+        display_name: &str,
+    ) -> Result<PluginModelDescriptor> {
+        self.seed_catalog_model_with_resource_for_test(
+            plugin_id,
+            provider_id,
+            None,
+            model_id,
+            display_name,
+        )
+        .await
+    }
+
+    /// Test-only registry with records in its warmed entries cache and a
+    /// non-empty inventory, optionally behind a resource membership gate.
+    #[cfg(test)]
+    pub(crate) async fn seed_catalog_model_with_resource_for_test(
+        &self,
+        plugin_id: &str,
+        provider_id: &str,
+        resource_type: Option<&str>,
+        model_id: &str,
+        display_name: &str,
+    ) -> Result<PluginModelDescriptor> {
+        let manifest = serde_json::from_value(serde_json::json!({
+            "apiVersion": 1,
+            "id": plugin_id,
+            "name": "Test Plugin",
+            "version": "1.0.0",
+            "entry": "main.ts",
+            "icon": "unused.svg"
+        }))?;
+        let mut provider = serde_json::json!({
+            "id": provider_id,
+            "displayName": "Provider",
+            "providerType": "openai",
+            "hasModels": true,
+            "hasNotes": false
+        });
+        if let Some(resource_type) = resource_type {
+            provider["resourceType"] = serde_json::json!(resource_type);
+        }
+        let resources = resource_type
+            .map(|resource_type| {
+                vec![serde_json::json!({
+                    "type": resource_type,
+                    "displayName": "Accounts",
+                    "canRefresh": false,
+                    "canRemove": false
+                })]
+            })
+            .unwrap_or_default();
+        let definition = serde_json::from_value(serde_json::json!({
+            "providers": [provider],
+            "resources": resources
+        }))?;
+        let entry = PluginEntry {
+            directory: PathBuf::from("/unused"),
+            entry: PathBuf::from("/unused/main.ts"),
+            manifest,
+            definition,
+            icon: String::new(),
+        };
+        let stored = StoredModel::from_definition(&serde_json::json!({
+            "id": model_id,
+            "displayName": display_name
+        }))?;
+        self.inner
+            .state
+            .replace_models(plugin_id, provider_id, std::slice::from_ref(&stored))
+            .await?;
+        let mut entries = self.inner.entries.write().await;
+        let entries = entries.get_or_insert_with(Vec::new);
+        entries.retain(|entry| entry.manifest.id != plugin_id);
+        entries.push(entry);
+        entries.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+        let entry = entries
+            .iter()
+            .find(|entry| entry.manifest.id == plugin_id)
+            .unwrap();
+        let provider = entry
+            .definition
+            .providers
+            .iter()
+            .find(|provider| provider.id == provider_id)
+            .unwrap();
+        Ok(PluginModelDescriptor::new(
+            plugin_id,
+            &entry.manifest.name,
+            &entry.icon,
+            provider,
+            &stored,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn seed_resource_for_test(
+        &self,
+        plugin_id: &str,
+        resource_type: &str,
+        key: &str,
+    ) -> Result<String> {
+        self.inner
+            .state
+            .upsert_resources(
+                plugin_id,
+                resource_type,
+                vec![ResourceDraft {
+                    key: key.to_owned(),
+                    private_data: serde_json::json!({}),
+                    state: None,
+                }],
+            )
+            .await?;
+        Ok(self
+            .inner
+            .state
+            .resources(plugin_id, resource_type)
+            .await?
+            .into_iter()
+            .find(|record| record.key == key)
+            .map(|record| record.id)
+            .expect("seeded resource exists"))
+    }
+
     /// Register this App as the single process endpoint owner. Returns the
     /// owner id only when it actually became the owner. A live owner is never
     /// silently replaced: the second App keeps its own `serve_on` lifecycle
@@ -332,15 +510,99 @@ impl PluginRegistry {
         self.inner.model_writes.lock().await
     }
 
-    /// Full identity inventory used only by ModelDirectory uniqueness checks;
-    /// disabled/unconfigured entries must remain so their IDs cannot be reused.
-    /// Desktop presentation and enabled/override state use plugins/configured_models.
-    pub(crate) async fn all_models(&self) -> Result<Vec<PluginModelDescriptor>> {
-        let Some(executable) = self.inner.runtime.executable() else {
-            return Ok(Vec::new());
+    /// Test fixture entry: normalizes and persists an override under the shared
+    /// model gate through the plugin-owned policy.
+    #[cfg(test)]
+    pub(crate) async fn set_plugin_model_override_for_test(
+        &self,
+        id: &str,
+        over: PluginModelOverride,
+    ) -> Result<()> {
+        let _gate = self.lock_model_writes().await;
+        let value = super::override_policy::normalize_entry(over);
+        self.inner.store.save_plugin_model_override(id, value).await
+    }
+
+    fn runtime_ready(&self) -> bool {
+        self.inner.runtime.executable().is_some()
+    }
+
+    /// Warm the cached plugin entries outside the shared model gate when the
+    /// runtime is available. An already-warmed cache stays authoritative even
+    /// if the runtime later becomes unready.
+    async fn warm_entries(&self) -> Result<()> {
+        if let Some(executable) = self.inner.runtime.executable() {
+            self.ensure_entries(&executable).await?;
+        }
+        Ok(())
+    }
+
+    fn cold_inventory_error() -> Error {
+        Error::Config(
+            "plugin model inventory must be warmed before taking the shared model gate".into(),
+        )
+    }
+
+    async fn cached_entries(&self) -> Option<Vec<PluginEntry>> {
+        self.inner.entries.read().await.clone()
+    }
+
+    /// Warm plugin entries outside the shared model gate, then acquire the gate
+    /// and read the cached entries. A cold cache retries outside the gate when
+    /// the runtime is observed ready; otherwise it returns `None` so callers can
+    /// choose between failing closed and an empty runtime snapshot.
+    async fn lock_cached_entries(
+        &self,
+    ) -> Result<(tokio::sync::MutexGuard<'_, ()>, Option<Vec<PluginEntry>>)> {
+        loop {
+            self.warm_entries().await?;
+            let gate = self.lock_model_writes().await;
+            let Some(entries) = self.cached_entries().await else {
+                if self.runtime_ready() {
+                    drop(gate);
+                    continue;
+                }
+                return Ok((gate, None));
+            };
+            return Ok((gate, Some(entries)));
+        }
+    }
+
+    /// Warm plugin entries outside the shared model gate, then acquire the gate
+    /// and read the full cached inventory. A cold cache retries outside the gate
+    /// when the runtime is observed ready. A cold cache with an unready runtime
+    /// is empty only when no persisted plugin model data exists; otherwise it
+    /// fails closed so collision checks never ignore known model state.
+    pub(crate) async fn lock_model_inventory(
+        &self,
+    ) -> Result<(tokio::sync::MutexGuard<'_, ()>, Vec<PluginModelDescriptor>)> {
+        let (gate, entries) = self.lock_cached_entries().await?;
+        let Some(entries) = entries else {
+            if self.inner.state.has_persisted_models().await? {
+                return Err(Self::cold_inventory_error());
+            }
+            return Ok((gate, Vec::new()));
         };
+        let inventory = self.models_from_entries(&entries).await?;
+        Ok((gate, inventory))
+    }
+
+    /// Full identity inventory used only by tests for the cached snapshot path.
+    #[cfg(test)]
+    async fn cached_all_models(&self) -> Result<Vec<PluginModelDescriptor>> {
+        let entries = self
+            .cached_entries()
+            .await
+            .ok_or_else(Self::cold_inventory_error)?;
+        self.models_from_entries(&entries).await
+    }
+
+    async fn models_from_entries(
+        &self,
+        entries: &[PluginEntry],
+    ) -> Result<Vec<PluginModelDescriptor>> {
         let mut models = Vec::new();
-        for entry in self.entries(&executable).await? {
+        for entry in entries {
             for provider in &entry.definition.providers {
                 for model in self
                     .inner
@@ -367,7 +629,7 @@ impl PluginRegistry {
         replace: bool,
     ) -> Result<InstallPluginResponse> {
         let executable = self.executable()?;
-        self.entries(&executable).await?;
+        self.warm_entries().await?;
         match self
             .inner
             .catalog
@@ -383,6 +645,7 @@ impl PluginRegistry {
                 let _lifecycle = self.lifecycle(&id).await.write_owned().await;
                 self.invalidate_plugin(&id).await;
                 let (entry, replaced) = pending.commit()?;
+                let _write = self.lock_model_writes().await;
                 let mut entries = self.inner.entries.write().await;
                 if let Some(entries) = entries.as_mut() {
                     entries.retain(|entry| entry.manifest.id != id);
@@ -390,6 +653,7 @@ impl PluginRegistry {
                     entries.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
                 }
                 drop(entries);
+                drop(_write);
                 let mut sync_errors = Vec::new();
                 for provider in &entry.definition.providers {
                     if provider.has_models && provider.resource_type.is_none() {
@@ -456,9 +720,7 @@ impl PluginRegistry {
         let Some(executable) = self.inner.runtime.executable() else {
             return Ok(Vec::new());
         };
-        let disabled_models = self.inner.store.disabled_plugin_models().await?;
-        let overrides = self.inner.store.plugin_model_overrides().await?;
-        let disabled_accounts = self.inner.store.disabled_plugin_accounts().await?;
+        let settings = self.configured_settings().await?;
         let mut models = Vec::new();
         for entry in self.entries(&executable).await? {
             let _lifecycle = self.lifecycle(&entry.manifest.id).await.read_owned().await;
@@ -469,6 +731,185 @@ impl PluginRegistry {
                     continue;
                 }
             };
+            self.extend_configured_models(&entry, &settings, &mut models)
+                .await?;
+        }
+        Ok(models)
+    }
+
+    async fn configured_settings(&self) -> Result<ConfiguredSettings> {
+        Ok(ConfiguredSettings {
+            disabled_models: self.inner.store.disabled_plugin_models().await?,
+            overrides: super::override_policy::normalize_overrides(
+                self.inner.store.plugin_model_overrides().await?,
+            ),
+            disabled_accounts: self.inner.store.disabled_plugin_accounts().await?,
+        })
+    }
+
+    fn provider_descriptors(
+        entry: &PluginEntry,
+        provider: &ProviderDefinition,
+        stored: &[StoredModel],
+        overrides: &HashMap<String, PluginModelOverride>,
+    ) -> Vec<PluginModelDescriptor> {
+        stored
+            .iter()
+            .map(|model| {
+                let descriptor = PluginModelDescriptor::new(
+                    &entry.manifest.id,
+                    &entry.manifest.name,
+                    &entry.icon,
+                    provider,
+                    model,
+                );
+                match overrides.get(&descriptor.id) {
+                    Some(over) => descriptor.with_normalized_override(over),
+                    None => descriptor,
+                }
+            })
+            .collect()
+    }
+
+    async fn extend_configured_models(
+        &self,
+        entry: &PluginEntry,
+        settings: &ConfiguredSettings,
+        models: &mut Vec<PluginModelDescriptor>,
+    ) -> Result<()> {
+        for provider in &entry.definition.providers {
+            let stored = self
+                .inner
+                .state
+                .models(&entry.manifest.id, &provider.id)
+                .await
+                .map_err(|error| {
+                    Error::Config(format!(
+                        "cannot load plugin model catalog for '{}/{}': {error}",
+                        entry.manifest.id, provider.id
+                    ))
+                })?;
+            if !self
+                .provider_configured(
+                    &entry.manifest.id,
+                    provider,
+                    &stored,
+                    &settings.disabled_accounts,
+                )
+                .await?
+            {
+                continue;
+            }
+            let descriptors =
+                Self::provider_descriptors(entry, provider, &stored, &settings.overrides);
+            // A configured Fast variant is an implementation detail of its
+            // base model, never an independently selectable model.
+            let fast_variants = Self::fast_variant_model_ids(&descriptors);
+            models.extend(descriptors.into_iter().filter(|descriptor| {
+                !settings.disabled_models.contains(&descriptor.id)
+                    && !fast_variants.contains(&descriptor.model_id)
+            }));
+        }
+        Ok(())
+    }
+
+    /// Warm plugin entries outside the shared gate, then return the cached
+    /// configured/enabled snapshot built under that gate. A cold cache with an
+    /// unready runtime returns the empty configured snapshot while still holding
+    /// the gate. Reads only cached entries and plugin state leaf locks; never
+    /// scans the catalog or takes a lifecycle lock.
+    pub(crate) async fn lock_configured_models(
+        &self,
+    ) -> Result<(tokio::sync::MutexGuard<'_, ()>, Vec<PluginModelDescriptor>)> {
+        let (gate, entries) = self.lock_cached_entries().await?;
+        let Some(entries) = entries else {
+            return Ok((gate, Vec::new()));
+        };
+        let settings = self.configured_settings().await?;
+        let mut models = Vec::new();
+        for entry in &entries {
+            self.extend_configured_models(entry, &settings, &mut models)
+                .await?;
+        }
+        Ok((gate, models))
+    }
+
+    /// Disabled plugin model ids persist under the shared model gate and the
+    /// store write lock. Returns the persisted sorted list.
+    pub(crate) async fn set_disabled_plugin_models(
+        &self,
+        model_ids: HashSet<String>,
+    ) -> Result<Vec<String>> {
+        let _gate = self.lock_model_writes().await;
+        self.inner
+            .store
+            .set_disabled_plugin_models(&model_ids)
+            .await?;
+        let mut list: Vec<_> = model_ids.into_iter().collect();
+        list.sort();
+        Ok(list)
+    }
+
+    /// Disabled plugin account ids persist under the shared model gate and the
+    /// store write lock. Returns the persisted sorted list.
+    pub(crate) async fn set_disabled_plugin_accounts(
+        &self,
+        account_ids: HashSet<String>,
+    ) -> Result<Vec<String>> {
+        let _gate = self.lock_model_writes().await;
+        self.inner
+            .store
+            .set_disabled_plugin_accounts(&account_ids)
+            .await?;
+        let mut list: Vec<_> = account_ids.into_iter().collect();
+        list.sort();
+        Ok(list)
+    }
+
+    /// Persists the user override of one cached plugin model under the shared
+    /// model gate and returns its canonical redacted descriptor.
+    pub(crate) async fn save_model_override(
+        &self,
+        input: &super::SetModelOverrideInput,
+    ) -> Result<PluginModelDescriptor> {
+        let (_gate, entries) = self.lock_cached_entries().await?;
+        let entries = entries.ok_or_else(Self::cold_inventory_error)?;
+        let mut overrides = self.inner.store.plugin_model_overrides().await?;
+        let prior = overrides
+            .remove(&input.id)
+            .and_then(super::override_policy::normalize_entry);
+        let disabled_models = self.inner.store.disabled_plugin_models().await?;
+        let CachedOverrideModel {
+            descriptor,
+            quota_key,
+        } = self.cached_override_model(&entries, &input.id).await?;
+        let resolved = super::override_policy::resolve_override(input, prior.as_ref())?;
+        let mut descriptor = match &resolved {
+            Some(over) => descriptor.with_normalized_override(over),
+            None => descriptor,
+        };
+        self.inner
+            .store
+            .save_plugin_model_override(&input.id, resolved)
+            .await?;
+        descriptor.enabled = !disabled_models.contains(&descriptor.id);
+        descriptor.quota_summary = match &quota_key {
+            Some(key) => self.inner.quota_summaries.read().await.get(key).cloned(),
+            None => None,
+        };
+        descriptor.model_note = self
+            .model_notes(&descriptor.plugin_id, &descriptor.provider_id)
+            .await
+            .and_then(|notes| notes.get(&descriptor.model_id).cloned());
+        Ok(descriptor.redact_secrets())
+    }
+
+    async fn cached_override_model(
+        &self,
+        entries: &[PluginEntry],
+        id: &str,
+    ) -> Result<CachedOverrideModel> {
+        for entry in entries {
             for provider in &entry.definition.providers {
                 let stored = self
                     .inner
@@ -481,38 +922,30 @@ impl PluginRegistry {
                             entry.manifest.id, provider.id
                         ))
                     })?;
-                if !self
-                    .provider_configured(&entry.manifest.id, provider, &stored, &disabled_accounts)
-                    .await?
-                {
-                    continue;
+                for model in stored {
+                    if ModelDirectory::plugin_model_id(&entry.manifest.id, &provider.id, &model.id)
+                        != id
+                    {
+                        continue;
+                    }
+                    let descriptor = PluginModelDescriptor::new(
+                        &entry.manifest.id,
+                        &entry.manifest.name,
+                        &entry.icon,
+                        provider,
+                        &model,
+                    );
+                    return Ok(CachedOverrideModel {
+                        descriptor,
+                        quota_key: provider
+                            .resource_type
+                            .as_deref()
+                            .map(|resource_type| quota_key(&entry.manifest.id, resource_type)),
+                    });
                 }
-                let descriptors = stored
-                    .iter()
-                    .map(|model| {
-                        let descriptor = PluginModelDescriptor::new(
-                            &entry.manifest.id,
-                            &entry.manifest.name,
-                            &entry.icon,
-                            provider,
-                            model,
-                        );
-                        match overrides.get(&descriptor.id) {
-                            Some(over) => descriptor.with_override(over),
-                            None => descriptor,
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                // A configured Fast variant is an implementation detail of its
-                // base model, never an independently selectable model.
-                let fast_variants = Self::fast_variant_model_ids(&descriptors);
-                models.extend(descriptors.into_iter().filter(|descriptor| {
-                    !disabled_models.contains(&descriptor.id)
-                        && !fast_variants.contains(&descriptor.model_id)
-                }));
             }
         }
-        Ok(models)
+        Err(Error::ModelNotFound(format!("plugin model {id}")))
     }
 
     /// Upstream ids that another descriptor in the same provider declares as
@@ -1188,11 +1621,13 @@ impl PluginRegistry {
         resource_type: &str,
         resources: Vec<ResourceDraft>,
     ) -> Result<OAuthPollResponse> {
-        let outcome = self
-            .inner
-            .state
-            .upsert_resources(plugin_id, resource_type, resources)
-            .await?;
+        let outcome = {
+            let _gate = self.lock_model_writes().await;
+            self.inner
+                .state
+                .upsert_resources(plugin_id, resource_type, resources)
+                .await?
+        };
         let model_sync_error = self
             .sync_provider_models_for_resource(entry, executable, resource_type)
             .await;
@@ -1242,11 +1677,13 @@ impl PluginRegistry {
                 "import produced more than {MAX_IMPORT_DRAFTS} resources"
             )));
         }
-        let outcome = self
-            .inner
-            .state
-            .upsert_resources(plugin_id, resource_type, parsed.resources)
-            .await?;
+        let outcome = {
+            let _gate = self.lock_model_writes().await;
+            self.inner
+                .state
+                .upsert_resources(plugin_id, resource_type, parsed.resources)
+                .await?
+        };
         let model_sync_error = self
             .sync_provider_models_for_resource(&entry, &executable, resource_type)
             .await;
@@ -1740,10 +2177,13 @@ impl PluginRegistry {
                 tracing::warn!(plugin = %plugin_id, %error, "plugin resource remove hook failed");
             }
         }
-        self.inner
-            .state
-            .remove_resource(plugin_id, resource_type, resource_id)
-            .await?;
+        {
+            let _gate = self.lock_model_writes().await;
+            self.inner
+                .state
+                .remove_resource(plugin_id, resource_type, resource_id)
+                .await?;
+        }
         Ok(())
     }
 
@@ -1771,6 +2211,7 @@ impl PluginRegistry {
             }
         };
         self.invalidate_plugin(plugin_id).await;
+        let _write = self.lock_model_writes().await;
         self.inner
             .store
             .clear_plugin_settings(&model_ids, &account_ids)
@@ -1810,40 +2251,28 @@ impl PluginRegistry {
 
     async fn descriptor(&self, entry: &PluginEntry, executable: &Path) -> Result<PluginDescriptor> {
         let plugin_id = &entry.manifest.id;
-        let disabled_models = self.inner.store.disabled_plugin_models().await?;
-        let overrides = self.inner.store.plugin_model_overrides().await?;
-        let disabled_accounts = self.inner.store.disabled_plugin_accounts().await?;
+        let settings = self.configured_settings().await?;
         let mut providers = Vec::new();
         for provider in &entry.definition.providers {
             let stored = self.inner.state.models(plugin_id, &provider.id).await?;
             let configured = self
-                .provider_configured(plugin_id, provider, &stored, &disabled_accounts)
+                .provider_configured(plugin_id, provider, &stored, &settings.disabled_accounts)
                 .await?;
             let quota_summary = self.quota_summary(plugin_id, &provider.id).await;
             let model_notes = self.model_notes(plugin_id, &provider.id).await;
-            let descriptors = stored
-                .iter()
-                .map(|model| {
-                    let descriptor = PluginModelDescriptor::new(
-                        plugin_id,
-                        &entry.manifest.name,
-                        &entry.icon,
-                        provider,
-                        model,
-                    );
-                    let mut descriptor = match overrides.get(&descriptor.id) {
-                        Some(over) => descriptor.with_override(over),
-                        None => descriptor,
-                    };
-                    descriptor.enabled = !disabled_models.contains(&descriptor.id);
-                    descriptor.quota_summary = quota_summary.clone();
-                    descriptor.model_note = model_notes
-                        .as_ref()
-                        .and_then(|notes| notes.get(&model.id))
-                        .cloned();
-                    descriptor.redact_secrets()
-                })
-                .collect::<Vec<_>>();
+            let descriptors =
+                Self::provider_descriptors(entry, provider, &stored, &settings.overrides)
+                    .into_iter()
+                    .map(|mut descriptor| {
+                        descriptor.enabled = !settings.disabled_models.contains(&descriptor.id);
+                        descriptor.quota_summary = quota_summary.clone();
+                        descriptor.model_note = model_notes
+                            .as_ref()
+                            .and_then(|notes| notes.get(&descriptor.model_id))
+                            .cloned();
+                        descriptor.redact_secrets()
+                    })
+                    .collect::<Vec<_>>();
             let fast_variants = Self::fast_variant_model_ids(&descriptors);
             providers.push(PluginProviderDescriptor {
                 id: provider.id.clone(),
@@ -2044,9 +2473,8 @@ impl PluginRegistry {
             }
             models.push(model);
         }
-        let _write = self.lock_model_writes().await;
+        let (_write, mut inventory) = self.lock_model_inventory().await?;
         // Replacement, not first-match lookup: provider ID remains routing metadata.
-        let mut inventory = self.all_models().await?;
         inventory.retain(|model| model.plugin_id != *plugin_id || model.provider_id != provider.id);
         inventory.extend(models.iter().map(|model| {
             PluginModelDescriptor::new(
@@ -2203,25 +2631,37 @@ impl PluginRegistry {
             .ok_or_else(|| Error::Config("plugin runtime is not ready".into()))
     }
 
-    async fn entries(&self, executable: &Path) -> Result<Vec<PluginEntry>> {
-        if let Some(entries) = self.inner.entries.read().await.as_ref() {
-            return Ok(entries.clone());
+    async fn ensure_entries(&self, executable: &Path) -> Result<()> {
+        if self.inner.entries.read().await.is_some() {
+            return Ok(());
         }
         let loaded = self.inner.catalog.entries(executable).await?;
+        let mut entries = self.inner.entries.write().await;
+        if entries.is_none() {
+            *entries = Some(loaded);
+        }
+        Ok(())
+    }
+
+    async fn entries(&self, executable: &Path) -> Result<Vec<PluginEntry>> {
+        self.ensure_entries(executable).await?;
         Ok(self
             .inner
             .entries
-            .write()
+            .read()
             .await
-            .get_or_insert(loaded)
+            .as_ref()
+            .expect("entries ensured")
             .clone())
     }
 
     async fn find_entry(&self, executable: &Path, plugin_id: &str) -> Result<PluginEntry> {
-        self.entries(executable)
-            .await?
-            .into_iter()
-            .find(|entry| entry.manifest.id == plugin_id)
+        self.ensure_entries(executable).await?;
+        let entries = self.inner.entries.read().await;
+        entries
+            .as_ref()
+            .and_then(|entries| entries.iter().find(|entry| entry.manifest.id == plugin_id))
+            .cloned()
             .ok_or_else(|| Error::RunNotFound(format!("plugin {plugin_id}")))
     }
 

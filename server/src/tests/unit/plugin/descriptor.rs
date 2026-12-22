@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::DEFAULT_EFFORT_OPTIONS;
 
 #[test]
 fn resource_view_serializes_current_retry_at_ms_contract_and_expires_cooling() {
@@ -127,12 +128,13 @@ fn override_replaces_only_the_fields_it_provides() {
         default_context: Some("1m".into()),
         ..PluginModelOverride::default()
     });
-    // 空名称不生效(空白归一是写入时的职责),其余字段整体替换默认轴。
+    // 空名称不生效(空白归一是写入时的职责),其余字段整体替换默认轴;
+    // 轴外默认按服务端统一策略归一到轴首项。
     assert_eq!(merged.display_name, "GPT-5");
     assert_eq!(merged.effort_options, vec!["low"]);
     assert_eq!(merged.context_options, vec!["1m"]);
     assert_eq!(merged.max_output_tokens, Some(65_536));
-    assert_eq!(merged.default_effort.as_deref(), Some("high"));
+    assert_eq!(merged.default_effort.as_deref(), Some("low"));
     assert_eq!(merged.default_context.as_deref(), Some("1m"));
 }
 
@@ -265,6 +267,79 @@ fn cleared_effort_override_restores_the_plugin_axis() {
     assert_eq!(merged.default_effort, None);
 }
 
+/// 清空 Context 轴会同时清掉默认值,不会把旧默认套到恢复后的插件轴上。
+#[test]
+fn cleared_context_override_restores_the_plugin_axis_and_clears_default() {
+    let provider = ProviderDefinition {
+        id: "qoder".into(),
+        display_name: serde_json::Value::Null,
+        description: serde_json::Value::Null,
+        provider_type: "qoder".into(),
+        resource_type: None,
+        has_models: true,
+        has_notes: false,
+    };
+    let model = StoredModel {
+        id: "qmodel_38max".into(),
+        display_name: "Qwen3.8-Max".into(),
+        description: None,
+        max_output_tokens: None,
+        images: false,
+        effort_options: Vec::new(),
+        context_options: vec!["200k".into(), "1m".into()],
+        private_data: serde_json::Value::Null,
+    };
+    let base = PluginModelDescriptor::new("dev.example", "Example", "", &provider, &model);
+    let normalized = crate::plugin::override_policy::normalize_stored(PluginModelOverride {
+        context_options: Some(Vec::new()),
+        default_context: Some("1m".into()),
+        ..PluginModelOverride::default()
+    });
+    assert_eq!(normalized.context_options, None);
+    assert_eq!(normalized.default_context, None);
+    let merged = base.with_override(&normalized);
+    assert_eq!(merged.context_options, vec!["200k", "1m"]);
+    assert_eq!(merged.default_context, None);
+}
+
+/// 非空 Context 轴变更后,轴外旧默认会归一到运行时回退的轴首项。
+#[test]
+fn non_empty_context_axis_canonicalizes_off_axis_default() {
+    let provider = ProviderDefinition {
+        id: "qoder".into(),
+        display_name: serde_json::Value::Null,
+        description: serde_json::Value::Null,
+        provider_type: "qoder".into(),
+        resource_type: None,
+        has_models: true,
+        has_notes: false,
+    };
+    let model = StoredModel {
+        id: "qmodel_38max".into(),
+        display_name: "Qwen3.8-Max".into(),
+        description: None,
+        max_output_tokens: None,
+        images: false,
+        effort_options: Vec::new(),
+        context_options: vec!["200k".into(), "1m".into()],
+        private_data: serde_json::Value::Null,
+    };
+    let base = PluginModelDescriptor::new("dev.example", "Example", "", &provider, &model);
+    let normalized = crate::plugin::override_policy::normalize_stored(PluginModelOverride {
+        context_options: Some(vec!["200k".into(), "400k".into()]),
+        default_context: Some("1m".into()),
+        ..PluginModelOverride::default()
+    });
+    assert_eq!(
+        normalized.context_options,
+        Some(vec!["200k".into(), "400k".into()])
+    );
+    assert_eq!(normalized.default_context.as_deref(), Some("200k"));
+    let merged = base.with_override(&normalized);
+    assert_eq!(merged.context_options, vec!["200k", "400k"]);
+    assert_eq!(merged.default_context.as_deref(), Some("200k"));
+}
+
 /// The Fast variant and image capability are user overrides on the descriptor;
 /// an empty Fast id means "no configured variant" and disables Fast support.
 #[test]
@@ -308,11 +383,10 @@ fn fast_variant_and_image_capability_follow_the_override() {
 
     // Clearing the Fast id normalizes to None and disables Fast support.
     assert_eq!(
-        PluginModelOverride {
+        crate::plugin::override_policy::normalize_stored(PluginModelOverride {
             fast_model_id: Some("   ".into()),
             ..PluginModelOverride::default()
-        }
-        .normalized()
+        })
         .fast_model_id,
         None
     );
@@ -321,36 +395,10 @@ fn fast_variant_and_image_capability_follow_the_override() {
     assert!(!cleared.images);
 }
 
-/// `PluginModelOverride::normalized()` never stores an empty effort axis, so
-/// the only way a descriptor reader sees `Some([])` is a damaged/hand-edited
-/// `plugin_model_overrides` row. That row must read as "no effort override":
-/// the plugin-declared axis survives, other overrides still apply, and neither a
-/// debug assertion nor a release-time axis clear is acceptable.
-#[tokio::test]
-async fn damaged_empty_effort_override_row_keeps_the_plugin_axis() {
-    let database = tempfile::tempdir().unwrap();
-    let store = crate::store::Store::connect(&format!(
-        "sqlite://{}",
-        database.path().join("test.db").display()
-    ))
-    .await
-    .unwrap();
-    // Bypass the normalizing save entry: this is the raw row an external edit or
-    // a future writer could leave behind. The production read path stays as is.
-    sqlx::query(
-        "INSERT INTO service_settings(setting_key, value_json) VALUES (?, ?) \
-         ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json",
-    )
-    .bind("plugin_model_overrides")
-    .bind(r#"{"07929241":{"displayName":"Custom","effortOptions":[]}}"#)
-    .execute(store.pool())
-    .await
-    .unwrap();
-    let overrides = store.plugin_model_overrides().await.unwrap();
-    let damaged = overrides.get("07929241").expect("the damaged row is read");
-    assert_eq!(damaged.effort_options, Some(vec![]));
-    assert_eq!(damaged.display_name.as_deref(), Some("Custom"));
-
+/// Damaged raw override fields normalize through the plugin-owned policy even
+/// when applied directly to a descriptor; an empty axis keeps the plugin axis.
+#[test]
+fn raw_non_empty_and_blank_axes_normalize_through_descriptor_application() {
     let provider = ProviderDefinition {
         id: "qoder".into(),
         display_name: serde_json::Value::Null,
@@ -371,14 +419,28 @@ async fn damaged_empty_effort_override_row_keeps_the_plugin_axis() {
         private_data: serde_json::Value::Null,
     };
     let base = PluginModelDescriptor::new("dev.example", "Example", "", &provider, &model);
-    let merged = base.with_override(damaged);
-    assert_eq!(
-        merged.effort_options,
-        vec!["low", "high"],
-        "a damaged empty axis restores the plugin axis"
-    );
-    assert_eq!(merged.context_options, vec!["200k"]);
+    let merged = base.clone().with_override(&PluginModelOverride {
+        effort_options: Some(Vec::new()),
+        default_effort: Some("high".into()),
+        context_options: Some(vec!["  ".into()]),
+        default_context: Some("1m".into()),
+        ..PluginModelOverride::default()
+    });
+    assert_eq!(merged.effort_options, vec!["low", "high"]);
     assert_eq!(merged.default_effort, None);
+    assert_eq!(merged.context_options, vec!["200k"]);
     assert_eq!(merged.default_context, None);
-    assert_eq!(merged.display_name, "Custom", "other overrides still apply");
+
+    let normalized = crate::plugin::override_policy::normalize_stored(PluginModelOverride {
+        effort_options: Some(vec!["low".into(), "high".into()]),
+        default_effort: Some("max".into()),
+        context_options: Some(vec!["200k".into(), "1m".into()]),
+        default_context: Some("400k".into()),
+        ..PluginModelOverride::default()
+    });
+    let merged = base.with_override(&normalized);
+    assert_eq!(merged.effort_options, vec!["low", "high"]);
+    assert_eq!(merged.default_effort.as_deref(), Some("low"));
+    assert_eq!(merged.context_options, vec!["200k", "1m"]);
+    assert_eq!(merged.default_context.as_deref(), Some("200k"));
 }

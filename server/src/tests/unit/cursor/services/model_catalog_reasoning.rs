@@ -1,21 +1,15 @@
 //! Catalog capabilities must follow the saved model contract, not a
 //! model-name guess. Builtin reasoning is derived from the declared effort
-//! axis / Anthropic budget; max mode is derived from the published variants.
+//! axis; max mode is derived from the published variants.
 //! Builtin images stay untouched here: the configured-model interface has no
 //! image capability field.
 
 use super::*;
-use crate::model::ModelType;
 
-fn builtin(
-    model_type: ModelType,
-    effort_options: &[&str],
-    thinking_budget_tokens: Option<u64>,
-) -> ModelConfig {
+fn builtin(effort_options: &[&str]) -> ModelConfig {
     ModelConfig {
         model_hash: "reasoning-hash".into(),
         display_name: "Catalog Model".into(),
-        model_type,
         base_url: "https://provider.example/v1".into(),
         use_full_url: true,
         api_key: "secret".into(),
@@ -24,7 +18,6 @@ fn builtin(
         effort_options: effort_options.iter().map(|value| (*value).into()).collect(),
         context_options: vec!["200k".into()],
         openai_endpoint: "/v1/responses".into(),
-        thinking_budget_tokens,
         ..Default::default()
     }
 }
@@ -66,48 +59,22 @@ fn reasoning_values(model: &AvailableModel) -> Vec<&str> {
 
 #[test]
 fn text_only_builtin_models_do_not_advertise_thinking() {
-    for model_type in [ModelType::OpenAi, ModelType::Anthropic] {
-        let mapped = available_model(&builtin(model_type, &[], None));
-        assert_eq!(
-            mapped.supports_thinking,
-            Some(false),
-            "text-only {model_type:?} must not advertise thinking"
-        );
-        assert!(
-            reasoning_parameter(&mapped).is_none(),
-            "text-only {model_type:?} must not publish a reasoning parameter"
-        );
-    }
-}
-
-#[test]
-fn a_declared_effort_axis_advertises_thinking_and_the_reasoning_parameter() {
-    let mapped = available_model(&builtin(ModelType::OpenAi, &["low", "high"], None));
-    assert_eq!(mapped.supports_thinking, Some(true));
-    assert_eq!(reasoning_values(&mapped), ["low", "high"]);
-}
-
-#[test]
-fn an_anthropic_budget_without_an_effort_axis_advertises_thinking_without_an_effort_parameter() {
-    let mapped = available_model(&builtin(ModelType::Anthropic, &[], Some(8_000)));
-    assert_eq!(mapped.supports_thinking, Some(true));
-    assert!(
-        reasoning_parameter(&mapped).is_none(),
-        "a fixed budget is not an effort level"
-    );
-}
-
-#[test]
-fn an_openai_budget_without_an_effort_axis_does_not_advertise_thinking() {
-    let mapped = available_model(&builtin(ModelType::OpenAi, &[], Some(8_000)));
+    let mapped = available_model(&builtin(&[]));
     assert_eq!(mapped.supports_thinking, Some(false));
     assert!(reasoning_parameter(&mapped).is_none());
 }
 
 #[test]
+fn a_declared_effort_axis_advertises_thinking_and_the_reasoning_parameter() {
+    let mapped = available_model(&builtin(&["low", "high"]));
+    assert_eq!(mapped.supports_thinking, Some(true));
+    assert_eq!(reasoning_values(&mapped), ["low", "high"]);
+}
+
+#[test]
 fn disable_only_effort_axes_do_not_advertise_thinking_but_keep_the_saved_disable_option() {
     for axis in [&["none"][..], &["off"][..], &[" NONE "][..]] {
-        let mapped = available_model(&builtin(ModelType::OpenAi, axis, None));
+        let mapped = available_model(&builtin(axis));
         assert_eq!(mapped.supports_thinking, Some(false), "axis {axis:?}");
         // The variant grid carries the saved disable value, so the parameter
         // definition must keep it selectable. Only the capability flag is off.
@@ -120,23 +87,18 @@ fn disable_only_effort_axes_do_not_advertise_thinking_but_keep_the_saved_disable
             "axis {axis:?}"
         );
     }
-    // An effort axis that only disables reasoning wins over an Anthropic budget:
-    // `configure` returns explicitly-disabled before consulting the budget.
-    let mapped = available_model(&builtin(ModelType::Anthropic, &["none"], Some(8_000)));
-    assert_eq!(mapped.supports_thinking, Some(false));
-    assert_eq!(reasoning_values(&mapped), ["none"]);
 }
 
 #[test]
 fn a_mixed_axis_keeps_the_disable_option_and_advertises_thinking() {
-    let mapped = available_model(&builtin(ModelType::OpenAi, &["none", "low"], None));
+    let mapped = available_model(&builtin(&["none", "low"]));
     assert_eq!(mapped.supports_thinking, Some(true));
     assert_eq!(reasoning_values(&mapped), ["none", "low"]);
 }
 
 #[test]
 fn builtin_catalog_does_not_advertise_max_mode_without_a_max_variant() {
-    let mapped = available_model(&builtin(ModelType::OpenAi, &["low"], None));
+    let mapped = available_model(&builtin(&["low"]));
     assert_eq!(mapped.supports_max_mode, Some(false));
     assert!(mapped.variants.iter().all(|variant| !variant.is_max_mode));
 }
@@ -192,7 +154,7 @@ fn plugin_images_keep_following_the_descriptor_field() {
 
 #[test]
 fn builtin_images_follow_the_saved_capability() {
-    let mut model = builtin(ModelType::OpenAi, &["low"], None);
+    let mut model = builtin(&["low"]);
     model.supports_images = false;
     assert_eq!(available_model(&model).supports_images, Some(false));
     model.supports_images = true;

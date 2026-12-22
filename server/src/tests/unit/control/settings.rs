@@ -69,21 +69,37 @@ async fn commit_put_builtin_validation_and_direct_round_trip() {
         assert_eq!(error["code"], "invalid_argument");
         assert_eq!(store.commit_settings().await.unwrap(), previous);
     }
-    let mut draft = model.clone().into_input();
-    draft.model_id.clear();
-    let draft = store.update_model(&model.model_hash, &draft).await.unwrap();
+    let mut incomplete = model.clone().into_input();
+    incomplete.model_id.clear();
+    let incomplete =
+        crate::model_catalog::test_support::update_model(&store, &model.model_hash, &incomplete)
+            .await;
+    assert!(matches!(incomplete, Err(crate::Error::ModelValidation(_))));
+    sqlx::query("UPDATE model_configs SET model_id = '' WHERE model_hash = ?")
+        .bind(&model.model_hash)
+        .execute(store.pool())
+        .await
+        .unwrap();
     let before = store.commit_settings().await.unwrap();
     let (status, error) = commit_request(
         router.clone(),
         "PUT",
         json!({
-            "mode": "custom", "model_id": draft.model_hash
+            "mode": "custom", "model_id": model.model_hash
         }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
-    assert!(error["message"].as_str().unwrap().contains("draft"));
+    assert!(
+        error["message"].as_str().unwrap().contains("model ID"),
+        "{error}"
+    );
     assert_eq!(store.commit_settings().await.unwrap(), before);
+    sqlx::query("UPDATE model_configs SET model_id = 'reasoning-model' WHERE model_hash = ?")
+        .bind(&model.model_hash)
+        .execute(store.pool())
+        .await
+        .unwrap();
     let (status, direct) = commit_request(
         router.clone(),
         "PUT",
@@ -102,138 +118,6 @@ async fn commit_put_builtin_validation_and_direct_round_trip() {
     for field in ["mode", "model_id", "parameters", "prompt", "prompt_locale"] {
         assert_eq!(fetched[field], direct[field]);
     }
-    service.plugins.shutdown().await.unwrap();
-    store.pool().close().await;
-}
-
-// The barrier is per ControlService, never global. It stops a real PUT at the
-// write boundary while a model mutation completes. No sleep, retry or scheduler
-// luck decides which operation owns the write lock first.
-async fn commit_save_after_model_change(change: &str) {
-    use std::sync::Arc;
-    let root = tempfile::tempdir().unwrap();
-    let store = crate::store::Store::connect("sqlite::memory:")
-        .await
-        .unwrap();
-    let model = crate::control::test_support::create_test_model(&store).await;
-    let mut service = crate::control::test_support::service_for(store.clone(), root.path());
-    service
-        .set_commit_settings(CommitSettings {
-            mode: CommitMode::Custom,
-            model_id: model.model_hash.clone(),
-            prompt: "original prompt".into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let barrier = Arc::new(tokio::sync::Barrier::new(2));
-    service.commit_save_barrier = Some(barrier.clone());
-    let router = crate::control::api_router(service.clone());
-    let save = tokio::spawn(commit_request(
-        router,
-        "PUT",
-        json!({
-            "mode": "custom", "model_id": model.model_hash, "prompt": "stale save"
-        }),
-    ));
-    barrier.wait().await;
-    if change == "delete" {
-        store.delete_model(&model.model_hash).await.unwrap();
-    } else {
-        let mut input = model.clone().into_input();
-        if change == "rename" {
-            input.api_key = "replacement-key".into();
-        } else {
-            input.model_id.clear();
-        }
-        let changed = store.update_model(&model.model_hash, &input).await.unwrap();
-        assert_ne!(changed.model_hash, model.model_hash);
-        assert_eq!(
-            store.commit_settings().await.unwrap().model_id,
-            changed.model_hash
-        );
-    }
-    let after_change = store.commit_settings().await.unwrap();
-    if change == "delete" {
-        assert_eq!(after_change.mode, CommitMode::Direct);
-        assert!(after_change.model_id.is_empty());
-    } else {
-        assert_eq!(after_change.mode, CommitMode::Custom);
-    }
-    assert_eq!(after_change.prompt, "original prompt");
-    barrier.wait().await;
-    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(10), save)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "stale save must be rejected: {body}"
-    );
-    assert_eq!(body["code"], "invalid_argument");
-    assert_eq!(store.commit_settings().await.unwrap(), after_change);
-    assert!(store.model(&model.model_hash).await.unwrap().is_none());
-    service.plugins.shutdown().await.unwrap();
-    store.pool().close().await;
-}
-
-#[tokio::test]
-async fn commit_put_interleaved_delete_does_not_restore_deleted_selection() {
-    commit_save_after_model_change("delete").await;
-}
-
-#[tokio::test]
-async fn commit_put_interleaved_identity_update_does_not_restore_old_id() {
-    commit_save_after_model_change("rename").await;
-}
-
-#[tokio::test]
-async fn commit_put_interleaved_draft_update_preserves_unavailable_reference() {
-    commit_save_after_model_change("draft").await;
-}
-
-#[tokio::test]
-async fn commit_put_holds_model_write_lock_from_resolution_through_save() {
-    use std::sync::Arc;
-    let root = tempfile::tempdir().unwrap();
-    let store = crate::store::Store::connect("sqlite::memory:")
-        .await
-        .unwrap();
-    let model = crate::control::test_support::create_test_model(&store).await;
-    let mut service = crate::control::test_support::service_for(store.clone(), root.path());
-    let barrier = Arc::new(tokio::sync::Barrier::new(2));
-    service.commit_resolved_barrier = Some(barrier.clone());
-    let router = crate::control::api_router(service.clone());
-    let save = tokio::spawn(commit_request(
-        router,
-        "PUT",
-        json!({
-            "mode": "custom", "model_id": model.model_hash, "prompt": "saved first"
-        }),
-    ));
-    barrier.wait().await;
-    let mut acquire = Box::pin(store.writes.lock());
-    let held_during_resolution = futures_util::poll!(acquire.as_mut()).is_pending();
-    drop(acquire);
-    let mut input = model.clone().into_input();
-    input.api_key = "next-key".into();
-    let mut update = Box::pin(store.update_model(&model.model_hash, &input));
-    let mutation_waited = futures_util::poll!(update.as_mut()).is_pending();
-    barrier.wait().await;
-    let (response, changed) = tokio::join!(save, update);
-    let (status, body) = response.unwrap();
-    let changed = changed.unwrap();
-    assert!(
-        held_during_resolution,
-        "validated model snapshot must remain protected until persistence"
-    );
-    assert!(mutation_waited);
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let saved = store.commit_settings().await.unwrap();
-    assert_eq!(saved.mode, CommitMode::Custom);
-    assert_eq!(saved.model_id, changed.model_hash);
-    assert_eq!(saved.prompt, "saved first");
     service.plugins.shutdown().await.unwrap();
     store.pool().close().await;
 }

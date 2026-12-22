@@ -50,27 +50,32 @@ async fn unknown_models_are_rejected_before_any_provider_work() {
     );
 }
 
-/// 草稿(缺上游模型名)在构建 Provider 前拒绝。
+/// Corrupt incomplete rows fail closed before provider construction.
 #[tokio::test]
-async fn builtin_drafts_are_rejected_before_provider_construction() {
+async fn builtin_incomplete_rows_are_rejected_before_provider_construction() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
-    let draft = store
-        .create_model(
-            &serde_json::from_value(serde_json::json!({
-                "display_name": "Draft", "type": "openai",
-                "base_url": "https://example.invalid", "api_key": "test",
-                "tooltip_data": "Draft", "model_id": ""
-            }))
-            .unwrap(),
-        )
+    let model = crate::model_catalog::test_support::create_model(
+        &store,
+        &serde_json::from_value(serde_json::json!({
+            "display_name": "Incomplete",
+            "base_url": "https://example.invalid", "api_key": "test",
+            "tooltip_data": "Incomplete", "model_id": "upstream"
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE model_configs SET model_id = '' WHERE model_hash = ?")
+        .bind(&model.model_hash)
+        .execute(store.pool())
         .await
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let router = router_with(&store, directory.path());
-    let mut stream = router.stream(invocation(&draft.model_hash), CancellationToken::new());
+    let mut stream = router.stream(invocation(&model.model_hash), CancellationToken::new());
     let error = stream.next().await.unwrap().unwrap_err();
     assert!(
-        matches!(&error, Error::Config(message) if message.contains("missing model_id")),
+        matches!(&error, Error::Config(message) if message.contains("must define a model ID")),
         "unexpected error: {error}"
     );
 }
@@ -78,17 +83,17 @@ async fn builtin_drafts_are_rejected_before_provider_construction() {
 #[tokio::test]
 async fn a_builtin_without_an_api_key_is_rejected_before_provider_construction() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
-    let model = store
-        .create_model(
-            &serde_json::from_value(serde_json::json!({
-                "display_name": "Configured", "type": "openai",
-                "base_url": "http://127.0.0.1:9/v1", "api_key": "test",
-                "tooltip_data": "Configured", "model_id": "upstream"
-            }))
-            .unwrap(),
-        )
-        .await
-        .unwrap();
+    let model = crate::model_catalog::test_support::create_model(
+        &store,
+        &serde_json::from_value(serde_json::json!({
+            "display_name": "Configured",
+            "base_url": "http://127.0.0.1:9/v1", "api_key": "test",
+            "tooltip_data": "Configured", "model_id": "upstream"
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
     // Simulate an older/corrupted persisted row; normal saves validate input.
     sqlx::query("UPDATE model_configs SET api_key = '' WHERE model_hash = ?")
         .bind(&model.model_hash)
@@ -187,6 +192,61 @@ async fn recorded_urls_drop_userinfo_and_redact_query_credentials() {
 }
 
 #[tokio::test]
+async fn full_url_trailing_slash_is_the_provider_request_target() {
+    async fn capture(
+        axum::extract::State(sender): axum::extract::State<
+            tokio::sync::mpsc::UnboundedSender<String>,
+        >,
+        request: axum::extract::Request,
+    ) -> axum::http::StatusCode {
+        let _ = sender.send(request.uri().path().to_owned());
+        axum::http::StatusCode::BAD_REQUEST
+    }
+
+    let (sender, mut paths) = tokio::sync::mpsc::unbounded_channel();
+    let app = axum::Router::new()
+        .route("/custom/responses/", axum::routing::any(capture))
+        .with_state(sender);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    let input: crate::model::ModelConfigInput = serde_json::from_value(serde_json::json!({
+        "display_name": "Full URL Model",
+        "base_url": format!("http://{address}/custom/responses/"),
+        "use_full_url": true,
+        "api_key": "test-key",
+        "tooltip_data": "",
+        "model_id": "full-url-model",
+        "openai_endpoint": crate::model::OPENAI_RESPONSES_ENDPOINT,
+        "effort_options": [],
+        "context_options": []
+    }))
+    .unwrap();
+    let model = crate::model_catalog::test_support::create_model(&store, &input)
+        .await
+        .unwrap();
+    assert_eq!(
+        model.request_url().unwrap(),
+        format!("http://{address}/custom/responses/")
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let router = router_with(&store, directory.path());
+    let mut stream = router.stream(invocation(&model.model_hash), CancellationToken::new());
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+        .await
+        .expect("provider request must finish against the test server");
+    let path = tokio::time::timeout(std::time::Duration::from_secs(5), paths.recv())
+        .await
+        .expect("provider request must reach the test server")
+        .unwrap();
+    assert_eq!(path, "/custom/responses/");
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
 async fn pending_provider_event_hits_the_idle_timeout() {
     let mut stream: ProviderStream = Box::pin(futures_util::stream::pending());
 
@@ -200,23 +260,22 @@ async fn pending_provider_event_hits_the_idle_timeout() {
 async fn call_write_failure_prevents_provider_dispatch() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let model = store
-        .create_model(
-            &serde_json::from_value(serde_json::json!({
-                "display_name": "Failure Model",
-                "type": "openai",
-                "base_url": "http://127.0.0.1:9/v1",
-                "api_key": "test-key",
-                "model_id": "failure-model",
-                "tooltip_data": "Failure Model",
-                "effort_options": [],
-                "context_options": [],
-                "openai_endpoint": crate::model::OPENAI_CHAT_ENDPOINT,
-            }))
-            .unwrap(),
-        )
-        .await
-        .unwrap();
+    let model = crate::model_catalog::test_support::create_model(
+        &store,
+        &serde_json::from_value(serde_json::json!({
+            "display_name": "Failure Model",
+            "base_url": "http://127.0.0.1:9/v1",
+            "api_key": "test-key",
+            "model_id": "failure-model",
+            "tooltip_data": "Failure Model",
+            "effort_options": [],
+            "context_options": [],
+            "openai_endpoint": crate::model::OPENAI_CHAT_ENDPOINT,
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
     sqlx::query("DROP TABLE llm_calls")
         .execute(store.pool())
         .await

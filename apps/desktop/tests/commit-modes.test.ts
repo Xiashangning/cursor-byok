@@ -81,7 +81,6 @@ function model(patch: Partial<Model> & Pick<Model, "model_hash">): Model {
     sort_order: patch.sort_order ?? 1,
     display_name: patch.display_name ?? patch.model_hash,
     group_name: patch.group_name ?? null,
-    type: patch.type ?? "openai",
     base_url: patch.base_url ?? "https://api.example.com/v1",
     use_full_url: patch.use_full_url ?? false,
     api_key: patch.api_key ?? "sk-test",
@@ -96,12 +95,8 @@ function model(patch: Partial<Model> & Pick<Model, "model_hash">): Model {
     openai_extra_params: patch.openai_extra_params ?? {},
     custom_headers_enabled: patch.custom_headers_enabled ?? false,
     custom_headers: patch.custom_headers ?? {},
-    anthropic_extra_params_enabled: patch.anthropic_extra_params_enabled ?? false,
-    anthropic_extra_params: patch.anthropic_extra_params ?? {},
     context_window_tokens: patch.context_window_tokens ?? null,
     max_completion_tokens: patch.max_completion_tokens ?? null,
-    anthropic_max_tokens: patch.anthropic_max_tokens ?? null,
-    thinking_budget_tokens: patch.thinking_budget_tokens ?? null,
     supports_images: patch.supports_images ?? false,
     fast_model_id: patch.fast_model_id ?? "",
     created_at_ms: patch.created_at_ms ?? 0,
@@ -110,17 +105,16 @@ function model(patch: Partial<Model> & Pick<Model, "model_hash">): Model {
 }
 
 const usable = model({ model_hash: "hash-usable", display_name: "Usable", model_id: "usable-1" });
-const anthropic = model({
-  model_hash: "hash-anthropic",
-  display_name: "Anthropic",
-  type: "anthropic",
-  base_url: "https://api.anthropic.com",
-  model_id: "claude-test",
+const secondary = model({
+  model_hash: "hash-secondary",
+  display_name: "Secondary",
+  base_url: "https://api.openai.com/v1",
+  model_id: "gpt-test",
 });
-const draft = model({ model_hash: "hash-draft", model_id: "" });
+const incomplete = model({ model_hash: "hash-incomplete", model_id: "" });
 const missingKey = model({ model_hash: "hash-no-key", api_key: "" });
 const missingUrl = model({ model_hash: "hash-no-url", base_url: "" });
-const builtins = [usable, anthropic, draft, missingKey, missingUrl];
+const builtins = [usable, secondary, incomplete, missingKey, missingUrl];
 
 function pluginModel(
   patch: Partial<PluginModelDescriptor> & Pick<PluginModelDescriptor, "id">,
@@ -353,7 +347,6 @@ function cardRequire(
     if (id === "../../shared/ui/message") return { useMessage: () => message };
     if (id === "../../shared/ui/icons") {
       return {
-        claudeIcon: "claude",
         flatColorOrganizationIcon: "org",
         openAiIcon: "openai",
       };
@@ -607,6 +600,10 @@ async function mountLive(
     store?: ReturnType<typeof snapshot>;
     disabledPluginModels?: Iterable<string>;
     onRefreshPlugins?: () => void | Promise<void>;
+    setCommitSettings?: (
+      payload: any,
+      current: CommitSettingsView,
+    ) => Promise<CommitSettingsView>;
   } = {},
 ) {
   const store = options.store ?? snapshot();
@@ -623,6 +620,10 @@ async function mountLive(
     },
     setCommitSettings: async (payload: any) => {
       payloads.push(plain(payload));
+      if (options.setCommitSettings) {
+        current = { ...(await options.setCommitSettings(plain(payload), { ...current })) };
+        return { ...current };
+      }
       current = { ...current, ...payload };
       return { ...current };
     },
@@ -727,6 +728,59 @@ test("the settings endpoint accepts custom and rejects the retired destinations"
   assert.equal(rejected.calls.length, 1);
 });
 
+test("model save endpoints match the batch, duplicate, and defaults contract with structured errors", async () => {
+  const target = {
+    sort_order: 1,
+    display_name: "Model",
+    group_name: null,
+    base_url: " ",
+    use_full_url: false,
+    api_key: { op: "preserve" },
+    tooltip_data: "",
+    model_id: "model",
+    fast_model_id: "",
+    default_context: null,
+    default_effort: null,
+    effort_options: ["low"],
+    context_options: ["200k"],
+    openai_endpoint: "/v1/responses",
+    openai_extra_params_enabled: false,
+    openai_extra_params: {},
+    custom_headers_enabled: false,
+    custom_headers: { Authorization: { op: "preserve" }, "X-Tenant": "tenant-a" },
+    context_window_tokens: null,
+    max_completion_tokens: null,
+    supports_images: false,
+  };
+  const loaded = await loadApi([
+    { body: { sort_order: 0 } },
+    { status: 201, body: [] },
+    { body: [] },
+    { status: 201, body: { model_hash: "new-hash" } },
+    { status: 409, body: { code: "conflict", message: "model ID conflict" } },
+  ]);
+  await loaded.api.modelDefaults();
+  await loaded.api.createModels([target]);
+  await loaded.api.updateModelsBatch([{ current_hash: "old-hash", input: target }]);
+  await loaded.api.duplicateModel("source-hash", target);
+  assert.deepEqual(loaded.calls, [
+    { url: `${API_ROOT}/models/defaults`, method: "GET", body: undefined },
+    { url: `${API_ROOT}/models`, method: "POST", body: { models: [target] } },
+    { url: `${API_ROOT}/models/batch`, method: "PUT", body: { models: [{ current_hash: "old-hash", input: target }] } },
+    { url: `${API_ROOT}/models/source-hash/duplicate`, method: "POST", body: target },
+  ]);
+  let failure: any;
+  try {
+    await loaded.api.updateModelsBatch([{ current_hash: "stale", input: target }]);
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof Error);
+  assert.equal((failure as any).status, 409);
+  assert.equal((failure as any).code, "conflict");
+  assert.equal(failure.message, "model ID conflict");
+});
+
 test("a stale custom selection still loads instead of failing the locale write", async () => {
   const store = snapshot();
   let current: CommitSettingsView = {
@@ -767,12 +821,12 @@ test("custom destinations are configured built-ins plus enabled plugin models", 
   const options = module.customCommitModelOptions(builtins, plugins, "zh-CN");
   assert.deepEqual(
     plain(options.map((option: any) => option.value)),
-    ["hash-usable", "hash-anthropic", "qoder/model-live"],
-    "drafts, incomplete built-ins, disabled plugin models and unconfigured providers are excluded",
+    ["hash-usable", "hash-secondary", "qoder/model-live"],
+    "incomplete built-ins, disabled plugin models and unconfigured providers are excluded",
   );
   assert.deepEqual(
     plain(options.map((option: any) => option.group)),
-    ["https://api.example.com/v1", "https://api.anthropic.com", "Qoder 账号"],
+    ["https://api.example.com/v1", "https://api.openai.com/v1", "Qoder 账号"],
     "plugin rows are grouped by the provider display name",
   );
   assert.equal(options[0].label, "Usable（usable-1）");
@@ -786,7 +840,7 @@ test("custom destinations are configured built-ins plus enabled plugin models", 
   );
   assert.deepEqual(
     plain(liveDisabled.map((option: any) => option.value)),
-    ["hash-usable", "hash-anthropic"],
+    ["hash-usable", "hash-secondary"],
     "disabling a plugin model removes it without refetching the plugin list",
   );
 });
@@ -918,6 +972,68 @@ test("live prompt save keeps the custom destination", async () => {
   assert.equal(live.current().mode, "custom");
 });
 
+test("the card adopts server-returned settings and reports validation errors without substitution", async () => {
+  let reject = false;
+  const live = await mountLive(
+    {
+      mode: "custom",
+      model_id: "qoder/model-live",
+      parameters: { fast: true },
+      prompt: "Keep prompt",
+      prompt_locale: "zh-CN",
+      default_prompt: "DEFAULT",
+    },
+    {
+      setCommitSettings: async (payload, current) => {
+        if (reject) {
+          throw Object.assign(
+            new Error("commit model 'qoder/model-secondary' is not configured or is disabled"),
+            { status: 400, code: "invalid_argument" },
+          );
+        }
+        return {
+          ...current,
+          ...payload,
+          parameters: { context: "1m", reasoning: "high", fast: false },
+        };
+      },
+    },
+  );
+  live.h.node("button", (node) => node.props.children === "编辑").props.onClick();
+  live.h.render();
+  const select = find(live.h.tree(), "ModelSelect")[0];
+  select.props.onChange(secondary.model_hash);
+  live.h.render();
+  live.h.node("Button", (node) => node.props.variant === "primary").props.onClick();
+  await live.h.flush();
+  assert.deepEqual(live.payloads[0].parameters, {});
+  assert.deepEqual(live.current().parameters, {
+    context: "1m",
+    reasoning: "high",
+    fast: false,
+  });
+
+  live.h.node("button", (node) => node.props.children === "提示词设置").props.onClick();
+  live.h.render();
+  live.h.node("textarea").props.onChange({ target: { value: "After adoption" } });
+  live.h.render();
+  reject = true;
+  live.h.node("Modal").props.onSubmit();
+  await live.h.flush();
+  assert.deepEqual(live.payloads[1].parameters, {
+    context: "1m",
+    reasoning: "high",
+    fast: false,
+  });
+  assert.equal(
+    live.messages.at(-1),
+    "commit model 'qoder/model-secondary' is not configured or is disabled",
+  );
+  assert.equal(live.current().model_id, secondary.model_hash);
+  assert.equal(live.current().mode, "custom");
+  assert.equal(live.h.node("Modal").props.open, true, "a rejected prompt save stays open");
+});
+
 test("live model switch clears stale parameters and accepts plugin ids", async () => {
   const live = await mountLive({
     mode: "custom",
@@ -964,14 +1080,14 @@ test("a stale custom selection is recoverable through the editor", async () => {
   const save = live.h.node("Button", (node) => node.props.variant === "primary");
   assert.equal(save.props.disabled, true, "the unavailable id cannot be persisted again");
 
-  find(live.h.tree(), "ModelSelect")[0].props.onChange(anthropic.model_hash);
+  find(live.h.tree(), "ModelSelect")[0].props.onChange(secondary.model_hash);
   live.h.render();
   live.h.node("Button", (node) => node.props.variant === "primary").props.onClick();
   await live.h.flush();
 
   assert.deepEqual(live.payloads[0], {
     mode: "custom",
-    model_id: anthropic.model_hash,
+    model_id: secondary.model_hash,
     parameters: {},
     prompt: "Keep prompt",
     prompt_locale: "zh-CN",
@@ -1065,7 +1181,7 @@ test("the card renders candidates straight from the store snapshot", async () =>
   assert.deepEqual(
     plain(find(configured.tree(), "ModelSelect")[0].props.options
       .map((option: any) => option.value)),
-    ["hash-usable", "hash-anthropic", "qoder/model-live", "qoder/model-second"],
+    ["hash-usable", "hash-secondary", "qoder/model-live", "qoder/model-second"],
     "a configured provider contributes both enabled plugin models",
   );
 
@@ -1079,7 +1195,7 @@ test("the card renders candidates straight from the store snapshot", async () =>
   assert.deepEqual(
     plain(find(unconfigured.tree(), "ModelSelect")[0].props.options
       .map((option: any) => option.value)),
-    ["hash-usable", "hash-anthropic"],
+    ["hash-usable", "hash-secondary"],
     "a provider with no usable account contributes no candidates",
   );
 });
@@ -1982,7 +2098,7 @@ test("an account toggled on the plugin page updates the hidden Commit card", asy
     h.render();
     const values = plain(find(h.tree(), "ModelSelect")[0].props.options
       .map((option: any) => option.value));
-    assert.deepEqual(values, ["hash-usable", "hash-anthropic"],
+    assert.deepEqual(values, ["hash-usable", "hash-secondary"],
       "the hidden page's stale plugin candidates are gone after reveal");
     assert.equal(
       h.node("Button", (node) => node.props.variant === "primary").props.disabled,
@@ -2062,7 +2178,7 @@ test("an account toggle while the settings page is visible keeps the draft", asy
   try {
     h.node("button", (node) => node.props.children === "编辑").props.onClick();
     h.render();
-    find(h.tree(), "ModelSelect")[0].props.onChange("hash-anthropic");
+    find(h.tree(), "ModelSelect")[0].props.onChange("hash-secondary");
     h.render();
 
     stack.setAccountAvailable(false);
@@ -2073,7 +2189,7 @@ test("an account toggle while the settings page is visible keeps the draft", asy
     await h.flush();
 
     const select = find(h.tree(), "ModelSelect")[0];
-    assert.equal(select.props.value, "hash-anthropic", "the unsaved draft is not reset");
+    assert.equal(select.props.value, "hash-secondary", "the unsaved draft is not reset");
     assert.equal(
       h.node("Button", (node) => node.props.variant === "primary").props.disabled,
       false,
@@ -3296,7 +3412,7 @@ test("a stale refresh failure cannot overwrite the newer result", async () => {
     }
     assert.equal(modelsCalls(), before + 1, "the older refresh is waiting on its models read");
 
-    stack.setServerModels([anthropic, usable]);
+    stack.setServerModels([secondary, usable]);
     await stack.store.appStore.refresh();
     assert.equal(stack.store.appStore.getSnapshot().error, null,
       "the newer refresh succeeds");
@@ -3309,7 +3425,7 @@ test("a stale refresh failure cannot overwrite the newer result", async () => {
     // success must remain the published snapshot.
     assert.deepEqual(
       stack.store.appStore.getSnapshot().models.map((entry: Model) => entry.model_hash),
-      ["hash-anthropic", "hash-usable"],
+      ["hash-secondary", "hash-usable"],
       "the stale failure must not discard the newer model list",
     );
   } finally {
@@ -3417,7 +3533,7 @@ test("a late older refresh cannot restore its model or runtime snapshot", async 
     const releaseOlder = stack.holdNextModelsRead();
     const older = stack.store.appStore.refresh();
 
-    stack.setServerModels([anthropic, usable]);
+    stack.setServerModels([secondary, usable]);
     stack.setPluginRuntimeState("initializing");
     const releaseNewer = stack.holdNextModelsRead();
     const newer = stack.store.appStore.refresh();
@@ -3426,7 +3542,7 @@ test("a late older refresh cannot restore its model or runtime snapshot", async 
     await newer;
     assert.deepEqual(
       stack.store.appStore.getSnapshot().models.map((entry: Model) => entry.model_hash),
-      ["hash-anthropic", "hash-usable"],
+      ["hash-secondary", "hash-usable"],
       "the newest refresh publishes its own model list",
     );
     assert.equal(stack.store.appStore.getSnapshot().pluginRuntime.state, "initializing");
@@ -3436,7 +3552,7 @@ test("a late older refresh cannot restore its model or runtime snapshot", async 
     await older;
     assert.deepEqual(
       stack.store.appStore.getSnapshot().models.map((entry: Model) => entry.model_hash),
-      ["hash-anthropic", "hash-usable"],
+      ["hash-secondary", "hash-usable"],
       "the late older snapshot must not restore the model list it read first",
     );
     assert.equal(stack.store.appStore.getSnapshot().pluginRuntime.state, "initializing",
@@ -3456,7 +3572,7 @@ test("an older refresh settling first cannot clear the newest request's busy", a
     const releaseOlder = stack.holdNextModelsRead();
     const older = stack.store.appStore.refresh();
 
-    stack.setServerModels([anthropic, usable]);
+    stack.setServerModels([secondary, usable]);
     const releaseNewer = stack.holdNextModelsRead();
     const newer = stack.store.appStore.refresh();
     assert.equal(stack.store.appStore.getSnapshot().busy, true);
@@ -3477,7 +3593,7 @@ test("an older refresh settling first cannot clear the newest request's busy", a
       "the newest refresh clears busy once it settles");
     assert.deepEqual(
       stack.store.appStore.getSnapshot().models.map((entry: Model) => entry.model_hash),
-      ["hash-anthropic", "hash-usable"],
+      ["hash-secondary", "hash-usable"],
     );
   } finally {
     h.unmount();
@@ -3493,7 +3609,7 @@ test("busy follows the newest refresh until its catalog read settles", async () 
     const releaseOlder = stack.holdNextModelsRead();
     const older = stack.store.appStore.refresh();
 
-    stack.setServerModels([anthropic, usable]);
+    stack.setServerModels([secondary, usable]);
     stack.setPluginRuntimeState("initializing");
     const catalogs = stack.catalogGets();
     const heldCatalog = stack.holdNextCatalogRead();
@@ -3505,7 +3621,7 @@ test("busy follows the newest refresh until its catalog read settles", async () 
     for (let i = 0; i < 50 && modelHashes().length !== 2; i++) {
       await new Promise((resolve) => setTimeout(resolve, 1));
     }
-    assert.deepEqual(modelHashes(), ["hash-anthropic", "hash-usable"],
+    assert.deepEqual(modelHashes(), ["hash-secondary", "hash-usable"],
       "the newest fields land while its catalog read is still pending");
     assert.equal(stack.store.appStore.getSnapshot().busy, true,
       "busy stays set until the newest catalog read settles");
@@ -3514,14 +3630,14 @@ test("busy follows the newest refresh until its catalog read settles", async () 
     await older;
     assert.equal(stack.store.appStore.getSnapshot().busy, true,
       "the older settle must not hide the newest pending catalog read");
-    assert.deepEqual(modelHashes(), ["hash-anthropic", "hash-usable"],
+    assert.deepEqual(modelHashes(), ["hash-secondary", "hash-usable"],
       "the older snapshot must not replace the newest fields");
     assert.equal(stack.store.appStore.getSnapshot().pluginRuntime.state, "initializing");
 
     heldCatalog.release();
     await newer;
     assert.equal(stack.store.appStore.getSnapshot().busy, false);
-    assert.deepEqual(modelHashes(), ["hash-anthropic", "hash-usable"]);
+    assert.deepEqual(modelHashes(), ["hash-secondary", "hash-usable"]);
   } finally {
     h.unmount();
     stack.close();
@@ -3534,12 +3650,12 @@ test("a late older refresh success cannot clear the newer failure", async () => 
   const { stack, h } = await mountRealPages();
   try {
     // Publish the newest values the older request must not restore over.
-    stack.setServerModels([anthropic, usable]);
+    stack.setServerModels([secondary, usable]);
     stack.setPluginRuntimeState("initializing");
     await stack.store.appStore.refresh();
     const modelHashes = () =>
       stack.store.appStore.getSnapshot().models.map((entry: Model) => entry.model_hash);
-    assert.deepEqual(modelHashes(), ["hash-anthropic", "hash-usable"],
+    assert.deepEqual(modelHashes(), ["hash-secondary", "hash-usable"],
       "the baseline refresh publishes the newer values");
 
     // The older refresh reads the older fixtures. Its models and catalog reads
@@ -3571,7 +3687,7 @@ test("a late older refresh success cannot clear the newer failure", async () => 
     await new Promise((resolve) => setTimeout(resolve, 1));
     assert.equal(stack.store.appStore.getSnapshot().error, "models unavailable",
       "the late older success must not clear the newer failure");
-    assert.deepEqual(modelHashes(), ["hash-anthropic", "hash-usable"],
+    assert.deepEqual(modelHashes(), ["hash-secondary", "hash-usable"],
       "nor publish the older model snapshot it read first");
     assert.equal(stack.store.appStore.getSnapshot().pluginRuntime.state, "initializing",
       "nor the older runtime state");
@@ -3582,7 +3698,7 @@ test("a late older refresh success cannot clear the newer failure", async () => 
     await older;
     assert.equal(stack.store.appStore.getSnapshot().error, "models unavailable",
       "the fully settled older success still cannot clear the newer failure");
-    assert.deepEqual(modelHashes(), ["hash-anthropic", "hash-usable"]);
+    assert.deepEqual(modelHashes(), ["hash-secondary", "hash-usable"]);
     assert.equal(stack.store.appStore.getSnapshot().pluginRuntime.state, "initializing");
     assert.equal(stack.store.appStore.getSnapshot().busy, false);
   } finally {

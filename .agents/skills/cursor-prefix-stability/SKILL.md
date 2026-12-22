@@ -21,7 +21,7 @@ server/
 └── src/provider/                    Provider-specific serialization only
 ```
 
-Do not solve prefix instability independently in each provider adapter. Produce one stable canonical history before dispatching to OpenAI Responses, OpenAI Chat, Anthropic, or another provider.
+Do not solve prefix instability independently in each provider adapter. Produce one stable canonical history before dispatching to OpenAI Responses, OpenAI Chat, or another provider.
 
 ## Required invariants
 

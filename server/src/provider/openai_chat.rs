@@ -86,7 +86,7 @@ impl Provider for OpenAiChatProvider {
             }
             apply_model(&mut body, &request.model, config.max_output_tokens)?;
             merge_extra_params(&mut body, &request.model.extra_params)?;
-            super::apply_request_overrides(&mut body, &request.model, super::FastTierField::ServiceTier);
+            super::apply_request_overrides(&mut body, &request.model);
             validate_effort_body(&body)?;
             let limit = super::output_token_limit(request.model.max_output_tokens, config.max_output_tokens);
             super::validate_output_tokens(&body, "max_completion_tokens", limit)?;

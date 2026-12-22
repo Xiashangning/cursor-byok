@@ -289,6 +289,19 @@
   user-select: text;
 }
 
+.defaultHeaders {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  color: var(--vscode-input-foreground);
+  font-family: var(--oa-code-font);
+  font-size: type.$font-size-xs;
+  white-space: pre-wrap;
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 5px;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

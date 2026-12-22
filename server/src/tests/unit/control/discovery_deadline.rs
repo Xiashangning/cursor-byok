@@ -23,7 +23,7 @@ fn client() -> reqwest::Client {
 }
 
 #[tokio::test]
-async fn overall_deadline_bounds_pagination_that_keeps_advancing() {
+async fn overall_deadline_bounds_a_slow_catalog_request() {
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let (url, task) = endpoint_at(
@@ -31,14 +31,11 @@ async fn overall_deadline_bounds_pagination_that_keeps_advancing() {
         Router::new().route(
             "/v1/models",
             get(move || {
-                let index = observed.fetch_add(1, Ordering::SeqCst);
+                let observed = observed.clone();
                 async move {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    Json(serde_json::json!({
-                        "data": [],
-                        "has_more": true,
-                        "last_id": format!("cursor-{index}"),
-                    }))
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    Json(serde_json::json!({ "data": [] }))
                 }
             }),
         ),
@@ -47,11 +44,10 @@ async fn overall_deadline_bounds_pagination_that_keeps_advancing() {
     let started = std::time::Instant::now();
     let error = discover_models_with_deadline(
         &client(),
-        ProviderType::Anthropic,
         url.trim_end_matches("/models"),
         "",
         &serde_json::json!({}),
-        Duration::from_secs(1),
+        Duration::from_millis(150),
     )
     .await
     .unwrap_err();
@@ -59,33 +55,11 @@ async fn overall_deadline_bounds_pagination_that_keeps_advancing() {
     let elapsed = started.elapsed();
     task.abort();
     let _ = task.await;
-    // The handler sleeps 50 ms per page, so a 1 s budget is structural on the
-    // low side (the run cannot end earlier) and 1.5 s leaves scheduler
-    // headroom. Pinning only the upper bound would accept a regression to a
-    // much shorter hard-coded deadline.
     assert!(
-        (Duration::from_millis(900)..Duration::from_millis(1500)).contains(&elapsed),
-        "the 1s budget must not end pagination after {elapsed:?}"
+        elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(1),
+        "the 150ms budget must bound the slow request, elapsed {elapsed:?}"
     );
-    assert!(
-        calls.load(Ordering::SeqCst) >= 2,
-        "the deadline must cover real pagination, not a single request"
-    );
-}
-
-#[tokio::test]
-async fn has_more_without_a_usable_cursor_fails_instead_of_repeating() {
-    let (url, task) = endpoint(Router::new().route(
-        "/models",
-        get(|| async { Json(serde_json::json!({"data": [], "has_more": true})) }),
-    ))
-    .await;
-    let result =
-        anthropic_models_at(&client(), url.parse().unwrap(), "", &serde_json::json!({})).await;
-    task.abort();
-    let _ = task.await;
-    let error = result.unwrap_err();
-    assert!(error.to_string().contains("cursor"), "{error}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

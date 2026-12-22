@@ -189,16 +189,20 @@ fn default_parts_fall_back_to_the_first_axis_option() {
 }
 
 #[test]
-fn drafts_are_not_published_or_executable() {
-    let mut draft = builtin("55556666", "Draft", "");
-    draft.base_url = "https://example.com/v1".into();
-    draft.api_key = "secret".into();
-    let directory = ModelDirectory::new(&[draft], &[]).unwrap();
+fn incomplete_builtin_rows_fail_closed_without_draft_semantics() {
+    let mut incomplete = builtin("55556666", "Incomplete", "");
+    incomplete.base_url = "https://example.com/v1".into();
+    incomplete.api_key = "secret".into();
+    let directory = ModelDirectory::new(&[incomplete], &[]).unwrap();
 
     assert_eq!(
         directory.get("55556666").unwrap().availability(),
-        &ModelAvailability::Draft
+        &ModelAvailability::MissingModelId
     );
-    assert_eq!(directory.published().count(), 0);
-    assert!(directory.require_available("55556666").is_err());
+    let error = directory.require_available("55556666").unwrap_err();
+    assert!(
+        error.to_string().contains("must define a model ID"),
+        "{error}"
+    );
+    assert!(!error.to_string().contains("draft"));
 }

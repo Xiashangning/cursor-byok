@@ -322,7 +322,14 @@ fn inspect_assets_rejects_version_target_hash_and_closure_drift() {
         (
             "target",
             Box::new(|fixture: &Fixture| {
-                fixture.rewrite_manifest(|value| value["target"] = json!("linux-x64"))
+                let local = local_target().unwrap();
+                let drifted = if local == "linux-x64" {
+                    "linux-arm64"
+                } else {
+                    "linux-x64"
+                };
+                assert_ne!(drifted, local);
+                fixture.rewrite_manifest(|value| value["target"] = json!(drifted))
             }),
         ),
         (

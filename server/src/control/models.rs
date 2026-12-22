@@ -1,61 +1,73 @@
 //! Model configuration endpoints: CRUD, ordering, discovery, and connectivity tests.
 use axum::{
-    extract::{Path, State},
+    extract::{rejection::JsonRejection, Path, State},
     http::StatusCode,
     Json,
 };
 use serde::Deserialize;
 
 use crate::{
-    model::{ModelConfig, ModelConfigInput},
+    model::{ModelBatchUpdateItem, ModelConfig, ModelTargetInput},
     Result,
 };
 
 use super::{ControlService, DiscoveredModels, ModelConnectivityResult, ModelDiscoveryInput};
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SaveModels {
-    pub models: Vec<ModelConfigInput>,
+    pub models: Vec<ModelTargetInput>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateModels {
+    pub models: Vec<ModelBatchUpdateItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelOrder {
     pub model_hashes: Vec<String>,
-}
-
-/// 分组设置整批请求:每条只携带用户编辑的字段,服务端读取现有配置合并。
-#[derive(Deserialize)]
-pub struct GroupModelsRequest {
-    pub edits: Vec<crate::model::ModelGroupEdit>,
-}
-
-#[derive(Deserialize)]
-pub struct DuplicateModel {
-    pub display_name: String,
-    #[serde(default)]
-    pub sort_order: i64,
 }
 
 pub async fn list(State(service): State<ControlService>) -> Result<Json<Vec<ModelConfig>>> {
     Ok(Json(redact(service.models().await?)))
 }
 
+pub async fn defaults() -> Json<crate::model_catalog::ModelEditorDefaults> {
+    Json(crate::model_catalog::editor_defaults())
+}
+
 pub async fn create(
     State(service): State<ControlService>,
-    Json(input): Json<SaveModels>,
+    payload: std::result::Result<Json<SaveModels>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Vec<ModelConfig>>)> {
-    Ok((
-        StatusCode::CREATED,
-        Json(redact(service.create_models(&input.models).await?)),
-    ))
+    let input = json_body(payload)?;
+    let saved = service.catalog().create_models(&input.models).await?;
+    Ok((StatusCode::CREATED, Json(redact(saved))))
+}
+
+pub async fn update_batch(
+    State(service): State<ControlService>,
+    payload: std::result::Result<Json<UpdateModels>, JsonRejection>,
+) -> Result<Json<Vec<ModelConfig>>> {
+    let input = json_body(payload)?;
+    Ok(Json(redact(
+        service.catalog().update_models(&input.models).await?,
+    )))
 }
 
 pub async fn reorder(
     State(service): State<ControlService>,
-    Json(input): Json<ModelOrder>,
+    payload: std::result::Result<Json<ModelOrder>, JsonRejection>,
 ) -> Result<Json<Vec<ModelConfig>>> {
+    let input = json_body(payload)?;
     Ok(Json(redact(
-        service.reorder_models(&input.model_hashes).await?,
+        service
+            .catalog()
+            .reorder_models(&input.model_hashes)
+            .await?,
     )))
 }
 
@@ -63,44 +75,24 @@ pub async fn remove(
     State(service): State<ControlService>,
     Path(model_hash): Path<String>,
 ) -> Result<StatusCode> {
-    service.delete_model(&model_hash).await?;
+    service.catalog().delete_model(&model_hash).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// 复制模型:密钥与自定义头从存储中的现有配置克隆,不经过脱敏往返。
+/// Atomic duplicate save: the source model is read and the target inserted in
+/// one gated SQLite transaction. Preserve operations resolve from the source.
 pub async fn duplicate(
     State(service): State<ControlService>,
     Path(model_hash): Path<String>,
-    Json(input): Json<DuplicateModel>,
+    payload: std::result::Result<Json<ModelTargetInput>, JsonRejection>,
 ) -> Result<(StatusCode, Json<ModelConfig>)> {
+    let input = json_body(payload)?;
     let model = service
-        .duplicate_model(&model_hash, input.display_name, input.sort_order)
+        .catalog()
+        .duplicate_model(&model_hash, &input)
         .await?
         .redact_secrets();
     Ok((StatusCode::CREATED, Json(model)))
-}
-
-pub async fn update(
-    State(service): State<ControlService>,
-    Path(model_hash): Path<String>,
-    Json(input): Json<ModelConfigInput>,
-) -> Result<Json<ModelConfig>> {
-    Ok(Json(
-        service
-            .update_model(&model_hash, &input)
-            .await?
-            .redact_secrets(),
-    ))
-}
-
-/// 分组设置整批保存:一次请求合并并原子应用全部条目,失败整体回滚。
-pub async fn update_group(
-    State(service): State<ControlService>,
-    Json(input): Json<GroupModelsRequest>,
-) -> Result<Json<Vec<ModelConfig>>> {
-    Ok(Json(redact(
-        service.update_model_group(&input.edits).await?,
-    )))
 }
 
 pub async fn test(
@@ -120,9 +112,21 @@ pub async fn cancel(
 
 pub async fn discover(
     State(service): State<ControlService>,
-    Json(input): Json<ModelDiscoveryInput>,
+    payload: std::result::Result<Json<ModelDiscoveryInput>, JsonRejection>,
 ) -> Result<Json<DiscoveredModels>> {
+    let input = json_body(payload)?;
     Ok(Json(service.discover_models(&input).await?))
+}
+
+pub(super) fn json_body<T>(payload: std::result::Result<Json<T>, JsonRejection>) -> Result<T> {
+    payload.map(|Json(value)| value).map_err(|rejection| {
+        let message = match &rejection {
+            JsonRejection::JsonDataError(_) => "invalid request payload",
+            JsonRejection::MissingJsonContentType(_) => "missing JSON content type",
+            _ => "invalid JSON request body",
+        };
+        crate::Error::ModelValidation(message.into())
+    })
 }
 
 fn redact(models: Vec<ModelConfig>) -> Vec<ModelConfig> {

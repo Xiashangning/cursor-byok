@@ -9,7 +9,7 @@ import { build } from "vite";
 import { formatInteger } from "../src/shared/utils/numberFormat.ts";
 
 // A metric badge uses the plugin's localized label: `metric.id` is opaque, so
-// "claude"/"gemini" must not pick a label family or color.
+// "acme"/"gemini" must not pick a label family or color.
 
 type Node = { type: any; props: Record<string, any> };
 const accountWrites: Array<[string, boolean]> = [];
@@ -250,7 +250,7 @@ function nodes(tree: any): Node[] {
 
 const metrics = [
   {
-    id: "claude-weekly",
+    id: "acme-weekly",
     label: { "zh-CN": "周额度", "en-US": "Weekly quota" },
     unit: "percent",
     value: 42,
@@ -263,7 +263,7 @@ const metrics = [
     value: 7,
   },
   {
-    id: "claude-reset-credits",
+    id: "acme-reset-credits",
     label: { "zh-CN": "重置卡", "en-US": "Reset credits" },
     unit: "count",
     value: 3,

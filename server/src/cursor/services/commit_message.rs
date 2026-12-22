@@ -127,13 +127,9 @@ async fn ensure_configured_model(
     registry: &TransportRegistry,
     model_id: &str,
 ) -> Result<crate::model::ModelSelection> {
-    let models = registry.store().models().await?;
-    let plugin_models = match registry.plugins() {
-        Some(plugins) => plugins.configured_models().await?,
-        None => Vec::new(),
-    };
-    let directory = crate::model::ModelDirectory::new(&models, &plugin_models)?;
-    crate::store::resolve_commit_model(&directory, model_id)
+    let directory =
+        crate::model_catalog::configured_directory(registry.store(), registry.plugins()).await?;
+    crate::model::resolve_commit_model(&directory, model_id)
 }
 
 fn build_invocation(

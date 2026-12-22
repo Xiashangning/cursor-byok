@@ -162,6 +162,39 @@ impl ModelSelection {
     }
 }
 
+/// Resolves the `custom` Commit destination against one model directory.
+///
+/// The directory already encodes "configured and enabled". Both production
+/// entry points (saving settings and generating messages) use this, so a
+/// persisted selection cannot become a destination the other side would refuse.
+pub fn resolve_commit_model(
+    directory: &ModelDirectory,
+    key: &str,
+) -> crate::Result<ModelSelection> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(crate::Error::Config(
+            "custom commit mode requires an explicitly selected model".into(),
+        ));
+    }
+    let (id, parts) = match directory.resolve(key) {
+        super::Resolution::Matched { id, parts } => (id, parts),
+        super::Resolution::Ambiguous { candidates } => {
+            return Err(crate::Error::Config(format!(
+                "commit model '{key}' is ambiguous; use one of the model IDs: {}",
+                candidates.join(", ")
+            )))
+        }
+        super::Resolution::NotFound => {
+            return Err(crate::Error::Config(format!(
+                "commit model '{key}' is not configured or is disabled"
+            )))
+        }
+    };
+    directory.require_available(&id)?;
+    Ok(ModelSelection::matched(directory, id, parts))
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/model/selection.rs"]
 mod tests;

@@ -21,13 +21,7 @@ impl CallRecorder {
     pub(crate) fn is_recordable_header(name: &str) -> bool {
         matches!(
             name.to_ascii_lowercase().as_str(),
-            "accept"
-                | "content-type"
-                | "user-agent"
-                | "anthropic-version"
-                | "anthropic-beta"
-                | "openai-beta"
-                | "x-client-request-id"
+            "accept" | "content-type" | "user-agent" | "openai-beta" | "x-client-request-id"
         )
     }
 

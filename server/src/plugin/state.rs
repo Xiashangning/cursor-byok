@@ -385,6 +385,13 @@ impl PluginStateStore {
         Ok(serde_json::from_value(value)?)
     }
 
+    /// True when any persisted plugin model catalog file exists under the
+    /// plugin data root. Unreadable state returns an error so callers fail
+    /// closed.
+    pub async fn has_persisted_models(&self) -> Result<bool> {
+        self.data.has_file_with_prefix("models-").await
+    }
+
     pub async fn replace_models(
         &self,
         plugin_id: &str,

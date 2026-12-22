@@ -7,6 +7,9 @@ import { runInNewContext } from "node:vm";
 import { build } from "vite";
 import type { CommitSettingsView, Model } from "../src/shared/api.ts";
 
+(globalThis as any).t = (text: string, values: Record<string, string> = {}) =>
+  text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+
 // Execute the production modules, not copied handlers or source-text matches.
 // Only API, React hook scheduling and presentation children are mocked. These
 // are component-action/effect tests, not DOM, browser focus or layout tests.
@@ -36,16 +39,18 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
   const locales = Object.fromEntries(["zh-CN", "en-US"].map((locale) => [locale,
     JSON.parse(readFileSync(new URL(`../src/i18n/locales/${locale}.json`, import.meta.url), "utf8")),
   ]));
-  const translate = (source: string) => {
+  const translate = (source: string, params?: Record<string, unknown>) => {
     const locale = mocks.locale ?? "zh-CN";
     const id = createHash("sha256").update(source).digest("hex").slice(0, 16);
     const value = locales[locale][id];
     assert.ok(value, `missing ${locale} translation: ${source}`);
-    return value;
+    return params
+      ? value.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match: string, name: string) => String(params[name] ?? match))
+      : value;
   };
   runInNewContext(await compiled.get(entry)!, {
     module, exports: module.exports, t: translate,
-    window: new EventTarget(), console, Error,
+    window: new EventTarget(), console, Error, crypto: globalThis.crypto, AbortController,
     require: (id: string) => {
       if (id in mocks) return mocks[id];
       if (id === "react") return hooks;
@@ -62,10 +67,9 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
           CursorCaGate: "CursorCaGate", CursorCaProvider: "CursorCaProvider",
           CursorModelGate: "CursorModelGate", CursorModelProvider: "CursorModelProvider",
         },
-        "./CursorModelEditor": { CursorModelEditor: "CursorModelEditor", emptyCursorModelDraft: () => ({}) },
+        "./CursorModelEditor": { CursorModelEditor: "CursorModelEditor" },
         "./PluginModelEditor": { PluginModelEditor: "PluginModelEditor" },
         "./CursorModelTestResult": { CursorModelTestResult: "CursorModelTestResult" },
-        "./modelDraft": { draftFromModel: () => ({}), draftInput: () => ({}), parseHeaders: () => ({}) },
         "../../shell/layout/PageContent": { PageContent: "PageContent" },
         "../../shell/PageActions": { PageActions: "PageActions" },
         "../../shared/ui/Button": { Button: "Button" },
@@ -79,7 +83,7 @@ async function load(path: string, mocks: Record<string, any>, hooks: Record<stri
         "../../shared/ui/TitledCard": { TitledCard: "TitledCard" },
         "../../shared/ui/TooltipTrigger": { TooltipTrigger: "TooltipTrigger" },
         "../../shared/ui/icons": {
-          addIcon: "addIcon", claudeIcon: "claude", flatColorOrganizationIcon: "org", openAiIcon: "openai", gearIcon: "gearIcon",
+          addIcon: "addIcon", flatColorOrganizationIcon: "org", openAiIcon: "openai", gearIcon: "gearIcon",
         },
       };
       if (id in leaves) return leaves[id];
@@ -212,7 +216,6 @@ function model(patch: Partial<Model> & Pick<Model, "model_hash">): Model {
     sort_order: patch.sort_order ?? 1,
     display_name: patch.display_name ?? patch.model_hash,
     group_name: patch.group_name ?? null,
-    type: patch.type ?? "openai",
     base_url: patch.base_url ?? "https://api.example.com/v1",
     use_full_url: patch.use_full_url ?? false,
     api_key: patch.api_key ?? "sk-test",
@@ -227,12 +230,8 @@ function model(patch: Partial<Model> & Pick<Model, "model_hash">): Model {
     openai_extra_params: patch.openai_extra_params ?? {},
     custom_headers_enabled: patch.custom_headers_enabled ?? false,
     custom_headers: patch.custom_headers ?? {},
-    anthropic_extra_params_enabled: patch.anthropic_extra_params_enabled ?? false,
-    anthropic_extra_params: patch.anthropic_extra_params ?? {},
     context_window_tokens: patch.context_window_tokens ?? null,
     max_completion_tokens: patch.max_completion_tokens ?? null,
-    anthropic_max_tokens: patch.anthropic_max_tokens ?? null,
-    thinking_budget_tokens: patch.thinking_budget_tokens ?? null,
     supports_images: patch.supports_images ?? false,
     fast_model_id: patch.fast_model_id ?? "",
     created_at_ms: patch.created_at_ms ?? 0,
@@ -240,15 +239,84 @@ function model(patch: Partial<Model> & Pick<Model, "model_hash">): Model {
   };
 }
 
-async function fixture(locale: "zh-CN" | "en-US" = "zh-CN") {
+const serverDefaults = () => ({
+  sort_order: 0,
+  group_name: null,
+  base_url: "",
+  use_full_url: false,
+  tooltip_data: "",
+  model_id: "",
+  fast_model_id: "",
+  default_context: null,
+  default_effort: null,
+  effort_options: ["low", "medium", "high", "xhigh", "max"],
+  context_options: ["200k", "356k", "800k", "1m"],
+  openai_endpoint: "/v1/responses",
+  openai_extra_params_enabled: false,
+  openai_extra_params: {},
+  custom_headers_enabled: false,
+  custom_headers: {
+    "User-Agent": "codex_cli_rs/0.172.0 (external, cli)",
+    originator: "codex_cli_rs",
+  },
+  context_window_tokens: null,
+  max_completion_tokens: null,
+  supports_images: false,
+});
+
+function modelFromTarget(target: any, hash: string): Model {
+  const headers = target.custom_headers ?? {};
+  return model({
+    model_hash: hash,
+    sort_order: target.sort_order ?? 1,
+    display_name: target.display_name,
+    group_name: target.group_name ?? null,
+    base_url: target.base_url,
+    use_full_url: target.use_full_url ?? false,
+    api_key: target.api_key?.op === "replace"
+      ? (String(target.api_key.value ?? "").trim() ? "••••••••" : "")
+      : "••••••••",
+    tooltip_data: target.tooltip_data ?? "",
+    model_id: target.model_id,
+    fast_model_id: target.fast_model_id ?? "",
+    default_context: target.default_context ?? null,
+    default_effort: target.default_effort ?? null,
+    effort_options: [...(target.effort_options ?? [])],
+    context_options: [...(target.context_options ?? [])],
+    openai_endpoint: target.openai_endpoint ?? "/v1/responses",
+    openai_extra_params_enabled: target.openai_extra_params_enabled ?? false,
+    openai_extra_params: target.openai_extra_params ?? {},
+    custom_headers_enabled: target.custom_headers_enabled ?? false,
+    custom_headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [
+      name, typeof value === "string" ? value : "••••••••",
+    ])),
+    context_window_tokens: target.context_window_tokens ?? null,
+    max_completion_tokens: target.max_completion_tokens ?? null,
+    supports_images: target.supports_images ?? false,
+  });
+}
+
+function pluginDescriptor(model: any) {
+  return [{
+    id: "dev.plugin", name: "Plugin", version: "1.0.0", author: null, icon: "",
+    providers: [{
+      id: "main", pluginId: "dev.plugin", displayName: "Provider", description: null,
+      providerType: "openai", resourceType: null, hasModels: true, configured: true,
+      models: [model],
+    }],
+    resources: [],
+  }];
+}
+
+async function fixture(locale: "zh-CN" | "en-US" = "zh-CN", withPlugin = false) {
   let currentLocale = locale;
   const first = model({
     model_hash: "selected-hash",
     model_id: "upstream-a",
     display_name: "Selected",
-    type: "openai",
     base_url: "https://a.example",
     api_key: "sk-a",
+    custom_headers: { Authorization: "••••••••", "X-Tenant": "tenant-a" },
   });
   const second = model({
     ...first,
@@ -258,6 +326,21 @@ async function fixture(locale: "zh-CN" | "en-US" = "zh-CN") {
     api_key: "sk-b",
   });
   let models = [first, second];
+  const pluginModel = {
+    id: "plugin:model", pluginId: "dev.plugin", pluginName: "Plugin", providerId: "main",
+    modelId: "upstream", displayName: "Plugin Model", description: null,
+    quotaSummary: null, modelNote: null, icon: "", providerType: "openai",
+    maxOutputTokens: null, defaultEffort: null, defaultContext: null,
+    effortOptions: ["low", "high"], contextOptions: ["200k"], images: false,
+    enabled: true, fastModelId: null, customHeadersEnabled: false,
+    customHeaders: {}, defaultHeaders: { originator: "codex_cli_rs" },
+    extraParamsEnabled: false, extraParams: {},
+  };
+  let plugins: any[] = withPlugin ? pluginDescriptor(pluginModel) : [];
+  const pluginSavePayloads: any[] = [];
+  let pluginSaveResult: any = null;
+  let pluginSaveError: Error | null = null;
+  let pluginRefreshFails = false;
   let settings: CommitSettingsView = {
     mode: "custom",
     model_id: first.model_hash,
@@ -270,18 +353,88 @@ async function fixture(locale: "zh-CN" | "en-US" = "zh-CN") {
   let saves = 0;
   let refreshFails = false;
   let deleteFailure = false;
+  let missingDelete = false;
   let deleting: Promise<void> | undefined;
+  let defaultsFailure: Error | null = null;
+  let writesFailure: Error | null = null;
+  let reorderError: Error | null = null;
+  let callReads = 0;
+  const testedHashes: string[] = [];
+  let updateCanonical: ((items: any[]) => Model[]) | null = null;
+  const createPayloads: any[] = [];
+  const updateBatches: any[] = [];
+  const duplicatePayloads: any[] = [];
+  const discoveryPayloads: any[] = [];
+  let discoveryFailure: Error | null = null;
+  const reorderPayloads: string[][] = [];
   const messages: string[] = [];
   const payloads: any[] = [];
   const message = (text: string) => { messages.push(text); };
   const api: any = {
     models: async () => [...models],
-    calls: async () => { if (refreshFails) throw new Error("refresh failed"); return []; },
+    modelDefaults: async () => {
+      if (defaultsFailure) throw defaultsFailure;
+      return serverDefaults();
+    },
+    createModels: async (inputs: any[]) => {
+      createPayloads.push(plain(inputs));
+      if (writesFailure) throw writesFailure;
+      const created = inputs.map((input, index) => modelFromTarget(input, `created-${models.length + index + 1}`));
+      models = [...models, ...created];
+      return created;
+    },
+    updateModelsBatch: async (items: any[]) => {
+      updateBatches.push(plain(items));
+      if (writesFailure) throw writesFailure;
+      const updated = updateCanonical
+        ? updateCanonical(items)
+        : items.map((item, index) => modelFromTarget(item.input, `updated-${index + 1}`));
+      models = models.flatMap((existing) => {
+        const index = items.findIndex((item: any) => item.current_hash === existing.model_hash);
+        return index >= 0 ? [updated[index]] : [existing];
+      });
+      return updated;
+    },
+    duplicateModel: async (sourceHash: string, input: any) => {
+      duplicatePayloads.push({ sourceHash, input: plain(input) });
+      if (writesFailure) throw writesFailure;
+      const duplicate = modelFromTarget(input, `duplicate-${models.length + 1}`);
+      models = [...models, duplicate];
+      return duplicate;
+    },
+    calls: async () => {
+      callReads += 1;
+      if (refreshFails) throw new Error("refresh failed");
+      return [];
+    },
     overview: async () => ({}), observability: async () => ({ detailed: false }), ports: async () => ({}),
-    cursorHarness: async () => ({ ca: "ready" }), pluginRuntime: async () => null, plugins: async () => [],
+    cursorHarness: async () => ({ ca: "ready" }), pluginRuntime: async () => null,
+    plugins: async () => {
+      if (pluginRefreshFails) throw new Error("plugin refresh failed");
+      return plain(plugins);
+    },
+    disabledPluginModels: async () => [],
+    disabledPluginAccounts: async () => [],
+    async setPluginModelOverride(input: any) {
+      pluginSavePayloads.push(plain(input));
+      if (pluginSaveError) throw pluginSaveError;
+      const saved = pluginSaveResult ?? {
+        ...pluginModel,
+        displayName: input.displayName || pluginModel.displayName,
+      };
+      plugins = pluginDescriptor(saved);
+      return plain(saved);
+    },
     async deleteModel(hash: string) {
       deletes++;
       if (deleteFailure) throw new Error("delete failed");
+      if (missingDelete) {
+        models = models.filter((model) => model.model_hash !== hash);
+        if (settings.model_id === hash) {
+          settings = { ...settings, mode: "direct", model_id: "", parameters: {} };
+        }
+        throw Object.assign(new Error(`model not found: model ${hash}`), { status: 404, code: "not_found" });
+      }
       if (deleting) await deleting;
       models = models.filter((model) => model.model_hash !== hash);
       if (settings.model_id === hash) {
@@ -290,7 +443,35 @@ async function fixture(locale: "zh-CN" | "en-US" = "zh-CN") {
         settings = { ...settings, mode: "direct", model_id: "", parameters: {} };
       }
     },
+    async reorderModels(modelHashes: string[]) {
+      reorderPayloads.push([...modelHashes]);
+      if (reorderError) throw reorderError;
+      const byHash = new Map(models.map((model) => [model.model_hash, model]));
+      const reordered = modelHashes.map((hash, index) => ({
+        ...byHash.get(hash)!,
+        sort_order: index + 1,
+      }));
+      models = reordered;
+      return reordered;
+    },
     commitSettings: async () => ({ ...settings }),
+    discoverModels: async (input: any) => {
+      discoveryPayloads.push(plain(input));
+      if (discoveryFailure) throw discoveryFailure;
+      return { models: ["discovered-a", "discovered-b"] };
+    },
+    testModel: async (hash: string) => {
+      testedHashes.push(hash);
+      return {
+        duration_ms: 12,
+        first_valid_response_ms: 10,
+        output_tokens: 1,
+        tokens_per_second: 1,
+        tokens_estimated: false,
+        output: "ok",
+      };
+    },
+    cancelModelTest: async () => {},
     setCommitSettings: async (input: any) => {
       saves++;
       payloads.push(plain(input));
@@ -298,8 +479,13 @@ async function fixture(locale: "zh-CN" | "en-US" = "zh-CN") {
       return { ...settings };
     },
   };
+  const modelDraft = await import("../src/features/models/modelDraft.ts");
   const { appStore } = await load("shared/store/appStore.ts", {
-    "../api": { api, disabledStateEpochs: () => ({ models: 0, accounts: 0 }) },
+    "../api": {
+      api,
+      disabledStateEpochs: () => ({ models: 0, accounts: 0 }),
+      updateCachedDisabledStates: () => {},
+    },
     "../settings/desktopSettings": {
       readDesktopSettings: async () => {
         throw new Error("desktop settings unavailable");
@@ -311,21 +497,43 @@ async function fixture(locale: "zh-CN" | "en-US" = "zh-CN") {
   await appStore.refresh();
   const mocks = {
     locale,
-    "../../shared/api": { api, configuredPluginModels: () => [], getDisabledPluginModelIds: () => new Set(), pluginText: (value: string) => value },
+    "../../shared/api": {
+      api,
+      configuredPluginModels: (items: any[]) => items.flatMap((plugin) =>
+        plugin.providers.flatMap((provider: any) => provider.configured ? provider.models : [])
+      ),
+      getDisabledPluginModelIds: () => new Set(),
+      pluginText: (value: string) => value,
+    },
     "../../shared/store/appStore": { appStore, useAppStore: () => appStore.getSnapshot() },
     "../../shared/ui/message": { useMessage: () => message },
     "../../shared/utils/modelProvider": { modelProviderName: () => "Provider" },
     "../../i18n/store": { useI18n: () => ({ locale: currentLocale }) },
     "./CursorModelCards": { CursorModelCards: "CursorModelCards", cursorModelGroups: () => [] },
     "./CursorSettingsPanel": { CursorSettingsPanel: "CursorSettingsPanel" },
+    "./modelDraft": modelDraft,
   };
   return {
-    first, second, api, appStore, messages, payloads, mocks,
+    first, second, api, appStore, messages, payloads, mocks, modelDraft, pluginModel,
+    createPayloads, updateBatches, duplicatePayloads, discoveryPayloads, reorderPayloads, testedHashes,
+    get pluginSavePayloads() { return pluginSavePayloads; },
+    setPluginSaveResult(value: any) { pluginSaveResult = value; },
+    setPluginSaveError(value: Error | null) { pluginSaveError = value; },
+    setPluginRefreshFails(value: boolean) { pluginRefreshFails = value; },
     set locale(value: "zh-CN" | "en-US") { currentLocale = value; mocks.locale = value; },
     get deletes() { return deletes; }, get saves() { return saves; }, get settings() { return settings; },
+    get callReads() { return callReads; },
+    get models() { return models; },
     set refreshFails(value: boolean) { refreshFails = value; },
     set deleteFailure(value: boolean) { deleteFailure = value; },
+    set missingDelete(value: boolean) { missingDelete = value; },
+    set defaultsFailure(value: Error | null) { defaultsFailure = value; },
+    set writesFailure(value: Error | null) { writesFailure = value; },
+    set reorderError(value: Error | null) { reorderError = value; },
+    set updateCanonical(value: ((items: any[]) => Model[]) | null) { updateCanonical = value; },
+    set discoveryFailure(value: Error | null) { discoveryFailure = value; },
     set deleting(value: Promise<void>) { deleting = value; },
+    setServerModels(value: Model[]) { models = value; },
     async page() {
       const h = componentHarness();
       const module = await load("features/models/CursorSettingsPage.tsx", mocks, h.hooks);
@@ -395,7 +603,9 @@ test("a mounted settings card reloads after deletion and saves the prompt with d
   card.node("button", (node) => node.props.children === "提示词设置").props.onClick(); card.render();
   card.node("textarea").props.onChange({ target: { value: "Edited prompt" } }); card.render();
   f.refreshFails = true;
+  const initialCalls = f.callReads;
   assert.equal(await f.appStore.deleteModel(f.first.model_hash), true);
+  assert.ok(f.callReads > initialCalls, "deletion refreshes Calls through the full refresh");
   card.render(); await card.flush();
   assert.equal(card.node("Modal").props.open, false, "old prompt editor must close on deletion");
   assert.doesNotMatch(card.text(), /selected-hash/);
@@ -460,6 +670,140 @@ test("deletion invalidates an older Commit load, and a failed reload cannot save
   assert.equal(f.saves, 0, "an invalidated load must not write locale settings using the deleted hash");
   assert.doesNotMatch(card.text(), /selected-hash/);
   assert.deepEqual(f.messages, ["Commit reload failed"]);
+});
+
+test("a missing model on delete refreshes stale state, closes confirmation, and reports the missing-model error", async () => {
+  const f = await fixture();
+  f.missingDelete = true;
+  const card = await f.card();
+  const h = await f.page();
+  assert.match(card.text(), /Selected/);
+  const initialCalls = f.callReads;
+  h.node("CursorModelCards").props.onDelete(f.first); h.render();
+  deleteDialog(h).props.onConfirm(); await h.flush();
+
+  assert.equal(f.deletes, 1);
+  assert.equal(deleteDialog(h).props.open, false);
+  assert.deepEqual(f.messages, [`model not found: model ${f.first.model_hash}`]);
+  assert.equal(f.appStore.getSnapshot().error, `model not found: model ${f.first.model_hash}`);
+  assert.equal(f.appStore.getSnapshot().models.some((model: any) => model.model_hash === f.first.model_hash), false);
+  assert.ok(f.callReads > initialCalls, "stale delete refreshes models, Commit, and Calls");
+  assert.equal(f.settings.mode, "direct");
+  assert.equal(f.settings.model_id, "");
+  card.render(); await card.flush();
+  assert.doesNotMatch(card.text(), /selected-hash/);
+  assert.equal(f.saves, 0);
+});
+
+test("reorder adopts the server-returned canonical models after a transient optimistic order", async () => {
+  const f = await fixture();
+  const gate = deferred<Model[]>();
+  const requested: string[][] = [];
+  f.api.reorderModels = async (hashes: string[]) => {
+    requested.push([...hashes]);
+    return gate.promise;
+  };
+  const canonical = [
+    model({ ...f.second, sort_order: 1, updated_at_ms: 555 }),
+    model({ ...f.first, sort_order: 2, updated_at_ms: 555 }),
+  ];
+  const pending = f.appStore.reorderCursorModels([f.second.model_hash, f.first.model_hash]);
+  assert.deepEqual(plain(f.appStore.getSnapshot().models.map((entry: any) => [entry.model_hash, entry.sort_order])), [
+    [f.second.model_hash, 1],
+    [f.first.model_hash, 2],
+  ]);
+  assert.equal(f.appStore.getSnapshot().cursorBusy, true);
+  gate.resolve(canonical);
+  assert.equal(await pending, true);
+  assert.deepEqual(plain(requested), [[f.second.model_hash, f.first.model_hash]]);
+  assert.deepEqual(plain(f.appStore.getSnapshot().models), plain(canonical));
+  assert.equal(f.appStore.getSnapshot().cursorBusy, false);
+  assert.equal(f.appStore.getSnapshot().error, null);
+});
+
+test("reorder conflict restores the previous order, refreshes stored models, and reports the stale-order message", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  const stored = [
+    model({ ...f.second, display_name: "Stored Second", sort_order: 1 }),
+    model({ ...f.first, display_name: "Stored First", sort_order: 2 }),
+  ];
+  f.setServerModels(stored);
+  f.reorderError = Object.assign(new Error("model conflict: model configuration changed"), {
+    status: 409,
+    code: "conflict",
+  });
+  const initialCalls = f.callReads;
+  const pending = f.appStore.reorderCursorModels([f.second.model_hash, f.first.model_hash]);
+  assert.equal(await pending, false);
+  assert.ok(f.callReads > initialCalls, "reorder conflict refreshes Calls through the full refresh");
+  assert.equal(f.appStore.getSnapshot().error, "模型配置已发生变化，请刷新后重试");
+  assert.deepEqual(plain(f.appStore.getSnapshot().models.map((entry: any) => [entry.model_hash, entry.display_name])), [
+    [f.second.model_hash, "Stored Second"],
+    [f.first.model_hash, "Stored First"],
+  ]);
+  assert.equal(f.appStore.getSnapshot().cursorBusy, false);
+  assert.deepEqual(plain(f.reorderPayloads), [[f.second.model_hash, f.first.model_hash]]);
+
+  h.node("CursorModelCards").props.onReorder([f.second.model_hash, f.first.model_hash]);
+  await h.flush();
+  assert.equal(f.messages.at(-1), "模型配置已发生变化，请刷新后重试");
+});
+
+test("reorder conflict full refresh restores local order and ignores an older in-flight refresh", async () => {
+  const f = await fixture();
+  const stored = [
+    model({ ...f.second, display_name: "Stored Second", sort_order: 1 }),
+    model({ ...f.first, display_name: "Stored First", sort_order: 2 }),
+  ];
+  f.setServerModels(stored);
+  f.reorderError = Object.assign(new Error("model conflict: model configuration changed"), {
+    status: 409,
+    code: "conflict",
+  });
+  const olderModels = deferred<Model[]>();
+  const newerModels = deferred<Model[]>();
+  let modelReads = 0;
+  f.api.models = () => {
+    modelReads += 1;
+    if (modelReads === 1) return olderModels.promise;
+    if (modelReads === 2) return newerModels.promise;
+    return Promise.resolve([...f.models]);
+  };
+  const initialCalls = f.callReads;
+  const older = f.appStore.refresh();
+  assert.equal(modelReads, 1, "older refresh issued its models read");
+  const pending = f.appStore.reorderCursorModels([f.second.model_hash, f.first.model_hash]);
+  for (let i = 0; i < 100 && modelReads < 2; i++) await Promise.resolve();
+  assert.equal(modelReads, 2, "reorder conflict started the newer full refresh");
+  assert.deepEqual(plain(f.appStore.getSnapshot().models.map((entry: any) => entry.model_hash)), [
+    f.first.model_hash,
+    f.second.model_hash,
+  ], "prior local ordering is restored while the authoritative refresh is pending");
+  assert.equal(f.appStore.getSnapshot().cursorBusy, true);
+
+  const stale = [
+    model({ ...f.first, display_name: "Stale First", sort_order: 1 }),
+    model({ ...f.second, display_name: "Stale Second", sort_order: 2 }),
+  ];
+  olderModels.resolve(stale);
+  await older;
+  assert.deepEqual(plain(f.appStore.getSnapshot().models.map((entry: any) => entry.model_hash)), [
+    f.first.model_hash,
+    f.second.model_hash,
+  ], "an older refresh settling first cannot overwrite newer state");
+  assert.equal(f.appStore.getSnapshot().busy, true);
+
+  newerModels.resolve(stored);
+  assert.equal(await pending, false);
+  assert.ok(f.callReads > initialCalls, "reorder conflict refreshes Calls through the full refresh");
+  assert.deepEqual(plain(f.appStore.getSnapshot().models.map((entry: any) => [entry.model_hash, entry.display_name])), [
+    [f.second.model_hash, "Stored Second"],
+    [f.first.model_hash, "Stored First"],
+  ]);
+  assert.equal(f.appStore.getSnapshot().error, "模型配置已发生变化，请刷新后重试");
+  assert.equal(f.appStore.getSnapshot().cursorBusy, false);
+  assert.equal(f.appStore.getSnapshot().busy, false);
 });
 
 type CardHarness = Awaited<ReturnType<Awaited<ReturnType<typeof fixture>>["card"]>>;
@@ -842,4 +1186,537 @@ test("the settings gear follows add model and opens the Cursor panel", async () 
   gear.props.children.props.onClick();
   h.render();
   assert.equal(h.node("CursorSettingsPanel").props.open, true);
+});
+
+test("adding a model seeds from server defaults and writes only on save", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  let defaultsFetches = 0;
+  const originalDefaults = f.api.modelDefaults;
+  f.api.modelDefaults = async () => { defaultsFetches += 1; return originalDefaults(); };
+  h.node("CursorModelGate").props.onAdd();
+  await h.flush();
+  h.render();
+  assert.equal(defaultsFetches, 1);
+  assert.equal(f.createPayloads.length, 0);
+  const editor = h.node("CursorModelEditor");
+  assert.equal(editor.props.editingExisting, false);
+  assert.equal(editor.props.draft.model.sort_order, f.models.length + 1);
+  assert.equal(editor.props.draft.model.openai_endpoint, "/v1/responses");
+  assert.deepEqual(editor.props.draft.apiKey, { op: "replace", value: "" });
+  assert.deepEqual(JSON.parse(editor.props.draft.customHeadersText), serverDefaults().custom_headers);
+
+  const draft = editor.props.draft;
+  editor.props.onChange({
+    ...draft,
+    model: { ...draft.model, display_name: "Fresh", base_url: "https://fresh.example/v1", model_id: "fresh-model" },
+    apiKey: { op: "replace", value: "sk-fresh" },
+  });
+  h.render();
+  assert.equal(f.createPayloads.length, 0);
+  const initialCalls = f.callReads;
+  h.node("Modal", (node) => node.props.open && node.props.title === "添加模型").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(f.createPayloads.length, 1);
+  const target = f.createPayloads[0][0];
+  assert.equal(target.sort_order, 3);
+  assert.equal(target.display_name, "Fresh");
+  assert.deepEqual(target.api_key, { op: "replace", value: "sk-fresh" });
+  assert.deepEqual(target.custom_headers, serverDefaults().custom_headers);
+  assert.equal(h.node("Modal", (node) => node.props.title === "添加模型").props.open, false);
+  const snapshot = f.appStore.getSnapshot();
+  assert.ok(snapshot.models.some((model: any) => model.model_hash === "created-3" && model.display_name === "Fresh"));
+  assert.equal(f.models.length, 3);
+  assert.ok(f.callReads > initialCalls);
+});
+
+test("a defaults fetch failure is reported and does not open the editor", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  f.defaultsFailure = new Error("defaults failed");
+  h.node("CursorModelGate").props.onAdd();
+  await h.flush();
+  h.render();
+  assert.deepEqual(f.messages, ["defaults failed"]);
+  assert.equal(h.node("Modal", (node) => node.props.title === "添加模型").props.open, false);
+  assert.equal(f.createPayloads.length, 0);
+});
+
+test("duplicate opens a local prefilled editor and writes only after save", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  h.node("CursorModelCards").props.onDuplicate(f.first);
+  h.render();
+  assert.equal(f.duplicatePayloads.length, 0);
+  const editor = h.node("CursorModelEditor");
+  assert.equal(editor.props.editingExisting, true);
+  assert.equal(editor.props.draft.model.display_name, "Selected 副本");
+  assert.equal(editor.props.draft.model.sort_order, f.models.length + 1);
+  assert.equal(editor.props.draft.model.model_id, "");
+  assert.equal(editor.props.draft.model.base_url, f.first.base_url);
+  assert.deepEqual(editor.props.draft.apiKey, { op: "preserve" });
+  assert.deepEqual(editor.props.draft.headerState.authorization, { state: "preserve", value: "••••••••" });
+
+  h.node("Modal", (node) => node.props.open && node.props.title === "添加模型").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(f.duplicatePayloads.length, 0);
+  assert.match(f.messages[0], /模型名称不能为空/);
+  assert.equal(h.node("Modal", (node) => node.props.open && node.props.title === "添加模型").props.open, true);
+
+  const current = h.node("CursorModelEditor").props.draft;
+  h.node("CursorModelEditor").props.onChange({ ...current, model: { ...current.model, model_id: "upstream-copy" } });
+  h.render();
+  h.node("Modal", (node) => node.props.open && node.props.title === "添加模型").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(f.duplicatePayloads.length, 1);
+  const payload = f.duplicatePayloads[0];
+  assert.equal(payload.sourceHash, f.first.model_hash);
+  assert.equal(payload.input.model_id, "upstream-copy");
+  assert.equal(payload.input.display_name, "Selected 副本");
+  assert.deepEqual(payload.input.api_key, { op: "preserve" });
+  assert.deepEqual(payload.input.custom_headers, {
+    Authorization: { op: "preserve" },
+    "X-Tenant": { op: "preserve" },
+  });
+  assert.equal(f.models.find((model) => model.model_hash === f.first.model_hash)?.model_id, "upstream-a");
+  const snapshot = f.appStore.getSnapshot();
+  assert.ok(snapshot.models.some((model: any) => model.model_hash === f.first.model_hash));
+  assert.ok(snapshot.models.some((model: any) => model.model_hash === "duplicate-3" && model.model_id === "upstream-copy"));
+  assert.ok(f.messages.includes("模型已复制"));
+  assert.equal(h.node("Modal", (node) => node.props.title === "添加模型").props.open, false);
+});
+
+test("an identity update replaces the old hash and refreshes models, Commit, and Calls", async () => {
+  const f = await fixture();
+  const card = await f.card();
+  assert.match(card.text(), /Selected/);
+  const initialCalls = f.callReads;
+  f.updateCanonical = (items) => [model({
+    ...f.first,
+    model_hash: "renamed-hash",
+    display_name: "Renamed",
+    model_id: items[0].input.model_id,
+  })];
+  f.api.commitSettings = async () => ({ ...f.settings, mode: "custom", model_id: "renamed-hash" });
+  const h = await f.page();
+  h.node("CursorModelCards").props.onEdit(f.first);
+  h.render();
+  const editor = h.node("CursorModelEditor");
+  assert.deepEqual(editor.props.draft.apiKey, { op: "preserve" });
+  h.node("CursorModelEditor").props.onChange({
+    ...editor.props.draft,
+    model: { ...editor.props.draft.model, display_name: "Renamed", model_id: "renamed-model" },
+  });
+  h.render();
+  h.node("Modal", (node) => node.props.open && node.props.title === "编辑模型").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(f.updateBatches.length, 1);
+  const item = f.updateBatches[0][0];
+  assert.equal(item.current_hash, f.first.model_hash);
+  assert.equal(item.input.model_id, "renamed-model");
+  assert.deepEqual(item.input.api_key, { op: "preserve" });
+  assert.deepEqual(item.input.custom_headers, {
+    Authorization: { op: "preserve" },
+    "X-Tenant": { op: "preserve" },
+  });
+  const hashes = f.appStore.getSnapshot().models.map((model: any) => model.model_hash);
+  assert.ok(hashes.includes("renamed-hash"));
+  assert.ok(!hashes.includes(f.first.model_hash));
+  assert.ok(hashes.includes(f.second.model_hash));
+  assert.ok(f.callReads > initialCalls);
+  assert.equal(h.node("Modal", (node) => node.props.title === "添加模型").props.open, false);
+  card.render();
+  await card.flush();
+  assert.match(card.text(), /Renamed/);
+  assert.doesNotMatch(card.text(), /selected-hash/);
+});
+
+test("save failures show the structured message and keep the editor open without replacing models", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  h.node("CursorModelCards").props.onEdit(f.first);
+  h.render();
+  const before = f.appStore.getSnapshot().models.map((model: any) => model.model_hash);
+  const stale = Object.assign(new Error("model configuration changed"), { status: 409, code: "conflict" });
+  f.api.updateModelsBatch = async () => { throw stale; };
+  h.node("Modal", (node) => node.props.open && node.props.title === "编辑模型").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.deepEqual(f.messages, ["model configuration changed"]);
+  assert.equal(h.node("Modal", (node) => node.props.open && node.props.title === "编辑模型").props.open, true);
+  assert.deepEqual(f.appStore.getSnapshot().models.map((model: any) => model.model_hash), before);
+  assert.equal(f.appStore.getSnapshot().error, "model configuration changed");
+});
+
+test("save and test adopts the canonical model into the open editor", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  h.node("CursorModelCards").props.onEdit(f.first);
+  h.render();
+  f.updateCanonical = () => [model({
+    ...f.first,
+    model_hash: "canonical-hash",
+    display_name: "Canonical",
+    model_id: "canonical-model",
+    base_url: "https://canonical.example/v1",
+  })];
+  const editor = h.node("CursorModelEditor");
+  h.node("CursorModelEditor").props.onChange({
+    ...editor.props.draft,
+    model: { ...editor.props.draft.model, display_name: "Edited", model_id: "canonical-model" },
+  });
+  h.render();
+  h.node("Modal", (node) => node.props.open && node.props.title === "编辑模型").props.secondaryAction.props.onClick();
+  await h.flush();
+  h.render();
+  assert.deepEqual(f.testedHashes, ["canonical-hash"]);
+  assert.equal(h.node("Modal", (node) => node.props.title === "编辑模型").props.open, true);
+  const current = h.node("CursorModelEditor").props.draft;
+  assert.equal(current.model.display_name, "Canonical");
+  assert.equal(current.model.model_id, "canonical-model");
+  assert.equal(current.model.base_url, "https://canonical.example/v1");
+  const hashes = f.appStore.getSnapshot().models.map((entry: any) => entry.model_hash);
+  assert.ok(hashes.includes("canonical-hash"));
+  assert.ok(!hashes.includes(f.first.model_hash));
+});
+
+test("group settings send complete atomic targets for every model", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  const group = { key: "a.example", label: "a.example", icon: {}, models: [f.first, f.second] };
+  h.node("CursorModelCards").props.onGroupSettings(group);
+  h.render();
+  assert.equal(f.updateBatches.length, 0);
+  h.node("TextInput", (node) => node.props.placeholder === "a.example")
+    .props.onChange({ target: { value: " Acme " } });
+  h.render();
+  h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(f.updateBatches.length, 1);
+  const batch = f.updateBatches[0];
+  assert.equal(batch.length, 2);
+  for (const [index, item] of batch.entries()) {
+    const source = [f.first, f.second][index];
+    assert.equal(item.current_hash, source.model_hash);
+    assert.equal(item.input.group_name, "Acme");
+    assert.equal(item.input.base_url, source.base_url);
+    assert.equal(item.input.display_name, source.display_name);
+    assert.deepEqual(item.input.api_key, { op: "preserve" });
+    assert.deepEqual(item.input.custom_headers, {
+      Authorization: { op: "preserve" },
+      "X-Tenant": { op: "preserve" },
+    });
+  }
+  const hashes = f.appStore.getSnapshot().models.map((model: any) => model.model_hash);
+  assert.ok(hashes.includes("updated-1"));
+  assert.ok(hashes.includes("updated-2"));
+  assert.ok(!hashes.includes(f.first.model_hash));
+  assert.ok(!hashes.includes(f.second.model_hash));
+  assert.equal(h.node("Modal", (node) => node.props.title === "供应商设置").props.open, false);
+});
+
+test("a canonical-equivalent group base URL is submitted with the preserved key", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  const group = { key: "a.example", label: "a.example", icon: {}, models: [f.first, f.second] };
+  h.node("CursorModelCards").props.onGroupSettings(group);
+  h.render();
+  h.node("TextInput", (node) => node.props.placeholder === "留空保持不变")
+    .props.onChange({ target: { value: " HTTPS://A.EXAMPLE:443/ " } });
+  h.render();
+  h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(f.updateBatches.length, 1);
+  for (const item of f.updateBatches[0]) {
+    assert.equal(item.input.base_url, "HTTPS://A.EXAMPLE:443/");
+    assert.deepEqual(item.input.api_key, { op: "preserve" });
+    assert.deepEqual(item.input.custom_headers, {
+      Authorization: { op: "preserve" },
+      "X-Tenant": { op: "preserve" },
+    });
+  }
+  assert.equal(h.node("Modal", (node) => node.props.title === "供应商设置").props.open, false);
+});
+
+test("a real group base URL change with a preserved key surfaces the server rejection", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  const group = { key: "a.example", label: "a.example", icon: {}, models: [f.first, f.second] };
+  h.node("CursorModelCards").props.onGroupSettings(group);
+  h.render();
+  h.node("TextInput", (node) => node.props.placeholder === "留空保持不变")
+    .props.onChange({ target: { value: "https://new.example/v1" } });
+  h.render();
+  const requests: any[] = [];
+  f.api.updateModelsBatch = async (items: any[]) => {
+    requests.push(plain(items));
+    throw new Error("preserving the API key requires an unchanged canonical base URL");
+  };
+  h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(requests.length, 1);
+  for (const item of requests[0]) {
+    assert.equal(item.input.base_url, "https://new.example/v1");
+    assert.deepEqual(item.input.api_key, { op: "preserve" });
+    assert.deepEqual(item.input.custom_headers, {
+      Authorization: { op: "preserve" },
+      "X-Tenant": { op: "preserve" },
+    });
+  }
+  assert.equal(f.messages.at(-1), "preserving the API key requires an unchanged canonical base URL");
+  assert.equal(h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.open, true);
+});
+
+test("a group base URL change replaces the API key and keeps headers preserve", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  const group = { key: "a.example", label: "a.example", icon: {}, models: [f.first, f.second] };
+  h.node("CursorModelCards").props.onGroupSettings(group);
+  h.render();
+  h.node("TextInput", (node) => node.props.placeholder === "留空保持不变")
+    .props.onChange({ target: { value: " https://new.example/v1 " } });
+  h.node("SecretTextInput", (node) => node.props.placeholder === "留空保持不变")
+    .props.onChange({ target: { value: " sk-group " } });
+  h.render();
+  h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.onSubmit();
+  await h.flush();
+  h.render();
+  const batch = f.updateBatches[0];
+  for (const item of batch) {
+    assert.equal(item.input.base_url, "https://new.example/v1");
+    assert.deepEqual(item.input.api_key, { op: "replace", value: "sk-group" });
+    assert.deepEqual(item.input.custom_headers, {
+      Authorization: { op: "preserve" },
+      "X-Tenant": { op: "preserve" },
+    });
+  }
+});
+
+test("a group update failure keeps the dialog open and leaves local models unchanged", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  const group = { key: "a.example", label: "a.example", icon: {}, models: [f.first, f.second] };
+  h.node("CursorModelCards").props.onGroupSettings(group);
+  h.render();
+  h.node("TextInput", (node) => node.props.placeholder === "a.example")
+    .props.onChange({ target: { value: "Blocked" } });
+  h.render();
+  const before = f.appStore.getSnapshot().models.map((model: any) => model.model_hash);
+  f.api.updateModelsBatch = async () => { throw new Error("model conflict: target already configured"); };
+  h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.onSubmit();
+  await h.flush();
+  h.render();
+  assert.equal(f.messages.at(-1), "model conflict: target already configured");
+  assert.equal(h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.open, true);
+  assert.deepEqual(f.appStore.getSnapshot().models.map((model: any) => model.model_hash), before);
+});
+
+test("a mixed group keeps each model's base URL when only the group name changes", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  const otherBase = { ...f.second, base_url: "https://b.example", group_name: "Keep" };
+  const group = { key: "mixed", label: "mixed", icon: {}, models: [f.first, otherBase] };
+  h.node("CursorModelCards").props.onGroupSettings(group);
+  h.render();
+  const nameInput = h.node("TextInput", (node) => node.props.placeholder === "mixed");
+  assert.equal(nameInput.props.value, "Keep");
+  assert.equal(h.node("TextInput", (node) => node.props.placeholder === "留空保持不变").props.value, "");
+  nameInput.props.onChange({ target: { value: "Unified" } });
+  h.render();
+  h.node("Modal", (node) => node.props.open && node.props.title === "供应商设置").props.onSubmit();
+  await h.flush();
+  h.render();
+  const batch = f.updateBatches[0];
+  assert.equal(batch.length, 2);
+  assert.equal(batch[0].input.base_url, "https://a.example");
+  assert.equal(batch[1].input.base_url, "https://b.example");
+  assert.equal(batch[0].input.group_name, "Unified");
+  assert.equal(batch[1].input.group_name, "Unified");
+  assert.deepEqual(batch[0].input.api_key, { op: "preserve" });
+  assert.deepEqual(batch[1].input.api_key, { op: "preserve" });
+});
+
+test("discovery sends explicit operations with the source hash and replacements after edits", async () => {
+  const f = await fixture();
+  f.first.custom_headers_enabled = true;
+  const h = await f.page();
+  h.node("CursorModelCards").props.onEdit(f.first);
+  h.render();
+  assert.equal(await h.node("CursorModelEditor").props.onDiscover(), true);
+  await h.flush();
+  h.render();
+  assert.equal(f.discoveryPayloads.length, 1);
+  const preserved = f.discoveryPayloads[0];
+  assert.deepEqual(preserved, {
+    base_url: f.first.base_url,
+    api_key: { op: "preserve" },
+    model_hash: f.first.model_hash,
+    custom_headers_enabled: true,
+    custom_headers: {
+      Authorization: { op: "preserve" },
+      "X-Tenant": { op: "preserve" },
+    },
+  });
+  assert.equal("type" in preserved, false);
+  assert.deepEqual(
+    Array.from(h.node("CursorModelEditor").props.modelOptions),
+    ["discovered-a", "discovered-b"],
+  );
+
+  const draft = h.node("CursorModelEditor").props.draft;
+  let changed = f.modelDraft.applyApiKeyInput(draft, "••••••••", true);
+  changed = f.modelDraft.applyCustomHeadersText(changed, '{"X-New":"••••••••"}');
+  h.node("CursorModelEditor").props.onChange(changed);
+  h.render();
+  assert.equal(await h.node("CursorModelEditor").props.onDiscover(), true);
+  await h.flush();
+  h.render();
+  const replaced = f.discoveryPayloads[1];
+  assert.deepEqual(replaced.api_key, { op: "replace", value: "••••••••" });
+  assert.equal(replaced.model_hash, f.first.model_hash);
+  assert.deepEqual(replaced.custom_headers, { "X-New": "••••••••" });
+});
+
+test("discovery surfaces a preserved-credential rejection and waits for explicit replacement", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  h.node("CursorModelCards").props.onEdit(f.first);
+  h.render();
+  const editor = h.node("CursorModelEditor").props.draft;
+  h.node("CursorModelEditor").props.onChange({
+    ...editor,
+    model: { ...editor.model, base_url: "https://changed.example/v1" },
+  });
+  h.render();
+  f.discoveryFailure = Object.assign(
+    new Error("preserving the API key requires an unchanged canonical base URL"),
+    { status: 400, code: "invalid_argument" },
+  );
+  assert.equal(await h.node("CursorModelEditor").props.onDiscover(), false);
+  await h.flush();
+  h.render();
+  assert.equal(
+    f.messages.at(-1),
+    "preserving the API key requires an unchanged canonical base URL",
+  );
+  assert.equal(f.discoveryPayloads.length, 1);
+  assert.deepEqual(f.discoveryPayloads[0].api_key, { op: "preserve" });
+  assert.equal(f.discoveryPayloads[0].model_hash, f.first.model_hash);
+  assert.deepEqual(Array.from(h.node("CursorModelEditor").props.modelOptions), ["upstream-a"]);
+
+  f.discoveryFailure = null;
+  const draft = h.node("CursorModelEditor").props.draft;
+  assert.deepEqual(draft.apiKey, { op: "preserve" });
+  h.node("CursorModelEditor").props.onChange(
+    f.modelDraft.applyApiKeyInput(draft, "sk-new", true),
+  );
+  h.render();
+  assert.equal(await h.node("CursorModelEditor").props.onDiscover(), true);
+  await h.flush();
+  h.render();
+  assert.deepEqual(f.discoveryPayloads[1].api_key, { op: "replace", value: "sk-new" });
+  assert.equal(f.discoveryPayloads[1].model_hash, f.first.model_hash);
+  assert.deepEqual(
+    Array.from(h.node("CursorModelEditor").props.modelOptions),
+    ["discovered-a", "discovered-b"],
+  );
+});
+
+test("new model discovery uses explicit replacement with no source hash", async () => {
+  const f = await fixture();
+  const h = await f.page();
+  h.node("CursorModelGate").props.onAdd();
+  await h.flush();
+  h.render();
+  const draft = h.node("CursorModelEditor").props.draft;
+  h.node("CursorModelEditor").props.onChange({
+    ...draft,
+    model: { ...draft.model, base_url: "https://fresh.example/v1" },
+    apiKey: { op: "replace", value: "sk-fresh" },
+  });
+  h.render();
+  assert.equal(await h.node("CursorModelEditor").props.onDiscover(), true);
+  await h.flush();
+  h.render();
+  assert.deepEqual(f.discoveryPayloads[0], {
+    base_url: "https://fresh.example/v1",
+    api_key: { op: "replace", value: "sk-fresh" },
+    model_hash: null,
+    custom_headers_enabled: false,
+    custom_headers: {},
+  });
+});
+
+test("plugin override save adopts the canonical descriptor even when the directory refresh fails", async () => {
+  const f = await fixture("zh-CN", true);
+  const h = await f.page();
+  h.node("CursorModelCards").props.onEditPluginModel(f.pluginModel);
+  h.render();
+  assert.equal(h.node("PluginModelEditor").props.model.id, f.pluginModel.id);
+  const canonical = {
+    ...f.pluginModel,
+    displayName: "Canonical",
+    customHeadersEnabled: true,
+    customHeaders: { Authorization: "••••••••" },
+    defaultEffort: "high",
+  };
+  f.setPluginSaveResult(canonical);
+  f.setPluginRefreshFails(true);
+  h.node("PluginModelEditor").props.onSave({
+    id: f.pluginModel.id,
+    displayName: "Canonical",
+    tooltip: "",
+    effortOptions: ["low", "high"],
+    contextOptions: ["200k"],
+    maxOutputTokens: null,
+    defaultEffort: "high",
+    defaultContext: null,
+    fastModelId: "",
+    supportsImages: false,
+    customHeadersEnabled: true,
+    customHeaders: { Authorization: "Bearer secret" },
+    extraParamsEnabled: false,
+    extraParams: {},
+  });
+  await h.flush();
+  h.render();
+  assert.equal(h.node("Modal").props.open, false);
+  assert.equal(f.pluginSavePayloads.length, 1);
+  assert.deepEqual(f.pluginSavePayloads[0].customHeaders, { Authorization: "Bearer secret" });
+  const adopted = f.appStore.getSnapshot().plugins[0].providers[0].models[0];
+  assert.equal(adopted.displayName, "Canonical");
+  assert.deepEqual(adopted.customHeaders, { Authorization: "••••••••" });
+  assert.equal(adopted.defaultEffort, "high");
+  assert.equal(f.appStore.getSnapshot().error, "plugin refresh failed");
+});
+
+test("plugin override save errors keep the editor open and leave the descriptor unchanged", async () => {
+  for (const [status, code, message] of [
+    [400, "invalid_argument", "custom header 'Authorization' is not stored on the plugin model override"],
+    [404, "not_found", "model not found: plugin model missing"],
+  ] as const) {
+    const f = await fixture("zh-CN", true);
+    const h = await f.page();
+    h.node("CursorModelCards").props.onEditPluginModel(f.pluginModel);
+    h.render();
+    f.setPluginSaveError(Object.assign(new Error(message), { status, code }));
+    h.node("PluginModelEditor").props.onSave({ id: f.pluginModel.id });
+    await h.flush();
+    h.render();
+    assert.equal(h.node("Modal").props.open, true);
+    assert.equal(h.node("PluginModelEditor").props.model.id, f.pluginModel.id);
+    assert.equal(f.messages.at(-1), message);
+    assert.deepEqual(
+      plain(f.appStore.getSnapshot().plugins[0].providers[0].models[0]),
+      plain(f.pluginModel),
+    );
+    assert.equal(f.pluginSavePayloads.length, 1);
+  }
 });

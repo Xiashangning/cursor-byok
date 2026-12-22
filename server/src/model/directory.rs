@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use sha2::{Digest, Sha256};
 
-use crate::{model::ModelConfig, plugin::PluginModelDescriptor, Error, Result};
+use crate::{model::ModelConfig, Error, Result};
 
 use super::{
-    ModelConfigInput, ModelType, ModelVariantAxis, ModelVariantParts, OPENAI_RESPONSES_ENDPOINT,
+    ModelConfigInput, ModelVariantAxis, ModelVariantParts, PluginModelDescriptor,
+    OPENAI_RESPONSES_ENDPOINT,
 };
 
 /// Canonical configured-model facts retained by the directory. Runtime
@@ -30,12 +31,12 @@ pub struct DirectoryEntry {
     availability: ModelAvailability,
 }
 
-/// One configured model's execution outcome. Draft is also the catalog
-/// publication boundary; other incomplete built-ins remain editable and visible.
+/// One configured model's execution outcome. Incomplete or invalid built-ins
+/// fail closed during execution; they never have draft-only repair semantics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelAvailability {
     Available,
-    Draft,
+    MissingModelId,
     MissingBaseUrl,
     MissingApiKey,
     InvalidRequestUrl(String),
@@ -48,8 +49,8 @@ impl DirectoryEntry {
 }
 
 fn builtin_availability(model: &ModelConfig) -> ModelAvailability {
-    if model.is_draft() {
-        return ModelAvailability::Draft;
+    if model.model_id.trim().is_empty() {
+        return ModelAvailability::MissingModelId;
     }
     if model.base_url.trim().is_empty() {
         return ModelAvailability::MissingBaseUrl;
@@ -99,20 +100,16 @@ impl ModelDirectory {
     /// The API key remains part of this persisted identity preimage.
     pub fn builtin_model_id(input: &ModelConfigInput) -> Result<String> {
         let request_url = super::resolve_request_url(
-            input.model_type,
             &input.base_url,
             &input.openai_endpoint,
             input.use_full_url,
         )?;
-        let protocol = match input.model_type {
-            ModelType::Anthropic => "anthropic",
-            ModelType::OpenAi
-                if super::configuration::normalize_openai_endpoint(&input.openai_endpoint)?
-                    == OPENAI_RESPONSES_ENDPOINT =>
-            {
-                "openai-responses"
-            }
-            ModelType::OpenAi => "openai-chat",
+        let protocol = if super::configuration::normalize_openai_endpoint(&input.openai_endpoint)?
+            == OPENAI_RESPONSES_ENDPOINT
+        {
+            "openai-responses"
+        } else {
+            "openai-chat"
         };
         Ok(short_id(&format!(
             "{protocol}\n{request_url}\n{}\n{}",
@@ -193,14 +190,9 @@ impl ModelDirectory {
         self.entries.get(id)
     }
 
-    /// Catalog-visible configured entries in source order. Drafts stay in the
-    /// directory for editing and resolution but are never published.
+    /// Catalog-visible configured entries in source order.
     pub fn published(&self) -> impl Iterator<Item = &DirectoryEntry> {
-        self.order.iter().filter_map(|id| {
-            self.entries
-                .get(id)
-                .filter(|entry| !matches!(entry.availability, ModelAvailability::Draft))
-        })
+        self.order.iter().filter_map(|id| self.entries.get(id))
     }
 
     /// Execution and execution-backed selection share this fail-closed gate.
@@ -211,8 +203,8 @@ impl ModelDirectory {
             .ok_or_else(|| Error::Config(format!("model '{id}' is not configured")))?;
         match &entry.availability {
             ModelAvailability::Available => Ok(entry),
-            ModelAvailability::Draft => Err(Error::Config(format!(
-                "model '{id}' is a draft: missing model_id"
+            ModelAvailability::MissingModelId => Err(Error::Config(format!(
+                "model '{id}' must define a model ID"
             ))),
             ModelAvailability::MissingBaseUrl => Err(Error::Config(format!(
                 "model '{id}' must define a base URL"
@@ -224,18 +216,6 @@ impl ModelDirectory {
                 "model '{id}' has an invalid request URL: {error}"
             ))),
         }
-    }
-
-    /// 运行期目录:全部内置配置 + 已配置插件模型(禁用与未配置的插件模型不在其内)。
-    pub async fn configured(
-        store: &crate::store::Store,
-        plugins: Option<&crate::plugin::PluginRegistry>,
-    ) -> Result<Self> {
-        let plugin_models = match plugins {
-            Some(plugins) => plugins.configured_models().await?,
-            None => Vec::new(),
-        };
-        Self::new(&store.models().await?, &plugin_models)
     }
 
     /// 唯一匹配:精确 ID(区分大小写)→ 变体 slug → 名称(NOCASE)。

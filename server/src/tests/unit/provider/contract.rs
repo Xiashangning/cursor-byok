@@ -9,17 +9,13 @@
 //!   and include none/minimal/low/medium/high/xhigh/max.
 //! - OpenAI `Fast mode`: `service_tier: "fast"` applies to Responses and Chat
 //!   Completions (`priority` is equivalent).
-//! - Anthropic `Effort`: `output_config.effort` accepts low/medium/high, and
-//!   `max` only on Opus 4.6.
-//! - Anthropic `Fast mode`: `speed: "fast"`; Opus 5 / 4.8 also need the
-//!   `fast-mode-2026-02-01` beta header.
 use super::*;
 use crate::{
     config::{ProviderConfig, ProviderKind},
     model::{
         ContentPart, ModelConfig, ModelInvocation, ModelLatency, ModelRequest, ModelSpec,
-        ModelType, ProjectedContent, ProjectedMessage, PromptSpec, Role, ToolCallContent,
-        ToolResultContent, ToolResultImage, ToolResultPart, Usage,
+        ProjectedContent, ProjectedMessage, PromptSpec, Role, ToolCallContent, ToolResultContent,
+        ToolResultImage, ToolResultPart, Usage,
     },
 };
 use futures_util::StreamExt;
@@ -74,34 +70,6 @@ async fn capture_with_count(
     .await
 }
 
-async fn capture_with_headers(
-    kind: ProviderKind,
-    events: Vec<Value>,
-    model: ModelSpec,
-    custom_headers: &[(&str, &str)],
-) -> Captured {
-    capture_with_options(
-        kind,
-        events,
-        model,
-        Vec::new(),
-        "conversation",
-        Some(4096),
-        {
-            let mut headers = axum::http::HeaderMap::new();
-            for (name, value) in custom_headers {
-                headers.insert(
-                    axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
-                    axum::http::HeaderValue::from_str(value).unwrap(),
-                );
-            }
-            headers
-        },
-    )
-    .await
-    .0
-}
-
 async fn capture_with_options(
     kind: ProviderKind,
     events: Vec<Value>,
@@ -146,7 +114,6 @@ async fn capture_with_options(
     let provider: Box<dyn Provider> = match kind {
         ProviderKind::OpenAiChat => Box::new(OpenAiChatProvider::new(client, config)),
         ProviderKind::OpenAiResponses => Box::new(OpenAiResponsesProvider::new(client, config)),
-        ProviderKind::Anthropic => Box::new(AnthropicProvider::new(client, config)),
     };
     let invocation = ModelInvocation {
         call_id: "call".into(),
@@ -178,13 +145,6 @@ async fn capture_with_options(
     )
 }
 
-fn anthropic_tail() -> Vec<Value> {
-    vec![
-        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"}}),
-        json!({"type":"message_stop"}),
-    ]
-}
-
 fn chat_stop() -> Vec<Value> {
     vec![json!({"choices":[{"delta":{},"finish_reason":"stop"}]})]
 }
@@ -194,52 +154,11 @@ fn responses_completed() -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn anthropic_effort_domain_is_the_endpoint_enum() {
-    for effort in ["low", "medium", "high", "xhigh", "max"] {
-        let mut model = ModelSpec::new("claude");
-        model.reasoning.enabled = true;
-        model.reasoning.effort = Some(effort.into());
-        let (events, body, _) = capture(
-            ProviderKind::Anthropic,
-            anthropic_tail(),
-            model,
-            vec![],
-            "conversation",
-            Some(4096),
-        )
-        .await;
-        assert!(events.iter().all(Result::is_ok), "{effort}: {events:?}");
-        assert_eq!(body["output_config"]["effort"], effort);
-    }
-    // `minimal` is an OpenAI level; Anthropic rejects it instead of receiving
-    // an invalid enum value.
-    for effort in ["minimal", "turbo"] {
-        let mut model = ModelSpec::new("claude");
-        model.reasoning.enabled = true;
-        model.reasoning.effort = Some(effort.into());
-        let (events, body, _) = capture(
-            ProviderKind::Anthropic,
-            anthropic_tail(),
-            model,
-            vec![],
-            "conversation",
-            Some(4096),
-        )
-        .await;
-        assert!(events
-            .iter()
-            .any(|event| matches!(event, Err(crate::Error::Config(_)))));
-        assert_eq!(body, Value::Null, "invalid effort must fail before HTTP");
-    }
-}
-
-#[tokio::test]
 async fn openai_effort_domain_is_the_provider_enum() {
     for kind in [ProviderKind::OpenAiChat, ProviderKind::OpenAiResponses] {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         for effort in ["minimal", "low", "medium", "high", "xhigh", "max"] {
             let mut model = ModelSpec::new("gpt-5");
@@ -263,7 +182,6 @@ async fn openai_effort_domain_is_the_provider_enum() {
             match kind {
                 ProviderKind::OpenAiChat => assert_eq!(body["reasoning_effort"], effort),
                 ProviderKind::OpenAiResponses => assert_eq!(body["reasoning"]["effort"], effort),
-                ProviderKind::Anthropic => unreachable!(),
             }
         }
     }
@@ -275,7 +193,6 @@ async fn openai_unsupported_effort_fails_before_http() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         // `turbo` is not a provider effort value; `off` is an axis-level
         // disable and must never be serialized as a provider enum. Both fail
@@ -323,12 +240,10 @@ async fn openai_manual_invalid_axis_fails_before_http() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         // An old/manual invalid axis member is kept for the adapter and fails
         // the final request-body check before HTTP.
         let config = ModelConfig {
-            model_type: ModelType::OpenAi,
             effort_options: vec!["turbo".into()],
             default_effort: Some("turbo".into()),
             ..Default::default()
@@ -364,14 +279,12 @@ async fn openai_extra_effort_values_are_validated_before_http() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         let invalid_extra = match kind {
             ProviderKind::OpenAiChat => json!({"reasoning_effort":"turbo","temperature":0.2}),
             ProviderKind::OpenAiResponses => {
                 json!({"reasoning":{"effort":"turbo"},"temperature":0.2})
             }
-            ProviderKind::Anthropic => unreachable!(),
         };
         let mut model = ModelSpec::new("gpt-5");
         model.extra_params = invalid_extra;
@@ -399,7 +312,6 @@ async fn openai_extra_effort_values_are_validated_before_http() {
         let wrong_type = match kind {
             ProviderKind::OpenAiChat => json!({"reasoning_effort":123}),
             ProviderKind::OpenAiResponses => json!({"reasoning":{"effort":123}}),
-            ProviderKind::Anthropic => unreachable!(),
         };
         let mut model = ModelSpec::new("gpt-5");
         model.extra_params = wrong_type;
@@ -453,14 +365,12 @@ async fn openai_valid_extra_overrides_the_model_effort() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         let valid_extra = match kind {
             ProviderKind::OpenAiChat => json!({"reasoning_effort":"high","temperature":0.2}),
             ProviderKind::OpenAiResponses => {
                 json!({"reasoning":{"effort":"high"},"temperature":0.2})
             }
-            ProviderKind::Anthropic => unreachable!(),
         };
         let mut model = ModelSpec::new("gpt-5");
         model.reasoning.enabled = true;
@@ -487,7 +397,6 @@ async fn openai_valid_extra_overrides_the_model_effort() {
                 assert_eq!(body["reasoning"]["effort"], "high");
                 assert_eq!(body["temperature"], 0.2);
             }
-            ProviderKind::Anthropic => unreachable!(),
         }
     }
 }
@@ -595,7 +504,6 @@ async fn explicit_reasoning_disable_cannot_be_reenabled_by_extra_params() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!(),
         };
         let mut model = ModelSpec::new("gpt-5");
         model.reasoning.explicitly_disabled = true;
@@ -621,7 +529,6 @@ async fn explicit_reasoning_disable_cannot_be_reenabled_by_extra_params() {
                 body.get("reasoning").is_none(),
                 "extra must not re-enable a disabled reasoning axis: {body}"
             ),
-            ProviderKind::Anthropic => unreachable!(),
         }
     }
 }
@@ -632,12 +539,10 @@ async fn valid_extra_can_override_an_invalid_model_effort() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         let valid_extra = match kind {
             ProviderKind::OpenAiChat => json!({"reasoning_effort":"high"}),
             ProviderKind::OpenAiResponses => json!({"reasoning":{"effort":"high"}}),
-            ProviderKind::Anthropic => unreachable!(),
         };
         let mut model = ModelSpec::new("gpt-5");
         model.reasoning.enabled = true;
@@ -659,7 +564,6 @@ async fn valid_extra_can_override_an_invalid_model_effort() {
         match kind {
             ProviderKind::OpenAiChat => assert_eq!(body["reasoning_effort"], "high"),
             ProviderKind::OpenAiResponses => assert_eq!(body["reasoning"]["effort"], "high"),
-            ProviderKind::Anthropic => unreachable!(),
         }
     }
 }
@@ -668,7 +572,6 @@ async fn valid_extra_can_override_an_invalid_model_effort() {
 async fn saved_effort_reaches_the_provider_after_two_configure_passes() {
     let input: crate::model::ModelConfigInput = serde_json::from_value(json!({
         "display_name": "test",
-        "type": "openai",
         "base_url": "https://example.invalid",
         "api_key": "test",
         "tooltip_data": "test",
@@ -679,14 +582,11 @@ async fn saved_effort_reaches_the_provider_after_two_configure_passes() {
         "context_options": ["200k"],
         "openai_endpoint": "",
         "context_window_tokens": null,
-        "max_completion_tokens": null,
-        "anthropic_max_tokens": null,
-        "thinking_budget_tokens": null
+        "max_completion_tokens": null
     }))
     .unwrap();
     let normalized = crate::model::normalize_model_input(&input).unwrap();
     let config = crate::model::ModelConfig {
-        model_type: normalized.model_type,
         effort_options: normalized.effort_options,
         default_effort: normalized.default_effort,
         ..Default::default()
@@ -695,7 +595,6 @@ async fn saved_effort_reaches_the_provider_after_two_configure_passes() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         let mut model = ModelSpec::new("gpt-5");
         // prepare pass and router pass, same rule, same result.
@@ -717,7 +616,6 @@ async fn saved_effort_reaches_the_provider_after_two_configure_passes() {
         match kind {
             ProviderKind::OpenAiChat => assert_eq!(body["reasoning_effort"], "high"),
             ProviderKind::OpenAiResponses => assert_eq!(body["reasoning"]["effort"], "high"),
-            ProviderKind::Anthropic => unreachable!(),
         }
     }
 }
@@ -726,7 +624,6 @@ async fn saved_effort_reaches_the_provider_after_two_configure_passes() {
 async fn saved_out_of_axis_effort_falls_back_before_provider() {
     let input: crate::model::ModelConfigInput = serde_json::from_value(json!({
         "display_name": "test",
-        "type": "openai",
         "base_url": "https://example.invalid",
         "api_key": "test",
         "tooltip_data": "test",
@@ -737,15 +634,12 @@ async fn saved_out_of_axis_effort_falls_back_before_provider() {
         "context_options": ["200k"],
         "openai_endpoint": "",
         "context_window_tokens": null,
-        "max_completion_tokens": null,
-        "anthropic_max_tokens": null,
-        "thinking_budget_tokens": null
+        "max_completion_tokens": null
     }))
     .unwrap();
     let normalized = crate::model::normalize_model_input(&input).unwrap();
     assert_eq!(normalized.default_effort.as_deref(), Some("low"));
     let config = crate::model::ModelConfig {
-        model_type: normalized.model_type,
         effort_options: normalized.effort_options,
         default_effort: normalized.default_effort,
         ..Default::default()
@@ -754,7 +648,6 @@ async fn saved_out_of_axis_effort_falls_back_before_provider() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic test"),
         };
         let mut model = ModelSpec::new("gpt-5");
         config.configure(&mut model);
@@ -775,134 +668,8 @@ async fn saved_out_of_axis_effort_falls_back_before_provider() {
         match kind {
             ProviderKind::OpenAiChat => assert_eq!(body["reasoning_effort"], "low"),
             ProviderKind::OpenAiResponses => assert_eq!(body["reasoning"]["effort"], "low"),
-            ProviderKind::Anthropic => unreachable!(),
         }
     }
-}
-
-#[tokio::test]
-async fn anthropic_fast_mode_sets_speed_and_the_beta_header() {
-    let mut model = ModelSpec::new("claude");
-    model.latency = ModelLatency::Fast;
-    let (events, body, headers) = capture(
-        ProviderKind::Anthropic,
-        anthropic_tail(),
-        model,
-        vec![],
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(body["speed"], "fast");
-    assert_eq!(
-        headers.get("anthropic-beta").unwrap(),
-        "fast-mode-2026-02-01"
-    );
-    // An explicit standard choice cannot be resurrected by saved extra params.
-    let mut standard = ModelSpec::new("claude");
-    standard.extra_params = json!({"speed":"fast"});
-    let (_, body, headers) = capture(
-        ProviderKind::Anthropic,
-        anthropic_tail(),
-        standard,
-        vec![],
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(body.get("speed").is_none(), "{body}");
-    assert!(headers.get("anthropic-beta").is_none());
-}
-
-#[tokio::test]
-async fn anthropic_thinking_budget_from_extra_params_cannot_exceed_max_tokens() {
-    let mut model = ModelSpec::new("claude");
-    model.reasoning.enabled = true;
-    model.extra_params = json!({"thinking":{"type":"enabled","budget_tokens":8192}});
-    let (events, body, _) = capture(
-        ProviderKind::Anthropic,
-        anthropic_tail(),
-        model,
-        vec![],
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Err(crate::Error::Config(_)))));
-    assert_eq!(body, Value::Null, "budget over max must fail before HTTP");
-    // The documented minimum also holds when the budget comes from extras.
-    let mut too_small = ModelSpec::new("claude");
-    too_small.reasoning.enabled = true;
-    too_small.extra_params = json!({"thinking":{"type":"enabled","budget_tokens":1024}});
-    let (events, body, _) = capture(
-        ProviderKind::Anthropic,
-        anthropic_tail(),
-        too_small,
-        vec![],
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(body["thinking"]["budget_tokens"], 1024);
-}
-
-#[tokio::test]
-async fn anthropic_stream_endings_distinguish_length_from_failure() {
-    // Truncation is a length signal, not a protocol error.
-    let (events, _, _) = capture(
-        ProviderKind::Anthropic,
-        vec![
-            json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
-            json!({"type":"message_stop"}),
-        ],
-        ModelSpec::new("claude"),
-        vec![],
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Ok(ModelEvent::Done(FinishReason::Length)))));
-    // A context-window stop is a provider failure, never a length finish that
-    // would authorize an automatic continuation.
-    let (events, _, _) = capture(
-        ProviderKind::Anthropic,
-        vec![
-            json!({"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"}}),
-        ],
-        ModelSpec::new("claude"),
-        vec![],
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Err(crate::Error::Provider(_)))));
-    assert!(!events
-        .iter()
-        .any(|event| matches!(event, Ok(ModelEvent::Done(_)))));
-    // EOF without message_stop is an explicit failure, not a completed turn.
-    let (events, _, _) = capture(
-        ProviderKind::Anthropic,
-        vec![json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"partial"}})],
-        ModelSpec::new("claude"),
-        vec![],
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, Err(crate::Error::Provider(message)) if message.contains("without message_stop"))));
-    assert!(!events
-        .iter()
-        .any(|event| matches!(event, Ok(ModelEvent::Done(_)))));
 }
 
 fn tool_result(parts: Vec<ToolResultPart>) -> ToolResultContent {
@@ -940,7 +707,6 @@ fn call_round(result: ToolResultContent) -> Vec<ProjectedMessage> {
                 reasoning: Vec::new(),
                 provider_message_id: None,
                 openai_phase: Default::default(),
-                anthropic_native_content: None,
                 lineage_tag: None,
 
                 text: String::new(),
@@ -1070,28 +836,6 @@ async fn chat_tool_delta_without_index_is_a_protocol_error() {
     assert!(!events
         .iter()
         .any(|event| matches!(event, Ok(ModelEvent::Done(_)))));
-}
-
-#[tokio::test]
-async fn anthropic_tool_results_keep_the_committed_error_flag() {
-    let mut result = tool_result(vec![ToolResultPart::text("Command failed")]);
-    result.is_error = true;
-    result.provider_parts = vec![ContentPart::Text {
-        text: "Command failed".into(),
-    }];
-    let (events, body, _) = capture(
-        ProviderKind::Anthropic,
-        anthropic_tail(),
-        ModelSpec::new("claude"),
-        call_round(result),
-        "conversation",
-        Some(4096),
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    let tool_result = &body["messages"][1]["content"][0];
-    assert_eq!(tool_result["type"], "tool_result");
-    assert_eq!(tool_result["is_error"], true);
 }
 
 #[tokio::test]
@@ -1304,7 +1048,6 @@ async fn prompt_cache_key_is_scoped_to_the_openai_conversation() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic tests"),
         };
         let (_, first, _) = capture(
             kind.clone(),
@@ -1348,46 +1091,8 @@ async fn openai_fast_tier_uses_the_documented_service_tier() {
         let events = match kind {
             ProviderKind::OpenAiChat => chat_stop(),
             ProviderKind::OpenAiResponses => responses_completed(),
-            ProviderKind::Anthropic => unreachable!("covered by the Anthropic tests"),
         };
         let (_, body, _) = capture(kind, events, model, vec![], "conversation", Some(4096)).await;
         assert_eq!(body["service_tier"], "fast");
     }
-}
-
-#[tokio::test]
-async fn anthropic_uses_the_documented_version_and_custom_headers_win() {
-    let mut model = ModelSpec::new("claude");
-    model.latency = ModelLatency::Fast;
-
-    let (events, _, headers) = capture_with_headers(
-        ProviderKind::Anthropic,
-        anthropic_tail(),
-        model.clone(),
-        &[],
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(headers["anthropic-version"], "2026-10-21");
-    assert_eq!(
-        headers["anthropic-beta"], "fast-mode-2026-02-01",
-        "fast mode keeps its documented beta header"
-    );
-
-    let (events, _, headers) = capture_with_headers(
-        ProviderKind::Anthropic,
-        anthropic_tail(),
-        model,
-        &[
-            ("anthropic-version", "2099-01-01"),
-            ("anthropic-beta", "custom-beta"),
-        ],
-    )
-    .await;
-    assert!(events.iter().all(Result::is_ok), "{events:?}");
-    assert_eq!(
-        headers["anthropic-version"], "2099-01-01",
-        "an explicit custom header keeps its priority"
-    );
-    assert_eq!(headers["anthropic-beta"], "custom-beta");
 }

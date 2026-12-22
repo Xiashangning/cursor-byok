@@ -69,7 +69,7 @@ Layer 1: Language Mechanics (HOW)
 
 ---
 
-## INSTRUCTIONS FOR CLAUDE
+## INSTRUCTIONS FOR AGENTS
 
 ### CRITICAL: Negotiation Protocol Trigger
 

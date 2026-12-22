@@ -52,9 +52,9 @@ async fn record_detailed_call(store: &Store, call_id: &str) {
 async fn insert_model(store: &Store) {
     sqlx::query(
         "INSERT INTO model_configs(
-            model_hash, sort_order, display_name, model_type, base_url, api_key,
+            model_hash, sort_order, display_name, base_url, api_key,
             tooltip_data, model_id, created_at_ms, updated_at_ms)
-         VALUES ('model', 0, 'Model', 'openai', 'https://example.com/v1/chat/completions',
+         VALUES ('model', 0, 'Model', 'https://example.com/v1/chat/completions',
                  'secret', 'Model', 'model', 1, 1)",
     )
     .execute(store.pool())

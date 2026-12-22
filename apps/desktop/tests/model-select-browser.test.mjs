@@ -11,7 +11,7 @@ import { ModelSelect } from ${JSON.stringify(modelSelect)};
 globalThis.t = (text, vars) => vars ? text.replace(/\\{(\\w+)\\}/g, (_, key) => vars[key]) : text;
 const options = [
   { value: 'a', label: 'Alpha', group: 'OpenAI' },
-  { value: 'c', label: 'Gamma', group: 'Anthropic' },
+  { value: 'c', label: 'Gamma', group: 'Other' },
   { value: 'b', label: 'Beta', group: 'OpenAI' },
 ];
 function App() {

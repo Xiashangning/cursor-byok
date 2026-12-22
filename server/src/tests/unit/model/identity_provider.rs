@@ -1,5 +1,4 @@
-use crate::model::{ModelDirectory, ModelSelection, Resolution};
-use crate::plugin::PluginModelDescriptor;
+use crate::model::{ModelDirectory, ModelSelection, PluginModelDescriptor, Resolution};
 
 fn descriptor(provider: &str, upstream: &str) -> PluginModelDescriptor {
     PluginModelDescriptor {
@@ -96,7 +95,7 @@ fn local_id_syntax_is_rejected_without_intercepting_ordinary_official_names() {
     }
     for name in [
         "gpt-5",
-        "claude-sonnet-4",
+        "gpt-5.4",
         "plugin-model",
         "plugins/gpt-5",
         "plugin:00:11:22",

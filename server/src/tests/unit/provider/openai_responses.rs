@@ -21,7 +21,6 @@ fn tool_history_strings_are_execution_text_not_json_string_values() {
                     reasoning: Vec::new(),
                     provider_message_id: None,
                     openai_phase: Default::default(),
-                    anthropic_native_content: None,
                     lineage_tag: None,
 
                     text: String::new(),
@@ -68,7 +67,6 @@ fn reasoning_replay_projects_response_items_to_valid_input_items() {
             reasoning: Vec::new(),
             provider_message_id: None,
             openai_phase: Default::default(),
-            anthropic_native_content: None,
             lineage_tag: None,
 
             text: String::new(),
@@ -592,7 +590,6 @@ async fn explicit_null_phase_is_kept_in_replay_and_dropped_from_provider_input()
             reasoning: Vec::new(),
             provider_message_id: None,
             openai_phase: Default::default(),
-            anthropic_native_content: None,
             lineage_tag: None,
         },
     };

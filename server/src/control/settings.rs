@@ -193,7 +193,7 @@ pub async fn update_commit(
     State(service): State<ControlService>,
     Json(settings): Json<CommitSettings>,
 ) -> Result<Json<CommitSettingsView>> {
-    let saved = service.set_commit_settings(settings).await?;
+    let saved = service.catalog().set_commit_settings(settings).await?;
     let default_locale = saved.prompt_locale;
     Ok(Json(CommitSettingsView::new(saved, default_locale)))
 }

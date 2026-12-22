@@ -1,13 +1,7 @@
 //! Verifies the local-agent management API (/byok/app/v1) gate end to end.
 use super::support;
-
 use std::{sync::Arc, time::Duration};
-
-use model::openai_model_input;
 use support::fixtures::temp_store;
-
-#[path = "../support/model.rs"]
-mod model;
 
 use axum::{
     body::{to_bytes, Body},
@@ -162,7 +156,7 @@ async fn enabled_application_api_can_add_a_model_and_change_settings() {
         "/byok/app/v1/models",
         Some(&auth),
         None,
-        json!({ "models": [openai_model_input("agent-model", None)] }),
+        json!({ "models": [support::model::openai_model_target("agent-model")] }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);

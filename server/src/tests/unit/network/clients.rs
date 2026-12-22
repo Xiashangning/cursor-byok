@@ -106,7 +106,7 @@ async fn provider_client_does_not_forward_authentication_across_redirects() {
 
         let response = client
             .post(format!("http://{origin_address}"))
-            .header("x-api-key", "anthropic-secret")
+            .header("x-api-key", "provider-secret")
             .header("authorization", "Bearer openai-secret")
             .header("x-goog-api-key", "google-secret")
             .header("x-provider-auth", "custom-secret")

@@ -2,7 +2,7 @@
 use super::support;
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,14 +19,11 @@ use cursor_server::{
         transport::TransportRegistry,
     },
     model::{
-        ContentPart, ModelConfigInput, ModelInvocation, ModelRequest, ModelSpec, ModelType,
-        ProjectedContent, PromptSpec, OPENAI_CHAT_ENDPOINT,
+        ContentPart, ModelConfigInput, ModelInvocation, ModelRequest, ModelSpec,
+        PluginModelDescriptor, ProjectedContent, PromptSpec, OPENAI_CHAT_ENDPOINT,
     },
     network::NetworkClients,
-    plugin::{
-        InstallPluginResponse, PluginModelDescriptor, PluginRegistry, PluginRuntime,
-        PluginRuntimeState,
-    },
+    plugin::{InstallPluginResponse, PluginRegistry, PluginRuntime},
     provider::{FinishReason, ModelEvent, Provider, ProviderRouter},
     store::{
         CommitMode, CommitPromptLocale, CommitSettings, PluginModelOverride, TabMode, TabSettings,
@@ -60,7 +57,6 @@ fn model_input(model_id: &str) -> ModelConfigInput {
         sort_order: 1,
         display_name: "Qwen Flash".into(),
         group_name: None,
-        model_type: ModelType::OpenAi,
         base_url: "https://example.com/v1".into(),
         use_full_url: false,
         api_key: "test-key".into(),
@@ -76,12 +72,8 @@ fn model_input(model_id: &str) -> ModelConfigInput {
         openai_extra_params: serde_json::json!({}),
         custom_headers_enabled: false,
         custom_headers: serde_json::json!({}),
-        anthropic_extra_params_enabled: false,
-        anthropic_extra_params: serde_json::json!({}),
         context_window_tokens: None,
         max_completion_tokens: None,
-        anthropic_max_tokens: None,
-        thinking_budget_tokens: None,
         supports_images: false,
     }
 }
@@ -212,13 +204,15 @@ async fn direct_commit_uses_cursor_upstream_even_when_tab_has_a_custom_destinati
 #[tokio::test]
 async fn a_removed_commit_destination_is_rejected_instead_of_migrated() {
     let (directory, store) = temp_store().await;
-    let saved = store
-        .set_commit_settings(CommitSettings {
+    let saved = cursor_server::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
             mode: cursor_server::store::CommitMode::Custom,
             model_id: "  ".into(),
             ..Default::default()
-        })
-        .await;
+        },
+    )
+    .await;
     assert!(
         saved.is_err(),
         "a custom destination without a model must be refused"
@@ -300,15 +294,17 @@ async fn third_party_commit_reaches_only_the_selected_model_endpoint() {
     input.base_url = format!("{model_url}/v1/chat/completions");
     input.use_full_url = true;
     input.api_key = "third-party-key".into();
-    let model = store.create_model(&input).await.unwrap();
-    store
-        .set_commit_settings(CommitSettings {
+    let model = support::model::create_model(&store, &input).await;
+    cursor_server::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
             mode: cursor_server::store::CommitMode::Custom,
             model_id: model.model_hash.clone(),
             ..Default::default()
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
 
     let clients = NetworkClients::new(store.clone());
     let plugins = PluginRegistry::at(
@@ -380,20 +376,19 @@ async fn third_party_commit_reaches_only_the_selected_model_endpoint() {
 #[tokio::test]
 async fn commit_message_is_generated_through_configured_model() {
     let (_directory, store) = temp_store().await;
-    let created = store
-        .create_model(&model_input("qwen/qwen3-flash"))
-        .await
-        .unwrap();
-    store
-        .set_commit_settings(CommitSettings {
+    let created = support::model::create_model(&store, &model_input("qwen/qwen3-flash")).await;
+    cursor_server::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
             mode: cursor_server::store::CommitMode::Custom,
             parameters: Default::default(),
             model_id: created.model_hash.clone(),
             prompt: String::new(),
             prompt_locale: CommitPromptLocale::ZhCn,
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
     let provider = FakeProvider::default();
     provider.push(vec![
         ModelEvent::TextStart,
@@ -431,20 +426,19 @@ async fn commit_message_is_generated_through_configured_model() {
 #[tokio::test]
 async fn custom_prompt_and_model_from_commit_settings_are_used() {
     let (_directory, store) = temp_store().await;
-    let created = store
-        .create_model(&model_input("qwen/qwen3-coder"))
-        .await
-        .unwrap();
-    store
-        .set_commit_settings(CommitSettings {
+    let created = support::model::create_model(&store, &model_input("qwen/qwen3-coder")).await;
+    cursor_server::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
             mode: cursor_server::store::CommitMode::Custom,
             parameters: Default::default(),
             model_id: created.model_hash,
             prompt: "自定义提交提示词".into(),
             prompt_locale: CommitPromptLocale::ZhCn,
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
     let provider = FakeProvider::default();
     provider.push(vec![
         ModelEvent::TextDelta("chore: 清理旧代码".into()),
@@ -494,18 +488,17 @@ async fn deleting_selected_commit_model_routes_the_next_request_to_cursor_upstre
             .unwrap();
     });
     let (directory, store) = temp_store().await;
-    let model = store
-        .create_model(&model_input("deleted-model"))
-        .await
-        .unwrap();
-    store
-        .set_commit_settings(CommitSettings {
+    let model = support::model::create_model(&store, &model_input("deleted-model")).await;
+    cursor_server::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
             mode: cursor_server::store::CommitMode::Custom,
             model_id: model.model_hash.clone(),
             ..Default::default()
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
     store
         .set_tab_settings(cursor_server::store::TabSettings {
             mode: cursor_server::store::TabMode::Custom,
@@ -513,7 +506,7 @@ async fn deleting_selected_commit_model_routes_the_next_request_to_cursor_upstre
         })
         .await
         .unwrap();
-    store.delete_model(&model.model_hash).await.unwrap();
+    support::model::delete_model(&store, &model.model_hash).await;
     assert!(store.commit_settings().await.unwrap().is_direct());
     let clients = NetworkClients::new(store.clone());
     let provider = FakeProvider::default();
@@ -586,21 +579,21 @@ async fn commit_message_errors_map_to_status_and_payload() {
         ),
     ] {
         let (_directory, store) = temp_store().await;
-        let model_id = store
-            .create_model(&model_input("qwen/qwen3-flash"))
+        let model_id = support::model::create_model(&store, &model_input("qwen/qwen3-flash"))
             .await
-            .unwrap()
             .model_hash;
-        store
-            .set_commit_settings(CommitSettings {
+        cursor_server::model_catalog::test_support::write_commit_settings(
+            &store,
+            CommitSettings {
                 mode: cursor_server::store::CommitMode::Custom,
                 parameters: Default::default(),
                 model_id: model_id.clone(),
                 prompt: String::new(),
                 prompt_locale: CommitPromptLocale::ZhCn,
-            })
-            .await
-            .unwrap();
+            },
+        )
+        .await
+        .unwrap();
         if !configured_model {
             // A dangling selection is corrupt state, not normal model deletion:
             // the supported delete API now restores Cursor's default direct path.
@@ -722,48 +715,6 @@ fn host_deno() -> PathBuf {
     path
 }
 
-/// Places the host Deno where the production installer would put it and lets
-/// `PluginRuntime` validate it. The plugin data, runtime and SDK all stay under
-/// the test's temporary data directory.
-async fn ready_plugin_runtime(data_root: &Path) -> PluginRuntime {
-    let asset = cursor_server::deno::RuntimeAsset::current()
-        .expect("integration tests run on a supported platform");
-    let runtime_root = data_root.join("plugins/runtime");
-    let executable = runtime_root
-        .join("deno")
-        .join(format!("v{}", cursor_server::deno::version()))
-        .join(asset.target)
-        .join(asset.executable_name());
-    std::fs::create_dir_all(
-        executable
-            .parent()
-            .expect("runtime executable has a parent directory"),
-    )
-    .unwrap();
-    std::fs::copy(host_deno(), &executable).expect("copy the host Deno into the runtime layout");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let runtime = PluginRuntime::at(runtime_root).unwrap();
-    for _ in 0..1200 {
-        let status = runtime.status();
-        match status.state {
-            PluginRuntimeState::Ready => return runtime,
-            PluginRuntimeState::Failed => panic!(
-                "plugin runtime validation failed: {}",
-                status.error.unwrap_or_default()
-            ),
-            _ => tokio::time::sleep(Duration::from_millis(25)).await,
-        }
-    }
-    panic!(
-        "plugin runtime did not become ready: {:?}",
-        runtime.status()
-    );
-}
-
 /// Installs the fixture through the public user-install path, which also runs
 /// the real model sync worker.
 async fn install_commit_plugin(plugins: &PluginRegistry) -> PluginModelDescriptor {
@@ -821,8 +772,8 @@ impl PluginCommit {
         let mut input = model_input("qwen/builtin-bystander");
         input.base_url = format!("{builtin}/v1/chat/completions");
         input.use_full_url = true;
-        store.create_model(&input).await.unwrap();
-        let runtime = ready_plugin_runtime(directory.path()).await;
+        support::model::create_model(&store, &input).await;
+        let runtime = support::deno::ready_plugin_runtime(directory.path(), &host_deno()).await;
         let plugins = PluginRegistry::at(
             store.clone(),
             runtime,
@@ -861,7 +812,7 @@ impl PluginCommit {
     }
 
     async fn select(&self, model_id: &str) {
-        self.store
+        cursor_server::model_catalog::ModelCatalog::new(self.store.clone(), self.plugins.clone())
             .set_commit_settings(CommitSettings {
                 mode: CommitMode::Custom,
                 model_id: model_id.into(),
@@ -884,7 +835,7 @@ async fn commit_settings_put_over_http_accepts_both_sources_and_rejects_unavaila
     use serde_json::{json, Value};
 
     let (directory, store) = temp_store().await;
-    let runtime = ready_plugin_runtime(directory.path()).await;
+    let runtime = support::deno::ready_plugin_runtime(directory.path(), &host_deno()).await;
     let plugins = PluginRegistry::at(
         store.clone(),
         runtime.clone(),
@@ -897,7 +848,7 @@ async fn commit_settings_put_over_http_accepts_both_sources_and_rejects_unavaila
         capture_any("unused").await;
     let mut input = model_input("builtin");
     input.base_url = format!("{endpoint}/v1");
-    let builtin = store.create_model(&input).await.unwrap();
+    let builtin = support::model::create_model(&store, &input).await;
     let clients = NetworkClients::new(store.clone());
     let service = ControlService::at(
         store.clone(),
@@ -1163,15 +1114,14 @@ async fn plugin_output_token_limit_is_the_minimum_of_request_and_descriptor() {
         (Some(4096), None, Some(4096)),
         (None, None, None),
     ] {
+        let over = PluginModelOverride {
+            max_output_tokens: descriptor,
+            ..Default::default()
+        };
+        let stored = (over != PluginModelOverride::default()).then_some(over);
         fixture
             .store
-            .set_plugin_model_override(
-                &fixture.model.id,
-                PluginModelOverride {
-                    max_output_tokens: descriptor,
-                    ..Default::default()
-                },
-            )
+            .save_plugin_model_override(&fixture.model.id, stored)
             .await
             .unwrap();
         assert_eq!(
@@ -1253,7 +1203,18 @@ async fn an_unknown_plugin_commit_model_is_rejected_before_any_destination() {
         "commit",
         "commit/missing",
     );
-    fixture.select(&unknown).await;
+    // The save path rejects unknown plugin selections; seed the persisted
+    // dangling setting directly to exercise request-time rejection.
+    cursor_server::model_catalog::test_support::write_commit_settings(
+        &fixture.store,
+        CommitSettings {
+            mode: CommitMode::Custom,
+            model_id: unknown,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
     let marker = "unknown-private-diff";
     let response = post_commit_message(

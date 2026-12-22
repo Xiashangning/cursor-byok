@@ -1,4 +1,4 @@
-use crate::model::{ModelConfigInput, ModelDirectory, ModelType};
+use crate::model::{ModelConfigInput, ModelDirectory};
 #[path = "identity_provider.rs"]
 mod identity_provider;
 
@@ -7,7 +7,7 @@ const BUILTIN_VECTOR_2_EXPECTED: &str = "339e95";
 
 fn input() -> ModelConfigInput {
     serde_json::from_value(serde_json::json!({
-        "type": "openai", "display_name": "Display", "tooltip_data": "Tooltip",
+        "display_name": "Display", "tooltip_data": "Tooltip",
         "base_url": "https://api.example.com", "model_id": "provider-model-a",
         "api_key": "secret-key-1"
     }))
@@ -78,9 +78,16 @@ fn full_url_does_not_hide_request_protocol() {
     let responses = ModelDirectory::builtin_model_id(&model).unwrap();
     model.openai_endpoint = crate::model::OPENAI_CHAT_ENDPOINT.into();
     let chat = ModelDirectory::builtin_model_id(&model).unwrap();
-    model.model_type = ModelType::Anthropic;
-    let anthropic = ModelDirectory::builtin_model_id(&model).unwrap();
     assert_ne!(responses, chat);
-    assert_ne!(responses, anthropic);
-    assert_ne!(chat, anthropic);
+}
+
+#[test]
+fn full_url_trailing_slash_changes_identity() {
+    let mut model = input();
+    model.use_full_url = true;
+    model.base_url = "https://api.example.com/v1/responses/".into();
+    let with_slash = ModelDirectory::builtin_model_id(&model).unwrap();
+    model.base_url = "https://api.example.com/v1/responses".into();
+    let without_slash = ModelDirectory::builtin_model_id(&model).unwrap();
+    assert_ne!(with_slash, without_slash);
 }

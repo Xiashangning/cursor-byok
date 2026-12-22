@@ -54,6 +54,26 @@ fn explicit_root_preserves_runtime_initialization() {
     }
 }
 
+#[test]
+fn test_unready_toggle_suppresses_bundled_runtime_without_affecting_others() {
+    let directory = tempfile::tempdir().unwrap();
+    let bundled_a = directory.path().join("deno-a");
+    let bundled_b = directory.path().join("deno-b");
+    let runtime_a =
+        PluginRuntime::with_bundled(directory.path().join("managed-a"), Some(bundled_a.clone()))
+            .unwrap();
+    let runtime_b =
+        PluginRuntime::with_bundled(directory.path().join("managed-b"), Some(bundled_b.clone()))
+            .unwrap();
+    assert_eq!(runtime_a.executable(), Some(bundled_a.clone()));
+    assert_eq!(runtime_b.executable(), Some(bundled_b.clone()));
+    runtime_a.set_test_executable(None);
+    assert_eq!(runtime_a.executable(), None);
+    assert_eq!(runtime_b.executable(), Some(bundled_b));
+    runtime_a.set_test_executable(Some(bundled_a.clone()));
+    assert_eq!(runtime_a.executable(), Some(bundled_a));
+}
+
 #[tokio::test]
 async fn bundled_runtime_is_ready_without_downloading() {
     let directory = tempfile::tempdir().unwrap();

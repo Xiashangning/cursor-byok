@@ -29,7 +29,7 @@ struct PluginRuntimeInner {
     /// second cached readiness flag.
     state: Mutex<RuntimeState>,
     #[cfg(test)]
-    test_executable: Option<PathBuf>,
+    test_executable: Mutex<Option<Option<PathBuf>>>,
 }
 
 #[derive(Default)]
@@ -123,7 +123,7 @@ impl PluginRuntime {
                 bundled_executable,
                 state: Mutex::new(RuntimeState::default()),
                 #[cfg(test)]
-                test_executable: None,
+                test_executable: Mutex::new(None),
             }),
         };
         if runtime.inner.bundled_executable.is_none() {
@@ -164,14 +164,21 @@ impl PluginRuntime {
         let mut runtime = Self::at(root)?;
         Arc::get_mut(&mut runtime.inner)
             .expect("new runtime")
-            .test_executable = Some(executable);
+            .test_executable = Mutex::new(Some(Some(executable)));
         Ok(runtime)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_executable(&self, executable: Option<PathBuf>) {
+        *self.inner.test_executable.lock() = Some(executable);
     }
 
     pub fn executable(&self) -> Option<PathBuf> {
         #[cfg(test)]
-        if let Some(path) = &self.inner.test_executable {
-            return Some(path.clone());
+        match self.inner.test_executable.lock().clone() {
+            Some(Some(path)) => return Some(path),
+            Some(None) => return None,
+            None => {}
         }
         if let Some(path) = &self.inner.bundled_executable {
             return Some(path.clone());

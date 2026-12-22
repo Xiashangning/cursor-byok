@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { api, updateCachedDisabledStates, type CursorHarnessStatus, type LlmCall, type Model, type ModelInput, type Overview, type PluginDescriptor, type PluginRuntimeStatus, type PortSettings, type PortSettingsPatch } from "../api";
+import { api, updateCachedDisabledStates, type CursorHarnessStatus, type LlmCall, type Model, type ModelBatchUpdateItem, type ModelTargetInput, type Overview, type PluginDescriptor, type PluginModelDescriptor, type PluginRuntimeStatus, type PortSettings, type PortSettingsPatch } from "../api";
 import * as pluginCache from "../api";
 import { readDesktopSettings, updateDesktopSettings } from "../settings/desktopSettings";
 import { appliedTheme, applyTheme, isThemeId, type ThemeId } from "../theme/theme";
@@ -73,6 +73,40 @@ function setError(cause: unknown) {
 
 function clearError() {
   update({ error: null });
+}
+
+function errorStatus(cause: unknown): number | null {
+  if (typeof cause !== "object" || cause === null) return null;
+  const status = (cause as { status?: unknown }).status;
+  return typeof status === "number" ? status : null;
+}
+
+/** Replace affected models with the server's canonical returned models in
+ *  request order and drop replaced old hashes; never guess an identity hash. */
+function adoptCanonicalModels(previousHashes: string[], canonical: Model[]) {
+  const oldToNew = previousHashes.length === canonical.length
+    ? new Map(previousHashes.map((hash, index) => [hash, canonical[index]]))
+    : new Map<string, Model>();
+  const affected = new Set(previousHashes);
+  const next: Model[] = [];
+  const used = new Set<string>();
+  for (const model of snapshot.models) {
+    const replacement = oldToNew.get(model.model_hash);
+    if (replacement) {
+      next.push(replacement);
+      used.add(replacement.model_hash);
+    } else if (!affected.has(model.model_hash)) {
+      next.push(model);
+      used.add(model.model_hash);
+    }
+  }
+  for (const model of canonical) {
+    if (!used.has(model.model_hash)) {
+      next.push(model);
+      used.add(model.model_hash);
+    }
+  }
+  update({ models: next });
 }
 
 async function loadPluginDirectory() {
@@ -150,6 +184,11 @@ export const appStore = {
     try {
       await api.deleteModel(modelHash);
     } catch (cause) {
+      if (errorStatus(cause) === 404) {
+        // The server already holds the authoritative post-deletion state.
+        // Refresh models, Commit, and Calls, then keep the missing-model error.
+        await appStore.refresh();
+      }
       setError(cause);
       return false;
     }
@@ -211,6 +250,26 @@ export const appStore = {
   async refreshPlugins() {
     await loadPluginDirectory();
   },
+  /** Replace the matching model in the loaded plugin directory with the
+   *  server's canonical save result before the follow-up directory sync. */
+  adoptPluginModel(descriptor: PluginModelDescriptor) {
+    let found = false;
+    const plugins = snapshot.plugins.map((plugin) => {
+      let pluginFound = false;
+      const providers = plugin.providers.map((provider) => {
+        const index = provider.models.findIndex((model) => model.id === descriptor.id);
+        if (index < 0) return provider;
+        pluginFound = true;
+        const models = provider.models.slice();
+        models[index] = descriptor;
+        return { ...provider, models };
+      });
+      if (!pluginFound) return plugin;
+      found = true;
+      return { ...plugin, providers };
+    });
+    if (found) update({ plugins });
+  },
   async setCursorEnabled(enabled: boolean) {
     update({ cursorBusy: true });
     clearError();
@@ -222,11 +281,12 @@ export const appStore = {
     }
     finally { update({ cursorBusy: false }); }
   },
-  async createModels(models: ModelInput[]) {
+  async createModels(models: ModelTargetInput[]) {
     update({ cursorBusy: true });
     clearError();
     try {
       const created = await api.createModels(models);
+      adoptCanonicalModels([], created);
       await appStore.refresh();
       return created;
     } catch (cause) {
@@ -234,11 +294,16 @@ export const appStore = {
       return null;
     } finally { update({ cursorBusy: false }); }
   },
-  async updateCursorModel(hash: string, model: ModelInput) {
+  async updateCursorModel(hash: string, model: ModelTargetInput) {
+    const updated = await appStore.updateCursorModels([{ current_hash: hash, input: model }]);
+    return updated?.[0] ?? null;
+  },
+  async updateCursorModels(items: ModelBatchUpdateItem[]) {
     update({ cursorBusy: true });
     clearError();
     try {
-      const updated = await api.updateModel(hash, model);
+      const updated = await api.updateModelsBatch(items);
+      adoptCanonicalModels(items.map((item) => item.current_hash), updated);
       await appStore.refresh();
       return updated;
     } catch (cause) {
@@ -246,11 +311,12 @@ export const appStore = {
       return null;
     } finally { update({ cursorBusy: false }); }
   },
-  async duplicateCursorModel(hash: string, input: { display_name: string; sort_order: number }) {
+  async duplicateCursorModel(sourceHash: string, input: ModelTargetInput) {
     update({ cursorBusy: true });
     clearError();
     try {
-      const created = await api.duplicateModel(hash, input);
+      const created = await api.duplicateModel(sourceHash, input);
+      adoptCanonicalModels([], [created]);
       await appStore.refresh();
       return created;
     } catch (cause) {
@@ -259,17 +325,18 @@ export const appStore = {
     } finally { update({ cursorBusy: false }); }
   },
   async reorderCursorModels(modelHashes: string[]) {
+    const staleOrderMessage = t("模型配置已发生变化，请刷新后重试");
     const previous = snapshot.models;
     const byHash = new Map(previous.map((model) => [model.model_hash, model]));
     if (modelHashes.length !== previous.length || new Set(modelHashes).size !== previous.length) {
-      setError(t("模型配置已发生变化，请刷新后重试"));
+      setError(staleOrderMessage);
       return false;
     }
     const reordered: Model[] = [];
     for (const [index, hash] of modelHashes.entries()) {
       const model = byHash.get(hash);
       if (!model) {
-        setError(t("模型配置已发生变化，请刷新后重试"));
+        setError(staleOrderMessage);
         return false;
       }
       reordered.push({ ...model, sort_order: index + 1 });
@@ -281,7 +348,12 @@ export const appStore = {
       return true;
     } catch (cause) {
       update({ models: previous });
-      setError(cause);
+      if (errorStatus(cause) === 409) {
+        await appStore.refresh();
+        setError(staleOrderMessage);
+      } else {
+        setError(cause);
+      }
       return false;
     } finally {
       update({ cursorBusy: false });

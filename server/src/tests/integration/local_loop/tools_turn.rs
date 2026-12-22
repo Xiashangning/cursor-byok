@@ -211,18 +211,14 @@ async fn harness_with_tools(
         .await
         .unwrap();
     });
-    let model = store
-        .create_model(&support::openai_model_input("byok-model", None))
-        .await
-        .unwrap();
+    let model =
+        support::create_model(&store, &support::openai_model_input("byok-model", None)).await;
     let model_hash = model.model_hash.clone();
     let mut input = model.into_input();
     input.base_url = format!("http://{provider_address}/v1/chat/completions");
     input.use_full_url = true;
-    let model_hash = store
-        .update_model(&model_hash, &input)
+    let model_hash = support::update_model(&store, &model_hash, &input)
         .await
-        .unwrap()
         .model_hash;
 
     let data_dir = directory.path().join("data");

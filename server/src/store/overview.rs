@@ -212,12 +212,9 @@ fn token_usage_buckets(
 }
 
 fn fresh_input_sql() -> &'static str {
-    "CASE
-        WHEN request_type = 'anthropic' THEN MAX(0, COALESCE(input_tokens, 0))
-        ELSE MAX(0, COALESCE(input_tokens, 0)
-            - COALESCE(cache_read_tokens, 0)
-            - COALESCE(cache_write_tokens, 0))
-     END"
+    "MAX(0, COALESCE(input_tokens, 0)
+        - COALESCE(cache_read_tokens, 0)
+        - COALESCE(cache_write_tokens, 0))"
 }
 
 /// Builds a WHERE clause from the optional filters. A provided time range binds

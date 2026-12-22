@@ -230,7 +230,6 @@ fn assistant_content(message: &inference_pb::InferenceCoreMessage) -> Result<Pro
             (None, Some(true)) => OpenAiPhase::Null,
             _ => OpenAiPhase::Unset,
         },
-        anthropic_native_content: message.anthropic_native_content.clone(),
         lineage_tag: message.lineage_tag.clone(),
     })
 }
@@ -661,7 +660,6 @@ pub struct StreamAccumulator {
     text_parts: Vec<String>,
     current_text: Option<String>,
     reasoning: Vec<ReasoningPart>,
-    reasoning_blocks: BTreeMap<usize, ReasoningPart>,
     current_thinking: Option<String>,
     order: Vec<PartOrder>,
     calls: Vec<ToolCallContent>,
@@ -669,7 +667,6 @@ pub struct StreamAccumulator {
     response_id: String,
     response_model: String,
     response_created_at: i64,
-    provider_kind: Option<String>,
     openai_phase: OpenAiPhase,
     dispatch_at: Option<std::time::Instant>,
     first_output: bool,
@@ -908,84 +905,38 @@ fn replay_frames(replay: &ProviderReplayState, state: &mut StreamAccumulator) {
     let Some(value) = replay_payload(replay) else {
         return;
     };
-    match replay.provider_kind.as_str() {
-        "anthropic" => {
-            let Some(blocks) = value.get("blocks").and_then(Value::as_array) else {
-                return;
-            };
-            for block in blocks {
-                let index = block
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .map(|index| index as usize)
-                    .unwrap_or_else(|| state.reasoning_blocks.len());
-                let part = match block.get("type").and_then(Value::as_str) {
-                    Some("thinking") => Some(ReasoningPart {
-                        text: block
-                            .get("thinking")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        signature: block
-                            .get("signature")
-                            .and_then(Value::as_str)
-                            .filter(|signature| !signature.is_empty())
-                            .map(str::to_owned),
-                        ..Default::default()
-                    }),
-                    Some("redacted_thinking") => Some(ReasoningPart {
-                        redacted: true,
-                        redacted_data: block.get("data").and_then(Value::as_str).map(str::to_owned),
-                        ..Default::default()
-                    }),
-                    _ => None,
-                };
-                if let Some(part) = part {
-                    state.reasoning_blocks.insert(index, part);
-                }
-            }
-            if !state.reasoning_blocks.is_empty() {
-                state.reasoning = state.reasoning_blocks.values().cloned().collect();
-            }
-            state.provider_kind = Some("anthropic".into());
+    if replay.provider_kind != "openai_responses" {
+        return;
+    }
+    let Some(items) = value.get("items").and_then(Value::as_array) else {
+        return;
+    };
+    let messages = items
+        .iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("message"))
+        .collect::<Vec<_>>();
+    if let [message] = messages.as_slice() {
+        state.openai_phase = responses_phase(message);
+    }
+    let reasoning_items = items
+        .iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("reasoning"))
+        .collect::<Vec<_>>();
+    if reasoning_items.is_empty() {
+        return;
+    }
+    for (index, item) in reasoning_items.iter().enumerate() {
+        let data = item.to_string();
+        if let Some(part) = state.reasoning.get_mut(index) {
+            part.redacted = true;
+            part.redacted_data = Some(data);
+        } else {
+            state.reasoning.push(ReasoningPart {
+                redacted: true,
+                redacted_data: Some(data),
+                ..Default::default()
+            });
         }
-        "openai_responses" => {
-            let Some(items) = value.get("items").and_then(Value::as_array) else {
-                return;
-            };
-            state.provider_kind = Some("openai_responses".into());
-            let messages = items
-                .iter()
-                .filter(|item| item.get("type").and_then(Value::as_str) == Some("message"))
-                .collect::<Vec<_>>();
-            if let [message] = messages.as_slice() {
-                state.openai_phase = responses_phase(message);
-            }
-            let reasoning_items = items
-                .iter()
-                .filter(|item| item.get("type").and_then(Value::as_str) == Some("reasoning"))
-                .collect::<Vec<_>>();
-            if reasoning_items.is_empty() {
-                return;
-            }
-            for (index, item) in reasoning_items.iter().enumerate() {
-                let data = item.to_string();
-                if let Some(part) = state.reasoning.get_mut(index) {
-                    part.redacted = true;
-                    part.redacted_data = Some(data);
-                } else {
-                    state.reasoning.push(ReasoningPart {
-                        redacted: true,
-                        redacted_data: Some(data),
-                        ..Default::default()
-                    });
-                }
-            }
-        }
-        "openai_chat" => {
-            state.provider_kind = Some("openai_chat".into());
-        }
-        _ => {}
     }
 }
 
@@ -996,70 +947,29 @@ pub fn replay_responses(
     let Some(value) = replay_payload(replay) else {
         return responses;
     };
-    match replay.provider_kind.as_str() {
-        "anthropic" => {
-            let Some(blocks) = value.get("blocks").and_then(Value::as_array) else {
-                return responses;
-            };
-            for block in blocks {
-                let kind = block.get("type").and_then(Value::as_str);
-                let part = match kind {
-                    Some("thinking") => {
-                        let signature = block
-                            .get("signature")
-                            .and_then(Value::as_str)
-                            .filter(|signature| !signature.is_empty())
-                            .map(str::to_owned);
-                        if signature.is_none() {
-                            continue;
-                        }
-                        inference_pb::InferenceThinkingStreamPart {
-                            text: String::new(),
-                            signature,
-                            is_final: true,
-                            ..Default::default()
-                        }
-                    }
-                    Some("redacted_thinking") => inference_pb::InferenceThinkingStreamPart {
+    if replay.provider_kind != "openai_responses" {
+        return responses;
+    }
+    let Some(items) = value.get("items").and_then(Value::as_array) else {
+        return responses;
+    };
+    for item in items {
+        if item.get("type").and_then(Value::as_str) != Some("reasoning") {
+            continue;
+        }
+        responses.push(inference_pb::InferenceStreamResponse {
+            response: Some(
+                inference_pb::inference_stream_response::Response::ThinkingPart(
+                    inference_pb::InferenceThinkingStreamPart {
                         text: String::new(),
-                        redacted_data: block.get("data").and_then(Value::as_str).map(str::to_owned),
+                        redacted_data: Some(item.to_string()),
                         is_final: true,
                         ..Default::default()
                     },
-                    _ => continue,
-                };
-                responses.push(inference_pb::InferenceStreamResponse {
-                    response: Some(
-                        inference_pb::inference_stream_response::Response::ThinkingPart(part),
-                    ),
-                    ..Default::default()
-                });
-            }
-        }
-        "openai_responses" => {
-            let Some(items) = value.get("items").and_then(Value::as_array) else {
-                return responses;
-            };
-            for item in items {
-                if item.get("type").and_then(Value::as_str) != Some("reasoning") {
-                    continue;
-                }
-                responses.push(inference_pb::InferenceStreamResponse {
-                    response: Some(
-                        inference_pb::inference_stream_response::Response::ThinkingPart(
-                            inference_pb::InferenceThinkingStreamPart {
-                                text: String::new(),
-                                redacted_data: Some(item.to_string()),
-                                is_final: true,
-                                ..Default::default()
-                            },
-                        ),
-                    ),
-                    ..Default::default()
-                });
-            }
-        }
-        _ => {}
+                ),
+            ),
+            ..Default::default()
+        });
     }
     responses
 }
@@ -1089,11 +999,6 @@ pub fn response_info(
     } else {
         (Vec::new(), Vec::new())
     };
-    let anthropic_native_content = state
-        .provider_kind
-        .as_deref()
-        .filter(|kind| *kind == "anthropic")
-        .and_then(|_| anthropic_native_content(state, order_complete));
     let (openai_phase, openai_phase_null) = match &state.openai_phase {
         OpenAiPhase::Value(phase) => (Some(phase.clone()), None),
         OpenAiPhase::Null => (None, Some(true)),
@@ -1122,7 +1027,6 @@ pub fn response_info(
             .then(|| state.response_id.clone()),
         assistant_part_order,
         assistant_text_parts,
-        anthropic_native_content,
         openai_phase,
         openai_phase_null,
         lineage_tag: None,
@@ -1156,88 +1060,6 @@ pub fn response_info(
         ),
         ..Default::default()
     }
-}
-
-fn anthropic_native_content(state: &StreamAccumulator, ordered: bool) -> Option<String> {
-    let mut blocks = Vec::new();
-    if ordered {
-        let mut reasoning = 0;
-        let mut text = 0;
-        let mut calls = 0;
-        for kind in &state.order {
-            match kind {
-                PartOrder::Reasoning => {
-                    if let Some(part) = state.reasoning.get(reasoning) {
-                        blocks.push(native_reasoning(part));
-                        reasoning += 1;
-                    }
-                }
-                PartOrder::Text => {
-                    if let Some(value) = state.text_parts.get(text) {
-                        blocks.push(json!({"type": "text", "text": value}));
-                        text += 1;
-                    }
-                }
-                PartOrder::ToolCall => {
-                    if let Some(call) = state.calls.get(calls) {
-                        blocks.push(native_tool(call));
-                        calls += 1;
-                    }
-                }
-            }
-        }
-    } else {
-        blocks.extend(state.reasoning.iter().map(native_reasoning));
-        blocks.extend(
-            state
-                .text_parts
-                .iter()
-                .map(|text| json!({"type": "text", "text": text})),
-        );
-        blocks.extend(state.calls.iter().map(native_tool));
-    }
-    if blocks.is_empty() {
-        None
-    } else {
-        serde_json::to_string(&blocks).ok()
-    }
-}
-
-fn native_reasoning(part: &ReasoningPart) -> Value {
-    if part.redacted {
-        return json!({
-            "type": "redacted_thinking",
-            "data": part.redacted_data.clone().unwrap_or_default(),
-        });
-    }
-    let mut block = json!({"type": "thinking", "thinking": part.text});
-    if let Some(signature) = &part.signature {
-        block["signature"] = json!(signature);
-    }
-    block
-}
-
-fn native_tool(call: &ToolCallContent) -> Value {
-    let input = if let Some(object) = call.arguments.as_object() {
-        Value::Object(object.clone())
-    } else if let Some(raw) = call.raw_arguments.as_deref() {
-        if call.name == "ApplyPatch" {
-            json!({"patch": raw})
-        } else {
-            serde_json::from_str::<Value>(raw)
-                .ok()
-                .filter(Value::is_object)
-                .unwrap_or_else(|| Value::Object(Map::new()))
-        }
-    } else {
-        Value::Object(Map::new())
-    };
-    json!({
-        "type": "tool_use",
-        "id": call.call_id,
-        "name": call.name,
-        "input": input,
-    })
 }
 
 fn reasoning_part(part: &ReasoningPart) -> inference_pb::InferenceReasoningPart {

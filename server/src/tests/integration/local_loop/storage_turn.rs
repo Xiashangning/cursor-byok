@@ -139,14 +139,12 @@ async fn harness(mode: ProviderMode) -> Harness {
         Arc::clone(&release),
     )
     .await;
-    let model = store
-        .create_model(&support::openai_model_input("byok-model", None))
-        .await
-        .unwrap();
+    let model =
+        support::create_model(&store, &support::openai_model_input("byok-model", None)).await;
     let mut input = model.clone().into_input();
     input.base_url = format!("http://{provider_address}/v1/chat/completions");
     input.use_full_url = true;
-    let model = store.update_model(&model.model_hash, &input).await.unwrap();
+    let model = support::update_model(&store, &model.model_hash, &input).await;
     let data_dir = directory.path().join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
     let bridge = bridge_for(&store, &data_dir, directory.path()).await;

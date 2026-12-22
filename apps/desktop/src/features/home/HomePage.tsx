@@ -10,7 +10,7 @@ import { PageActions } from "../../shell/PageActions";
 import { appStore, useAppStore } from "../../shared/store/appStore";
 import { formatTimeInput, parseTimeInput } from "../../shared/utils/parseTimeInput";
 import { modelProviderName } from "../../shared/utils/modelProvider";
-import { claudeIcon, flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
+import { flatColorOrganizationIcon, openAiIcon } from "../../shared/ui/icons";
 import row from "../../shared/ui/CardRow.module.scss";
 import { useI18n } from "../../i18n/store";
 import styles from "./HomePage.module.scss";
@@ -221,14 +221,13 @@ export function HomePage() {
     await appStore.refresh();
     setRefreshVersion((version) => version + 1);
   };
-  const iconFor = (type: string) => type === "anthropic" ? claudeIcon : openAiIcon;
   const disabledPluginModels = getDisabledPluginModelIds();
   const modelOptions = [
     ...models.map((model) => ({
       value: model.model_hash,
       label: model.display_name,
       group: modelProviderName(model),
-      icon: iconFor(model.type),
+      icon: openAiIcon,
     })),
     ...plugins.flatMap((plugin) => plugin.providers.flatMap((provider) =>
       provider.configured ? provider.models.filter((model) => !disabledPluginModels.has(model.id)).map((model) => ({

@@ -1,46 +1,3 @@
-import type { ModelType } from "../api";
-
-export const defaultCustomHeaders = {
-  "User-Agent": "codex_cli_rs/0.172.0 (external, cli)",
-  "originator": "codex_cli_rs",
-};
-
-export const defaultAnthropicCustomHeaders = {
-  "User-Agent": "claude-cli/2.1.332 (external, cli)",
-  "x-app": "cli",
-};
-
-export const defaultCustomHeadersText = JSON.stringify(defaultCustomHeaders, null, 2);
-
-export function defaultHeadersForModelType(type: ModelType): Record<string, string> {
-  return { ...(type === "anthropic" ? defaultAnthropicCustomHeaders : defaultCustomHeaders) };
-}
-
-export function mergeHeaders(
-  defaults: Record<string, string>,
-  overrides: Record<string, string>,
-): Record<string, string> {
-  const merged = { ...defaults };
-  for (const [name, value] of Object.entries(overrides)) {
-    const existing = Object.keys(merged).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
-    if (existing) delete merged[existing];
-    merged[name] = value;
-  }
-  return merged;
-}
-
-export function effectiveCustomHeaders(
-  type: ModelType,
-  enabled: boolean,
-  customHeaders: Record<string, string>,
-): Record<string, string> {
-  return mergeHeaders(defaultHeadersForModelType(type), enabled ? customHeaders : {});
-}
-
-export const defaultEffortOptions = ["low", "medium", "high", "xhigh", "max"];
-
-export const defaultContextOptions = ["200k", "356k", "800k", "1m"];
-
 export function parseOptions(value: string): string[] {
   return [...new Set(value.split(",").map((item) => item.trim()).filter(Boolean))];
 }
@@ -50,9 +7,30 @@ export function formatOptions(options: string[]): string {
   return options.join(", ");
 }
 
-/** 默认档位归一:当前值落在轴上则保留,否则取轴第一项;轴空为 ""。 */
-export function axisDefault(options: string[], current: string): string {
-  return options.includes(current) ? current : options[0] ?? "";
+export function effectiveEffortDefault(options: string[], requested: string | null): string | null {
+  if (!options.length) return null;
+  const wanted = (requested ?? "").trim().toLowerCase();
+  if (wanted === "none" || wanted === "off") return wanted;
+  const match = options.find((option) => option.trim().toLowerCase() === wanted);
+  return match ?? options[0];
+}
+
+export function effectiveContextDefault(options: string[], requested: string | null, windowTokens: number | null): string | null {
+  if (windowTokens != null && windowTokens > 0) {
+    return options.find((option) => parseTokenCount(option) === windowTokens) ?? String(windowTokens);
+  }
+  if (!options.length) return null;
+  const wanted = (requested ?? "").trim().toLowerCase();
+  if (wanted) {
+    const match = options.find((option) => option.trim().toLowerCase() === wanted);
+    if (match) return match;
+    const tokens = parseTokenCount(wanted);
+    if (tokens) {
+      const byTokens = options.find((option) => parseTokenCount(option) === tokens);
+      if (byTokens) return byTokens;
+    }
+  }
+  return options[0];
 }
 
 /** 与 server 端 parse_token_count 一致：支持 200k / 1m / 裸数字。 */

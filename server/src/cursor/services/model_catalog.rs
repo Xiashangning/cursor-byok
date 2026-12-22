@@ -11,11 +11,11 @@ use crate::{
     api::cursor::proxy::{self, CursorProxy},
     cursor::{protocol::proto::localmock::agent::v1 as agent, transport::TransportRegistry},
     local_app::{self, CursorIdentity},
+    model::PluginModelDescriptor,
     model::{
-        format_token_count, parse_token_count, provider_host, ModelConfig, ModelType,
-        ModelVariantAxis,
+        effort_enables_reasoning, format_token_count, parse_token_count, provider_host,
+        ModelConfig, ModelVariantAxis,
     },
-    plugin::PluginModelDescriptor,
     Error, Result,
 };
 
@@ -491,7 +491,7 @@ async fn configured_models(
     registry: &TransportRegistry,
 ) -> Result<(Vec<ModelConfig>, Vec<PluginModelDescriptor>)> {
     let directory =
-        crate::model::ModelDirectory::configured(registry.store(), registry.plugins()).await?;
+        crate::model_catalog::configured_directory(registry.store(), registry.plugins()).await?;
     let mut builtins = Vec::new();
     let mut plugins = Vec::new();
     for entry in directory.published() {
@@ -838,8 +838,6 @@ struct AvailableModelSource<'a> {
     supports_images: bool,
     context_token_limit: Option<i32>,
     supports_fast: bool,
-    /// Anthropic accepts a fixed thinking budget without an effort axis.
-    thinking_budget: bool,
     badge_label: String,
 }
 
@@ -847,7 +845,10 @@ fn available_model_from(source: AvailableModelSource<'_>) -> AvailableModel {
     let defaults = source.axis.default_parts();
     let contexts = context_options(source.axis);
     let efforts = effort_options(source.effort_options);
-    let supports_thinking = advertises_thinking(source.effort_options, source.thinking_budget);
+    let supports_thinking = source
+        .effort_options
+        .iter()
+        .any(|value| effort_enables_reasoning(value));
     let variants = model_variants(
         source.id,
         source.display_name,
@@ -908,8 +909,6 @@ fn available_model(model: &ModelConfig) -> AvailableModel {
             .context_window_tokens
             .map(|tokens| tokens.min(i32::MAX as u64) as i32),
         supports_fast: !model.fast_model_id.trim().is_empty(),
-        thinking_budget: model.model_type == ModelType::Anthropic
-            && model.thinking_budget_tokens.is_some(),
         badge_label: model
             .group_name
             .clone()
@@ -925,31 +924,6 @@ fn cursor_vendor() -> AvailableModelVendor {
         id: MODEL_VENDOR_ID_CURSOR,
         display_name: "Cursor".into(),
     }
-}
-
-/// `none`/`off` are axis-level disable markers, not provider effort levels.
-/// A model declares reasoning only when at least one saved effort value can
-/// enable it, or (Anthropic) when a fixed thinking budget is saved without a
-/// disable-only axis. This mirrors `ModelConfig::configure`.
-fn effort_enables_reasoning(value: &str) -> bool {
-    let value = value.trim();
-    !value.is_empty() && !value.eq_ignore_ascii_case("none") && !value.eq_ignore_ascii_case("off")
-}
-
-fn advertises_thinking(effort_options: &[String], anthropic_budget: bool) -> bool {
-    let mut has_axis_value = false;
-    for value in effort_options {
-        if value.trim().is_empty() {
-            continue;
-        }
-        has_axis_value = true;
-        if effort_enables_reasoning(value) {
-            return true;
-        }
-    }
-    // An axis made only of none/off is an explicit disable: `configure` returns
-    // before consulting the budget. Only a budget without an axis enables it.
-    !has_axis_value && anthropic_budget
 }
 
 fn model_parameters(
@@ -1278,7 +1252,6 @@ fn available_plugin_model(
             .fast_model_id
             .as_deref()
             .is_some_and(|value| !value.trim().is_empty()),
-        thinking_budget: false,
         badge_label: model.plugin_name.clone(),
     })
 }

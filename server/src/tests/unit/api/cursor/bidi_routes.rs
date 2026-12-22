@@ -1,7 +1,7 @@
 use super::*;
 use crate::cursor::transport::TransportRoute;
 use crate::{
-    model::{ModelConfigInput, ModelInvocation, ModelType, OPENAI_CHAT_ENDPOINT},
+    model::{ModelConfigInput, ModelInvocation, OPENAI_CHAT_ENDPOINT},
     provider::{Provider, ProviderStream},
     store::Store,
 };
@@ -19,7 +19,6 @@ fn model_input(model_id: &str) -> ModelConfigInput {
         sort_order: 0,
         display_name: "Test Model".into(),
         group_name: None,
-        model_type: ModelType::OpenAi,
         base_url: "https://example.com/v1/chat/completions".into(),
         use_full_url: true,
         api_key: "test-key".into(),
@@ -35,12 +34,8 @@ fn model_input(model_id: &str) -> ModelConfigInput {
         openai_extra_params: serde_json::json!({}),
         custom_headers_enabled: false,
         custom_headers: serde_json::json!({}),
-        anthropic_extra_params_enabled: false,
-        anthropic_extra_params: serde_json::json!({}),
         context_window_tokens: None,
         max_completion_tokens: None,
-        anthropic_max_tokens: None,
-        thinking_budget_tokens: None,
         supports_images: false,
     }
 }
@@ -60,11 +55,11 @@ async fn setup() -> (tempfile::TempDir, Store, TransportRegistry, String) {
     ))
     .await
     .unwrap();
-    let model = store
-        .create_model(&model_input_with_variant_axes())
-        .await
-        .unwrap()
-        .model_hash;
+    let model =
+        crate::model_catalog::test_support::create_model(&store, &model_input_with_variant_axes())
+            .await
+            .unwrap()
+            .model_hash;
     let registry = TransportRegistry::test_new(store.clone(), std::sync::Arc::new(NoProvider));
     (directory, store, registry, model)
 }
@@ -111,35 +106,51 @@ async fn requested_and_details_only_models_resolve_to_the_canonical_local_id() {
 }
 
 #[tokio::test]
-async fn a_draft_run_request_is_rejected_before_dispatch() {
+async fn a_corrupt_incomplete_run_request_is_rejected_before_dispatch() {
     let (_directory, store, registry, _model) = setup().await;
-    let mut input = model_input("draft-target");
-    input.model_id.clear();
-    let draft = store.create_model(&input).await.unwrap();
+    let incomplete =
+        crate::model_catalog::test_support::create_model(&store, &model_input("incomplete-target"))
+            .await
+            .unwrap();
+    sqlx::query("UPDATE model_configs SET model_id = '' WHERE model_hash = ?")
+        .bind(&incomplete.model_hash)
+        .execute(store.pool())
+        .await
+        .unwrap();
 
     let error = resolve_target(
         &registry,
-        &append("conversation-draft", Some(&draft.model_hash), None),
+        &append(
+            "conversation-incomplete",
+            Some(&incomplete.model_hash),
+            None,
+        ),
     )
     .await
     .unwrap_err();
 
-    assert!(error.to_string().contains("draft"), "{error}");
-    assert!(registry.local("request-conversation-draft").await.is_none());
+    assert!(error.to_string().contains("model ID"), "{error}");
+    assert!(registry
+        .local("request-conversation-incomplete")
+        .await
+        .is_none());
 }
 
 #[tokio::test]
 async fn incomplete_built_in_run_requests_fail_closed() {
     for (case, column, value, expected) in [
+        ("model-id", "model_id", "", "model ID"),
         ("base-url", "base_url", "", "base URL"),
         ("api-key", "api_key", "", "API key"),
         ("request-url", "base_url", "not a url", "request URL"),
     ] {
         let (_directory, store, registry, _model) = setup().await;
-        let model = store
-            .create_model(&model_input(&format!("upstream-{case}")))
-            .await
-            .unwrap();
+        let model = crate::model_catalog::test_support::create_model(
+            &store,
+            &model_input(&format!("upstream-{case}")),
+        )
+        .await
+        .unwrap();
         sqlx::query(&format!(
             "UPDATE model_configs SET {column} = ? WHERE model_hash = ?"
         ))
@@ -406,11 +417,11 @@ async fn saved_projection_continues_and_a_different_configured_model_is_a_switch
     assert!(matches!(target.dispatch, DispatchDecision::Ordinary(_)));
     drop(target);
 
-    let other = store
-        .create_model(&model_input("other-model"))
-        .await
-        .unwrap()
-        .model_hash;
+    let other =
+        crate::model_catalog::test_support::create_model(&store, &model_input("other-model"))
+            .await
+            .unwrap()
+            .model_hash;
     let target = resolve_target(&registry, &append("conversation-d", Some(&other), None))
         .await
         .unwrap();

@@ -13,7 +13,7 @@ use super::{migrations, writer::WriteCoordinator};
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,
-    pub(crate) writes: WriteCoordinator,
+    pub(super) writes: WriteCoordinator,
 }
 
 impl Store {

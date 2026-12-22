@@ -2,7 +2,7 @@ use super::*;
 
 fn input() -> ModelConfigInput {
     serde_json::from_value(serde_json::json!({
-        "display_name":"test", "type":"openai", "base_url":"https://example.invalid",
+        "display_name":"test", "base_url":"https://example.invalid",
         "api_key":"secret", "tooltip_data":"test", "model_id":"upstream",
         "context_options":[" 1M ","200K","1m"], "default_context":"200000"
     }))
@@ -36,7 +36,7 @@ fn invalid_context_and_http_headers_are_rejected_at_save() {
         assert!(
             matches!(
                 &error,
-                crate::Error::Config(message)
+                crate::Error::ModelValidation(message)
                     if message == &format!("invalid model context option: {context}")
             ),
             "{context}: {error}"
@@ -58,7 +58,7 @@ fn invalid_context_and_http_headers_are_rejected_at_save() {
         assert!(
             matches!(
                 &error,
-                crate::Error::Config(message) if message.starts_with(expected_prefix)
+                crate::Error::ModelValidation(message) if message.starts_with(expected_prefix)
             ),
             "{expected_prefix} {error}"
         );
@@ -191,7 +191,6 @@ fn exact_resolution_accepts_only_local_slug_variants() {
 
 #[test]
 fn effort_axis_is_normalized_to_the_provider_domain() {
-    use crate::model::ModelType;
     let mut input = input();
     input.effort_options = vec![
         "xhigh".into(),
@@ -201,36 +200,23 @@ fn effort_axis_is_normalized_to_the_provider_domain() {
     ];
     input.default_effort = Some("xhigh".into());
     // OpenAI keeps every documented level, including minimal.
-    let openai = normalize_model_input(&input).unwrap();
-    assert_eq!(openai.effort_options, ["xhigh", "high", "minimal", "max"]);
-    assert_eq!(openai.default_effort.as_deref(), Some("xhigh"));
-
-    // Anthropic has no `minimal` effort level: the save entry rejects the
-    // foreign value instead of filtering it into a different axis.
-    input.model_type = ModelType::Anthropic;
-    assert!(matches!(
-        normalize_model_input(&input),
-        Err(Error::Config(_))
-    ));
-    input.effort_options = vec!["xhigh".into(), "HIGH".into(), "max".into()];
-    let anthropic = normalize_model_input(&input).unwrap();
-    assert_eq!(anthropic.effort_options, ["xhigh", "high", "max"]);
-    assert_eq!(anthropic.default_effort.as_deref(), Some("xhigh"));
+    let normalized = normalize_model_input(&input).unwrap();
+    assert_eq!(
+        normalized.effort_options,
+        ["xhigh", "high", "minimal", "max"]
+    );
+    assert_eq!(normalized.default_effort.as_deref(), Some("xhigh"));
 
     // A provider-valid default outside the saved axis falls back to the first
-    // axis entry for both provider domains, not Config.
-    for model_type in [ModelType::OpenAi, ModelType::Anthropic] {
-        input.model_type = model_type;
-        input.effort_options = vec!["low".into()];
-        input.default_effort = Some("high".into());
-        let normalized = normalize_model_input(&input).unwrap();
-        assert_eq!(normalized.effort_options, ["low"]);
-        assert_eq!(normalized.default_effort.as_deref(), Some("low"));
-    }
-    input.model_type = ModelType::Anthropic;
+    // axis entry, not Config.
+    input.effort_options = vec!["low".into()];
+    input.default_effort = Some("high".into());
+    let normalized = normalize_model_input(&input).unwrap();
+    assert_eq!(normalized.effort_options, ["low"]);
+    assert_eq!(normalized.default_effort.as_deref(), Some("low"));
 
     // `none`/`off` are axis-level disables, not provider effort levels: they
-    // survive a non-empty Anthropic axis and keep the saved default.
+    // survive a non-empty axis and keep the saved default.
     input.effort_options = vec!["none".into()];
     input.default_effort = Some("none".into());
     let disabled = normalize_model_input(&input).unwrap();
@@ -245,173 +231,45 @@ fn effort_axis_is_normalized_to_the_provider_domain() {
 
     // An axis made only of a foreign level is rejected, not silently turned
     // into the documented five-level axis with `low`.
-    input.effort_options = vec!["minimal".into()];
-    input.default_effort = Some("minimal".into());
+    input.effort_options = vec!["turbo".into()];
+    input.default_effort = Some("turbo".into());
     assert!(matches!(
         normalize_model_input(&input),
-        Err(Error::Config(_))
+        Err(Error::ModelValidation(_))
     ));
 }
 
 #[test]
-fn none_and_off_defaults_disable_reasoning_across_providers() {
-    use crate::model::{ModelSpec, ModelType};
-    for model_type in [ModelType::OpenAi, ModelType::Anthropic] {
-        for (effort_options, default_effort) in [
-            (vec!["none".into(), "off".into()], "off"),
-            (vec!["low".into(), "high".into()], "none"),
-        ] {
-            let mut input = input();
-            input.model_type = model_type;
-            input.effort_options = effort_options;
-            input.default_effort = Some(default_effort.into());
-            let normalized = normalize_model_input(&input).unwrap();
-            assert_eq!(normalized.effort_options, input.effort_options);
-            assert_eq!(normalized.default_effort.as_deref(), Some(default_effort));
+fn none_and_off_defaults_disable_reasoning() {
+    use crate::model::ModelSpec;
+    for (effort_options, default_effort) in [
+        (vec!["none".into(), "off".into()], "off"),
+        (vec!["low".into(), "high".into()], "none"),
+    ] {
+        let mut input = input();
+        input.effort_options = effort_options;
+        input.default_effort = Some(default_effort.into());
+        let normalized = normalize_model_input(&input).unwrap();
+        assert_eq!(normalized.effort_options, input.effort_options);
+        assert_eq!(normalized.default_effort.as_deref(), Some(default_effort));
 
-            let model = ModelConfig {
-                model_type,
-                effort_options: normalized.effort_options,
-                default_effort: normalized.default_effort,
-                ..Default::default()
-            };
-            let mut spec = ModelSpec::new("local");
-            model.configure(&mut spec);
-            assert!(spec.reasoning.explicitly_disabled);
-            assert!(!spec.reasoning.enabled);
-            assert_eq!(spec.reasoning.effort, None);
-        }
+        let model = ModelConfig {
+            effort_options: normalized.effort_options,
+            default_effort: normalized.default_effort,
+            ..Default::default()
+        };
+        let mut spec = ModelSpec::new("local");
+        model.configure(&mut spec);
+        assert!(spec.reasoning.explicitly_disabled);
+        assert!(!spec.reasoning.enabled);
+        assert_eq!(spec.reasoning.effort, None);
     }
 }
 
 #[test]
-fn saved_anthropic_minimal_out_of_axis_falls_back_to_the_axis() {
-    use crate::model::{ModelSpec, ModelType};
-    let model = ModelConfig {
-        model_type: ModelType::Anthropic,
-        effort_options: vec!["low".into()],
-        default_effort: Some("minimal".into()),
-        ..Default::default()
-    };
-    let mut spec = ModelSpec::new("local");
-    model.configure(&mut spec);
-    // An off-axis saved default falls back to the first axis option.
-    // `minimal` is not sent as an effort enum for Anthropic.
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("low"));
-    assert!(spec.reasoning.enabled);
-    assert!(!spec.reasoning.explicitly_disabled);
-
-    model.configure(&mut spec);
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("low"));
-    assert!(spec.reasoning.enabled);
-
-    // A saved budget stays the Anthropic capability; the adapter's budget
-    // branch still takes precedence over the effort value.
-    let with_budget = ModelConfig {
-        thinking_budget_tokens: Some(8_000),
-        supports_images: false,
-        ..model.clone()
-    };
-    let mut spec = ModelSpec::new("local");
-    with_budget.configure(&mut spec);
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("low"));
-    assert!(spec.reasoning.enabled);
-    assert_eq!(spec.thinking_budget_tokens, Some(8_000));
-
-    // A valid explicit client selection wins over the saved default.
-    let mut spec = ModelSpec::new("local");
-    spec.reasoning.effort = Some("high".into());
-    spec.reasoning.enabled = true;
-    model.configure(&mut spec);
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("high"));
-    assert!(spec.reasoning.enabled);
-}
-
-#[test]
-fn anthropic_invalid_axis_effort_is_kept_for_the_adapter() {
-    use crate::model::{ModelSpec, ModelType};
-    // Old/manual rows can contain a provider-invalid axis member. It is read
-    // verbatim and kept for the adapter's request-time Config; save rejects new
-    // rows with the same axis.
-    let model = ModelConfig {
-        model_type: ModelType::Anthropic,
-        effort_options: vec!["minimal".into()],
-        default_effort: Some("minimal".into()),
-        ..Default::default()
-    };
-    let mut spec = ModelSpec::new("local");
-    model.configure(&mut spec);
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("minimal"));
-    assert!(spec.reasoning.enabled);
-    model.configure(&mut spec);
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("minimal"));
-    assert!(spec.reasoning.enabled);
-}
-
-#[test]
-fn saved_minimal_and_explicit_minimal_stay_minimal_for_the_adapter() {
-    use crate::model::{ModelSpec, ModelType};
-    let model = ModelConfig {
-        model_type: ModelType::Anthropic,
-        effort_options: vec!["low".into()],
-        default_effort: Some("minimal".into()),
-        thinking_budget_tokens: Some(8_000),
-        supports_images: false,
-        ..Default::default()
-    };
-    let mut spec = ModelSpec::new("local");
-    spec.reasoning.enabled = true;
-    spec.reasoning.effort = Some("minimal".into());
-
-    model.configure(&mut spec);
-    // The explicit request value equals the saved default; it must not be
-    // mistaken for a default-only pass and silently turned into adaptive.
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("minimal"));
-    assert!(spec.reasoning.enabled);
-    assert_eq!(spec.thinking_budget_tokens, None);
-
-    model.configure(&mut spec);
-    assert_eq!(spec.reasoning.effort.as_deref(), Some("minimal"));
-    assert!(spec.reasoning.enabled);
-    assert_eq!(spec.thinking_budget_tokens, None);
-}
-
-#[test]
-fn anthropic_budget_enables_reasoning_without_axis_or_client_echo() {
-    use crate::model::{ModelSpec, ModelType};
-    let model = ModelConfig {
-        model_type: ModelType::Anthropic,
-        effort_options: Vec::new(),
-        default_effort: None,
-        thinking_budget_tokens: Some(8_000),
-        supports_images: false,
-        ..Default::default()
-    };
-    let mut spec = ModelSpec::new("local");
-    model.configure(&mut spec);
-    assert!(spec.reasoning.enabled);
-    assert_eq!(spec.reasoning.effort, None);
-    assert_eq!(spec.thinking_budget_tokens, Some(8_000));
-
-    // The router configures a second time after variant preparation; the
-    // budget must still enable reasoning without a client echo.
-    model.configure(&mut spec);
-    assert!(spec.reasoning.enabled);
-    assert_eq!(spec.reasoning.effort, None);
-
-    // An explicit disable still wins over the saved budget.
-    let mut spec = ModelSpec::new("local");
-    spec.reasoning.explicitly_disabled = true;
-    model.configure(&mut spec);
-    assert!(!spec.reasoning.enabled);
-    assert_eq!(spec.reasoning.effort, None);
-}
-
-#[test]
 fn a_second_configure_pass_keeps_a_valid_saved_default_effort() {
-    use crate::model::{ModelSpec, ModelType};
+    use crate::model::ModelSpec;
     let model = ModelConfig {
-        model_type: ModelType::OpenAi,
         effort_options: vec!["low".into(), "high".into()],
         default_effort: Some("high".into()),
         ..Default::default()
@@ -443,10 +301,9 @@ fn a_second_configure_pass_keeps_a_valid_saved_default_effort() {
 
 #[test]
 fn client_effort_cannot_enable_a_model_without_a_saved_reasoning_axis() {
-    use crate::model::{ModelSpec, ModelType};
+    use crate::model::ModelSpec;
     for echoed in [false, true] {
         let model = ModelConfig {
-            model_type: ModelType::OpenAi,
             effort_options: Vec::new(),
             default_effort: None,
             ..Default::default()
@@ -465,7 +322,6 @@ fn client_effort_cannot_enable_a_model_without_a_saved_reasoning_axis() {
 
     // An axis made only of `none` declares disable, not enable.
     let disable_only = ModelConfig {
-        model_type: ModelType::OpenAi,
         effort_options: vec!["none".into()],
         default_effort: None,
         ..Default::default()
@@ -479,9 +335,8 @@ fn client_effort_cannot_enable_a_model_without_a_saved_reasoning_axis() {
 
 #[test]
 fn client_effort_is_honored_within_the_provider_domain() {
-    use crate::model::{ModelSpec, ModelType};
+    use crate::model::ModelSpec;
     let model = ModelConfig {
-        model_type: ModelType::OpenAi,
         effort_options: vec!["low".into(), "high".into()],
         default_effort: Some("low".into()),
         ..Default::default()
@@ -503,40 +358,31 @@ fn client_effort_is_honored_within_the_provider_domain() {
 }
 
 #[test]
-fn anthropic_invalid_client_effort_survives_capability_and_budget_gates() {
-    use crate::model::{ModelSpec, ModelType};
-    for (effort_options, thinking_budget_tokens) in
-        [(vec!["low".into()], None), (Vec::new(), Some(8_000))]
-    {
-        let model = ModelConfig {
-            model_type: ModelType::Anthropic,
-            effort_options,
-            default_effort: None,
-            thinking_budget_tokens,
-            supports_images: false,
-            ..Default::default()
-        };
-        let mut spec = ModelSpec::new("local");
-        spec.reasoning.effort = Some("minimal".into());
-        spec.reasoning.enabled = true;
+fn invalid_client_effort_survives_the_capability_gate() {
+    use crate::model::ModelSpec;
+    let model = ModelConfig {
+        effort_options: vec!["low".into()],
+        default_effort: None,
+        ..Default::default()
+    };
+    let mut spec = ModelSpec::new("local");
+    spec.reasoning.effort = Some("turbo".into());
+    spec.reasoning.enabled = true;
 
-        for _ in 0..2 {
-            model.configure(&mut spec);
-            // Keep the explicit invalid value for the adapter's pre-HTTP Config;
-            // neither a missing axis nor a budget may silently rewrite it.
-            assert_eq!(spec.reasoning.effort.as_deref(), Some("minimal"));
-            assert!(spec.reasoning.enabled);
-            assert_eq!(spec.thinking_budget_tokens, None);
-        }
+    for _ in 0..2 {
+        model.configure(&mut spec);
+        // Keep the explicit invalid value for the adapter's pre-HTTP Config;
+        // a missing axis may not silently rewrite it.
+        assert_eq!(spec.reasoning.effort.as_deref(), Some("turbo"));
+        assert!(spec.reasoning.enabled);
     }
 }
 
 #[test]
 fn a_disable_default_does_not_block_an_explicit_valid_client_effort() {
-    use crate::model::{ModelSpec, ModelType};
+    use crate::model::ModelSpec;
     for default in ["none", "off"] {
         let model = ModelConfig {
-            model_type: ModelType::OpenAi,
             effort_options: vec!["low".into(), "high".into()],
             default_effort: Some(default.into()),
             ..Default::default()
@@ -552,21 +398,18 @@ fn a_disable_default_does_not_block_an_explicit_valid_client_effort() {
 }
 
 #[test]
-fn explicit_disable_wins_over_invalid_saved_effort_and_budget() {
-    use crate::model::{ModelSpec, ModelType};
+fn explicit_disable_wins_over_invalid_saved_effort() {
+    use crate::model::ModelSpec;
     let model = ModelConfig {
-        model_type: ModelType::Anthropic,
         effort_options: vec!["low".into()],
-        default_effort: Some("minimal".into()),
-        thinking_budget_tokens: Some(8_000),
-        supports_images: false,
+        default_effort: Some("high".into()),
         ..Default::default()
     };
     let mut spec = ModelSpec::new("local");
     spec.reasoning.explicitly_disabled = true;
 
-    // A second configure must not let the saved effort or budget re-enable
-    // reasoning behind an explicit disable.
+    // A second configure must not let the saved effort re-enable reasoning
+    // behind an explicit disable.
     model.configure(&mut spec);
     model.configure(&mut spec);
     assert!(spec.reasoning.explicitly_disabled);
@@ -576,12 +419,11 @@ fn explicit_disable_wins_over_invalid_saved_effort_and_budget() {
 
 #[test]
 fn client_valid_effort_survives_a_legacy_invalid_axis() {
-    use crate::model::{ModelSpec, ModelType};
+    use crate::model::ModelSpec;
     // Old/manual rows may have an invalid axis member. A provider-valid
     // explicit client value is still legal and must not be gated away by the
     // invalid axis; the final request-body check only sees the valid value.
     let model = ModelConfig {
-        model_type: ModelType::OpenAi,
         effort_options: vec!["turbo".into()],
         default_effort: None,
         ..Default::default()
@@ -602,7 +444,7 @@ fn client_valid_effort_survives_a_legacy_invalid_axis() {
 }
 
 #[test]
-fn reasoning_is_enabled_only_by_a_saved_axis_budget_or_default() {
+fn reasoning_is_enabled_only_by_a_saved_axis_or_default() {
     use crate::model::{ModelSpec, ReasoningSpec};
     let no_axis = ModelConfig {
         effort_options: Vec::new(),
@@ -612,7 +454,6 @@ fn reasoning_is_enabled_only_by_a_saved_axis_budget_or_default() {
     let mut spec = ModelSpec::new("local");
     no_axis.configure(&mut spec);
     assert_eq!(spec.reasoning, ReasoningSpec::default());
-    assert!(spec.thinking_budget_tokens.is_none());
 
     let with_axis = ModelConfig {
         effort_options: vec!["low".into(), "high".into()],
@@ -646,7 +487,7 @@ fn reasoning_is_enabled_only_by_a_saved_axis_budget_or_default() {
 }
 
 fn round_trip_axis(input: &ModelConfigInput) -> (ModelVariantParts, crate::model::ModelSpec) {
-    use crate::model::{ModelSpec, ModelType};
+    use crate::model::ModelSpec;
     let normalized = normalize_model_input(input).unwrap();
     let axis = ModelVariantAxis {
         context_options: normalized.context_options.clone(),
@@ -660,7 +501,6 @@ fn round_trip_axis(input: &ModelConfigInput) -> (ModelVariantParts, crate::model
         Some(parts.clone())
     );
     let model = ModelConfig {
-        model_type: ModelType::OpenAi,
         effort_options: normalized.effort_options,
         default_effort: normalized.default_effort,
         ..Default::default()
@@ -699,7 +539,7 @@ fn disabled_default_round_trips_through_save_parse_and_two_configure_passes() {
 
 #[test]
 fn empty_and_out_of_axis_defaults_round_trip() {
-    use crate::model::{ModelSpec, ModelType};
+    use crate::model::ModelSpec;
 
     // An out-of-axis provider-valid default falls back to the first axis item.
     let mut out_of_axis = input();
@@ -723,7 +563,6 @@ fn empty_and_out_of_axis_defaults_round_trip() {
 
     // A stale saved default on an empty axis is cleared by configure.
     let stale = ModelConfig {
-        model_type: ModelType::OpenAi,
         effort_options: Vec::new(),
         default_effort: Some("max".into()),
         ..Default::default()
@@ -755,6 +594,411 @@ fn normalized_effort_default_matches_b16() {
     );
 }
 
+#[test]
+fn canonical_base_url_uses_url_parser_normalization_and_keeps_significant_parts() {
+    assert_eq!(
+        normalize_request_url("  HTTPS://Example.COM:443/v1/  ").unwrap(),
+        "https://example.com/v1"
+    );
+    assert_eq!(
+        normalize_request_url("https://example.com").unwrap(),
+        "https://example.com/"
+    );
+    assert_eq!(
+        normalize_request_url("https://example.com/").unwrap(),
+        "https://example.com/"
+    );
+    assert_eq!(
+        normalize_request_url("https://example.com/v1/../v1/a/").unwrap(),
+        "https://example.com/v1/a"
+    );
+    assert_eq!(
+        normalize_request_url("http://example.com:80/v1/").unwrap(),
+        "http://example.com/v1"
+    );
+    assert_eq!(
+        normalize_request_url("https://example.com/v1/").unwrap(),
+        normalize_request_url("https://example.com/v1").unwrap()
+    );
+
+    for (left, right) in [
+        ("https://example.com/v1?a=1", "https://example.com/v1"),
+        ("https://user:pass@example.com/v1", "https://example.com/v1"),
+        ("https://example.com/a/b", "https://example.com/a/c"),
+        ("https://example.com:8443/v1", "https://example.com/v1"),
+    ] {
+        assert_ne!(
+            normalize_request_url(left).unwrap(),
+            normalize_request_url(right).unwrap(),
+            "{left} vs {right} must remain significant"
+        );
+    }
+    for invalid in [
+        "not a url",
+        "ftp://example.com/v1",
+        "https://",
+        "https://example.com/v1#fragment",
+    ] {
+        assert!(
+            matches!(normalize_request_url(invalid), Err(Error::Config(_))),
+            "{invalid} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn canonical_base_url_feeds_request_url_and_normalized_storage() {
+    assert_eq!(
+        resolve_request_url(
+            "HTTPS://Example.COM:443/v1/",
+            OPENAI_RESPONSES_ENDPOINT,
+            false
+        )
+        .unwrap(),
+        "https://example.com/v1/responses"
+    );
+    assert_eq!(
+        resolve_request_url(
+            "https://example.com/v1/?api-version=2026-01-01",
+            OPENAI_CHAT_ENDPOINT,
+            false
+        )
+        .unwrap(),
+        "https://example.com/v1/chat/completions?api-version=2026-01-01"
+    );
+    let mut candidate = input();
+    candidate.base_url = "  HTTPS://Example.COM:443/custom/generate/  ".into();
+    let normalized = normalize_model_input(&candidate).unwrap();
+    assert_eq!(normalized.base_url, "https://example.com/custom/generate");
+}
+
+#[test]
+fn full_url_trailing_slash_is_preserved_for_request_hash_and_preserve() {
+    let mut full = input();
+    full.use_full_url = true;
+    full.base_url = "https://example.com/custom/responses/".into();
+    let normalized = normalize_model_input(&full).unwrap();
+    assert_eq!(normalized.base_url, "https://example.com/custom/responses/");
+    let model = ModelConfig {
+        base_url: normalized.base_url.clone(),
+        use_full_url: true,
+        openai_endpoint: OPENAI_RESPONSES_ENDPOINT.into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        model.request_url().unwrap(),
+        "https://example.com/custom/responses/"
+    );
+    let with_slash = crate::model::ModelDirectory::builtin_model_id(&normalized).unwrap();
+    let mut without_slash_input = normalized.clone();
+    without_slash_input.base_url = "https://example.com/custom/responses".into();
+    let without_slash =
+        crate::model::ModelDirectory::builtin_model_id(&without_slash_input).unwrap();
+    assert_ne!(with_slash, without_slash);
+
+    let source = ModelConfig {
+        base_url: "https://api.example.com/v1/responses/".into(),
+        use_full_url: true,
+        api_key: "stored-key".into(),
+        model_id: "model-a".into(),
+        custom_headers: serde_json::json!({}),
+        ..Default::default()
+    };
+    let mut preserved =
+        complete_target(serde_json::json!({"op": "preserve"}), serde_json::json!({}));
+    preserved.use_full_url = true;
+    preserved.base_url = "https://api.example.com/v1/responses/".into();
+    let resolved = resolve_model_target(&preserved, Some(&source)).unwrap();
+    assert_eq!(resolved.base_url, "https://api.example.com/v1/responses/");
+    assert_eq!(resolved.api_key, "stored-key");
+    let mut changed_slash = preserved.clone();
+    changed_slash.base_url = "https://api.example.com/v1/responses".into();
+    assert!(matches!(
+        resolve_model_target(&changed_slash, Some(&source)),
+        Err(Error::ModelValidation(_))
+    ));
+
+    // Ordinary base URLs keep canonical trailing-slash equivalence.
+    let mut ordinary = input();
+    ordinary.use_full_url = false;
+    ordinary.base_url = "https://example.com/v1/".into();
+    let normalized = normalize_model_input(&ordinary).unwrap();
+    assert_eq!(normalized.base_url, "https://example.com/v1");
+    assert_eq!(
+        resolve_request_url("https://example.com/v1/", OPENAI_RESPONSES_ENDPOINT, false).unwrap(),
+        "https://example.com/v1/responses"
+    );
+}
+
+fn target_input(value: serde_json::Value) -> ModelTargetInput {
+    serde_json::from_value(value).unwrap()
+}
+
+fn stored_source() -> ModelConfig {
+    ModelConfig {
+        model_hash: "source".into(),
+        display_name: "Source".into(),
+        base_url: "https://api.example.com/v1".into(),
+        api_key: "stored-key".into(),
+        model_id: "model-a".into(),
+        custom_headers_enabled: true,
+        custom_headers: serde_json::json!({
+            "Authorization": "Bearer stored-header",
+            "X-Tenant": "tenant-a"
+        }),
+        ..Default::default()
+    }
+}
+
+fn complete_target(api_key: serde_json::Value, headers: serde_json::Value) -> ModelTargetInput {
+    target_input(serde_json::json!({
+        "sort_order": 2,
+        "display_name": "Target",
+        "group_name": null,
+        "base_url": "https://api.example.com/v1",
+        "use_full_url": false,
+        "api_key": api_key,
+        "tooltip_data": "note",
+        "model_id": "model-b",
+        "fast_model_id": "",
+        "default_context": null,
+        "default_effort": null,
+        "effort_options": ["low", "high"],
+        "context_options": ["200k", "1m"],
+        "openai_endpoint": "/v1/responses",
+        "openai_extra_params_enabled": false,
+        "openai_extra_params": {},
+        "custom_headers_enabled": true,
+        "custom_headers": headers,
+        "context_window_tokens": null,
+        "max_completion_tokens": null,
+        "supports_images": false
+    }))
+}
+
+#[test]
+fn explicit_secret_operations_are_resolved_against_the_source_model() {
+    let source = stored_source();
+    let preserved = complete_target(
+        serde_json::json!({"op": "preserve"}),
+        serde_json::json!({
+            "authorization": {"op": "preserve"},
+            "X-Marker": crate::model::REDACTED_SECRET
+        }),
+    );
+    let resolved = resolve_model_target(&preserved, Some(&source)).unwrap();
+    assert_eq!(resolved.api_key, "stored-key");
+    assert_eq!(resolved.model_id, "model-b");
+    assert_eq!(
+        resolved.custom_headers["authorization"],
+        "Bearer stored-header"
+    );
+    assert_eq!(
+        resolved.custom_headers["X-Marker"],
+        crate::model::REDACTED_SECRET
+    );
+    assert!(resolved.custom_headers.get("X-Tenant").is_none());
+
+    let mut canonical_equivalent = preserved.clone();
+    canonical_equivalent.base_url = "  HTTPS://API.EXAMPLE.COM:443/v1/  ".into();
+    let resolved = resolve_model_target(&canonical_equivalent, Some(&source)).unwrap();
+    assert_eq!(resolved.base_url, "https://api.example.com/v1");
+    assert_eq!(resolved.api_key, "stored-key");
+
+    let mut changed_url = preserved.clone();
+    changed_url.base_url = "https://other.example.com/v1".into();
+    assert!(matches!(
+        resolve_model_target(&changed_url, Some(&source)),
+        Err(Error::ModelValidation(_))
+    ));
+
+    let mut clear_key = preserved.clone();
+    clear_key.api_key = SecretOperation::Clear;
+    assert!(matches!(
+        resolve_model_target(&clear_key, Some(&source)),
+        Err(Error::ModelValidation(_))
+    ));
+    assert!(resolve_model_target(
+        &complete_target(
+            serde_json::json!({"op": "replace", "value": "new"}),
+            serde_json::json!({})
+        ),
+        None
+    )
+    .is_ok());
+    assert!(matches!(
+        resolve_model_target(
+            &complete_target(serde_json::json!({"op": "preserve"}), serde_json::json!({})),
+            None
+        ),
+        Err(Error::ModelValidation(_))
+    ));
+    assert!(matches!(
+        resolve_model_target(
+            &complete_target(serde_json::json!({"op": "clear"}), serde_json::json!({})),
+            None
+        ),
+        Err(Error::ModelValidation(_))
+    ));
+
+    let missing_header = complete_target(
+        serde_json::json!({"op": "preserve"}),
+        serde_json::json!({"X-Missing": {"op": "preserve"}}),
+    );
+    assert!(matches!(
+        resolve_model_target(&missing_header, Some(&source)),
+        Err(Error::ModelValidation(_))
+    ));
+
+    let literal_replace = complete_target(
+        serde_json::json!({"op": "replace", "value": crate::model::REDACTED_SECRET}),
+        serde_json::json!({"Authorization": crate::model::REDACTED_SECRET}),
+    );
+    let resolved = resolve_model_target(&literal_replace, Some(&source)).unwrap();
+    assert_eq!(resolved.api_key, crate::model::REDACTED_SECRET);
+    assert_eq!(
+        resolved.custom_headers["Authorization"],
+        crate::model::REDACTED_SECRET
+    );
+}
+
+#[test]
+fn ordinary_header_preserve_does_not_require_unchanged_base_url() {
+    let mut source = stored_source();
+    source.custom_headers = serde_json::json!({
+        "Authorization": "Bearer stored-header",
+        "X-Tenant": "tenant-a",
+        "User-Agent": "codex-cli"
+    });
+    let mut target = complete_target(
+        serde_json::json!({"op": "replace", "value": "new-key"}),
+        serde_json::json!({
+            "User-Agent": {"op": "preserve"},
+            "X-Tenant": {"op": "preserve"}
+        }),
+    );
+    target.base_url = "https://other.example.com/v1".into();
+    let resolved = resolve_model_target(&target, Some(&source)).unwrap();
+    assert_eq!(resolved.api_key, "new-key");
+    assert_eq!(resolved.base_url, "https://other.example.com/v1");
+    assert_eq!(resolved.custom_headers["User-Agent"], "codex-cli");
+    assert_eq!(resolved.custom_headers["X-Tenant"], "tenant-a");
+
+    let mut sensitive = target.clone();
+    sensitive.custom_headers = [(
+        "Authorization".into(),
+        HeaderTarget::Preserve(PreserveHeaderOperation {
+            op: PreserveHeaderOp::Preserve,
+        }),
+    )]
+    .into_iter()
+    .collect();
+    assert!(matches!(
+        resolve_model_target(&sensitive, Some(&source)),
+        Err(Error::ModelValidation(_))
+    ));
+
+    source.base_url = "not a url".into();
+    let resolved = resolve_model_target(&target, Some(&source)).unwrap();
+    assert_eq!(resolved.custom_headers["X-Tenant"], "tenant-a");
+}
+
+#[test]
+fn replace_secret_operations_repair_a_corrupt_source_base_url() {
+    let mut source = stored_source();
+    source.base_url = "not a url".into();
+    let replacement = complete_target(
+        serde_json::json!({"op": "replace", "value": "new-key"}),
+        serde_json::json!({"X-Tenant": "tenant-b"}),
+    );
+    let resolved = resolve_model_target(&replacement, Some(&source)).unwrap();
+    assert_eq!(resolved.base_url, "https://api.example.com/v1");
+    assert_eq!(resolved.api_key, "new-key");
+    let preserve = complete_target(serde_json::json!({"op": "preserve"}), serde_json::json!({}));
+    assert!(matches!(
+        resolve_model_target(&preserve, Some(&source)),
+        Err(Error::ModelValidation(_))
+    ));
+}
+
+#[test]
+fn target_wire_contract_rejects_legacy_fields_and_validates_executable_inputs() {
+    let value = serde_json::to_value(complete_target(
+        serde_json::json!({"op": "replace", "value": "key"}),
+        serde_json::json!({"X-Tenant": "tenant-a"}),
+    ))
+    .unwrap();
+    let parsed: ModelTargetInput = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(parsed.model_id, "model-b");
+    assert!(matches!(parsed.api_key, SecretOperation::Replace { .. }));
+    assert_eq!(
+        serde_json::to_value(SecretOperation::Preserve).unwrap(),
+        serde_json::json!({"op": "preserve"})
+    );
+    assert_eq!(
+        serde_json::to_value(SecretOperation::Replace {
+            value: "key".into()
+        })
+        .unwrap(),
+        serde_json::json!({"op": "replace", "value": "key"})
+    );
+    assert_eq!(
+        serde_json::to_value(SecretOperation::Clear).unwrap(),
+        serde_json::json!({"op": "clear"})
+    );
+    for value in [
+        serde_json::json!({"op": "preserve", "extra": 1}),
+        serde_json::json!({"op": "replace", "value": "key", "extra": 1}),
+        serde_json::json!({"op": "clear", "extra": 1}),
+    ] {
+        assert!(serde_json::from_value::<SecretOperation>(value).is_err());
+    }
+    assert_eq!(
+        serde_json::to_value(HeaderTarget::Preserve(PreserveHeaderOperation {
+            op: PreserveHeaderOp::Preserve,
+        }))
+        .unwrap(),
+        serde_json::json!({"op": "preserve"})
+    );
+
+    let mut legacy = value.clone();
+    legacy["type"] = serde_json::json!("openai");
+    assert!(serde_json::from_value::<ModelTargetInput>(legacy).is_err());
+    let mut legacy = value.clone();
+    legacy["model_type"] = serde_json::json!("openai");
+    assert!(serde_json::from_value::<ModelTargetInput>(legacy).is_err());
+
+    for api_key in [
+        serde_json::json!({"op": "preserve"}),
+        serde_json::json!({"op": "clear"}),
+        serde_json::json!({"op": "replace", "value": "  "}),
+    ] {
+        let target = complete_target(api_key, serde_json::json!({}));
+        assert!(matches!(
+            resolve_model_target(&target, None),
+            Err(Error::ModelValidation(_))
+        ));
+    }
+    let mut empty_id = complete_target(
+        serde_json::json!({"op": "replace", "value": "key"}),
+        serde_json::json!({}),
+    );
+    empty_id.model_id.clear();
+    assert!(matches!(
+        resolve_model_target(&empty_id, None),
+        Err(Error::ModelValidation(_))
+    ));
+    let mut zero_tokens = complete_target(
+        serde_json::json!({"op": "replace", "value": "key"}),
+        serde_json::json!({}),
+    );
+    zero_tokens.max_completion_tokens = Some(0);
+    assert!(matches!(
+        resolve_model_target(&zero_tokens, None),
+        Err(Error::ModelValidation(_))
+    ));
+}
+
 /// 桌面清空 Effort 文本框发送 `[]` + `null` 默认；显式空轴（无论是否
 /// 携带默认值）必须重置为插件描述符默认，而不是把宿主五档写成一个用户覆盖。
 /// 非空但全部非法的轴仍保留当前有证据的宽松归一（回填五档）；两条路径必须
@@ -775,10 +1019,11 @@ fn plugin_cleared_effort_axis_resets_instead_of_writing_the_host_axis() {
     assert_eq!(options, Some(default_effort_options()));
     assert_eq!(default, Some("low".into()));
 
-    // 判别依据是数组本身是否为空；仅含空白的非空轴仍走宽松归一。
-    let (options, default) = normalize_plugin_effort_override(Some(vec![" ".into()]), None);
-    assert_eq!(options, Some(default_effort_options()));
-    assert_eq!(default, Some("low".into()));
+    // 空白-only 轴不成为真实覆盖,与空轴一样重置。
+    assert_eq!(
+        normalize_plugin_effort_override(Some(vec![" ".into()]), None),
+        (None, None)
+    );
 
     // 显式空轴无条件重置：即使同时携带显式默认值也一并清除。
     assert_eq!(

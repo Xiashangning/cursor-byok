@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, configuredPluginModels, type Model, type PluginModelDescriptor, type PluginModelOverrideInput } from "../../shared/api";
 import { CursorCaGate, CursorCaProvider, CursorModelGate, CursorModelProvider } from "./CursorGates";
 import { CursorModelCards, cursorModelGroups, type CursorModelGroup } from "./CursorModelCards";
-import { CursorModelEditor, emptyCursorModelDraft, type CursorModelDraft } from "./CursorModelEditor";
+import { CursorModelEditor } from "./CursorModelEditor";
 import { PluginModelEditor, type PluginModelEditorHandle } from "./PluginModelEditor";
 import { CursorModelTestResult, type CursorModelTestState } from "./CursorModelTestResult";
 import { CursorSettingsPanel } from "./CursorSettingsPanel";
@@ -19,13 +19,14 @@ import { addIcon, gearIcon } from "../../shared/ui/icons";
 import { useMessage } from "../../shared/ui/message";
 import { PageActions } from "../../shell/PageActions";
 import { appStore, useAppStore } from "../../shared/store/appStore";
-import { draftFromModel, draftInput, parseHeaders } from "./modelDraft";
+import { draftFromDefaults, draftFromModel, draftInput, discoveryInput, duplicateDraft, targetFromModel, type CursorModelDraft } from "./modelDraft";
 
 export function CursorSettingsPage() {
   const { models, cursorHarness, cursorBusy, plugins } = useAppStore();
   const message = useMessage();
   const [draft, setDraft] = useState<CursorModelDraft | null>(null);
   const [editing, setEditing] = useState<Model | null>(null);
+  const [duplicateSource, setDuplicateSource] = useState<Model | null>(null);
   const [pluginEditing, setPluginEditing] = useState<PluginModelDescriptor | null>(null);
   const [pluginSaving, setPluginSaving] = useState(false);
   const pluginEditorRef = useRef<PluginModelEditorHandle>(null);
@@ -63,15 +64,22 @@ export function CursorSettingsPage() {
     const status = await appStore.initializeCursorCa();
     if (status?.ca === "untrusted" && status.ca_install_command) setCaCommand(status.ca_install_command);
   };
-  const openNew = () => {
-    const next = emptyCursorModelDraft();
-    next.model.sort_order = models.length + 1;
-    setEditing(null);
-    setModelOptions([]);
-    setDraft(next);
+  const openNew = async () => {
+    try {
+      const defaults = await api.modelDefaults();
+      const next = draftFromDefaults(defaults);
+      next.model.sort_order = models.length + 1;
+      setEditing(null);
+      setDuplicateSource(null);
+      setModelOptions([]);
+      setDraft(next);
+    } catch (cause) {
+      message(errorText(cause));
+    }
   };
   const openEdit = (model: Model) => {
     setEditing(model);
+    setDuplicateSource(null);
     setModelOptions(model.model_id ? [model.model_id] : []);
     setDraft(draftFromModel(model));
   };
@@ -79,15 +87,8 @@ export function CursorSettingsPage() {
     if (!draft) return false;
     setDiscovering(true);
     try {
-      const custom_headers = parseHeaders(draft.customHeadersText);
-      const result = await api.discoverModels({
-        type: draft.model.type,
-        base_url: draft.model.base_url.trim(),
-        api_key: draft.model.api_key.trim(),
-        model_hash: editing?.model_hash ?? null,
-        custom_headers_enabled: draft.model.custom_headers_enabled,
-        custom_headers,
-      });
+      const source = editing ?? duplicateSource;
+      const result = await api.discoverModels(discoveryInput(draft, source?.model_hash ?? null));
       setModelOptions([...new Set(result.models)]);
       return true;
     } catch (cause) {
@@ -99,16 +100,28 @@ export function CursorSettingsPage() {
   };
   const persist = async (): Promise<Model | null> => {
     if (!draft) return null;
-    const input = draftInput(draft, editing === null);
+    const hasSource = editing !== null || duplicateSource !== null;
+    const input = draftInput(draft, !hasSource);
     if (editing) return appStore.updateCursorModel(editing.model_hash, input);
+    if (duplicateSource) return appStore.duplicateCursorModel(duplicateSource.model_hash, input);
     return (await appStore.createModels([input]))?.[0] ?? null;
   };
+  const reportStoreError = () => {
+    const error = appStore.getSnapshot().error;
+    if (error) message(error);
+  };
   const save = async () => {
+    const duplicating = duplicateSource !== null;
     try {
-      if (await persist()) {
-        setDraft(null);
-        setEditing(null);
+      const saved = await persist();
+      if (!saved) {
+        reportStoreError();
+        return;
       }
+      if (duplicating) message(t("模型已复制"));
+      setDraft(null);
+      setEditing(null);
+      setDuplicateSource(null);
     } catch (cause) {
       message(errorText(cause));
     }
@@ -116,7 +129,8 @@ export function CursorSettingsPage() {
   const savePluginOverride = async (input: PluginModelOverrideInput) => {
     setPluginSaving(true);
     try {
-      await api.setPluginModelOverride(input);
+      const saved = await api.setPluginModelOverride(input);
+      appStore.adoptPluginModel(saved);
       await appStore.refreshPlugins();
       setPluginEditing(null);
     } catch (cause) {
@@ -173,15 +187,24 @@ export function CursorSettingsPage() {
   const saveAndTest = async () => {
     setSavingAndTesting(true);
     let saved: Model | null = null;
+    let caught = false;
+    const duplicating = duplicateSource !== null;
     try {
       saved = await persist();
     } catch (cause) {
+      caught = true;
       message(errorText(cause));
     } finally {
       setSavingAndTesting(false);
     }
-    if (!saved) return;
+    if (!saved) {
+      if (!caught) reportStoreError();
+      return;
+    }
+    if (duplicating) message(t("模型已复制"));
     setEditing(saved);
+    setDuplicateSource(null);
+    setDraft(draftFromModel(saved));
     await testModel(saved);
     await appStore.refresh();
   };
@@ -203,7 +226,7 @@ export function CursorSettingsPage() {
       setBatchTesting(false);
     }
   };
-  const duplicateModel = async (model: Model) => {
+  const duplicateModel = (model: Model) => {
     const names = new Set(models.map((item) => item.display_name));
     const baseName = t("{name} 副本", { name: model.display_name });
     let displayName = baseName;
@@ -212,20 +235,25 @@ export function CursorSettingsPage() {
       displayName = `${baseName} ${suffix}`;
       suffix += 1;
     }
-    const created = await appStore.duplicateCursorModel(model.model_hash, {
-      display_name: displayName,
-      sort_order: models.length + 1,
-    });
-    if (created) {
-      openEdit(created);
-      message(t("模型已复制"));
-    }
+    setEditing(null);
+    setDuplicateSource(model);
+    setModelOptions([]);
+    setDraft(duplicateDraft(model, displayName, models.length + 1));
   };
   const deleteModel = async () => {
     if (!deleting || deletingBusy) return;
+    const targetHash = deleting.model_hash;
     setDeletingBusy(true);
     try {
-      if (!await appStore.deleteModel(deleting.model_hash)) return;
+      if (!await appStore.deleteModel(targetHash)) {
+        const snapshot = appStore.getSnapshot();
+        // A stale 404 refreshes the authoritative state and removes this target.
+        if (!snapshot.models.some((model) => model.model_hash === targetHash)) {
+          setDeleting(null);
+          if (snapshot.error) message(snapshot.error, { duration: 5000 });
+        }
+        return;
+      }
       setDeleting(null);
       message(t("模型已删除"), { duration: 3000 });
     } finally {
@@ -236,7 +264,7 @@ export function CursorSettingsPage() {
     const initial = groupInitialValues(group);
     setGroupNameDraft(initial.name);
     setGroupBaseUrlDraft(initial.url);
-    setGroupApiKeyDraft(initial.key);
+    setGroupApiKeyDraft("");
     setSettingsGroup(group);
   };
   const saveGroupSettings = async () => {
@@ -245,22 +273,25 @@ export function CursorSettingsPage() {
     const base_url = groupBaseUrlDraft.trim();
     const api_key = groupApiKeyDraft.trim();
     const initial = groupInitialValues(settingsGroup);
-    const changes = {
-      ...(group_name !== initial.name ? { group_name } : {}),
-      ...(base_url && base_url !== initial.url ? { base_url } : {}),
-      ...(api_key && api_key !== initial.key ? { api_key } : {}),
-    };
-    if (Object.keys(changes).length === 0) {
+    const groupNameChanged = group_name !== initial.name;
+    const baseUrlChanged = base_url !== "" && base_url !== initial.url;
+    if (!groupNameChanged && !baseUrlChanged && !api_key) {
       setSettingsGroup(null);
       return;
     }
     setGroupSettingsBusy(true);
     try {
-      await api.updateModelGroup(settingsGroup.models.map((model) => ({
-        model_hash: model.model_hash,
-        ...changes,
-      })));
-      await appStore.refresh();
+      const updated = await appStore.updateCursorModels(settingsGroup.models.map((model) => {
+        const input = targetFromModel(model);
+        if (groupNameChanged) input.group_name = group_name || null;
+        if (baseUrlChanged) input.base_url = base_url;
+        if (api_key) input.api_key = { op: "replace", value: api_key };
+        return { current_hash: model.model_hash, input };
+      }));
+      if (!updated) {
+        reportStoreError();
+        return;
+      }
       setSettingsGroup(null);
     } catch (cause) {
       message(errorText(cause));
@@ -282,7 +313,7 @@ export function CursorSettingsPage() {
     testResults={modelTestResults}
     onTest={(model) => void testModel(model)}
     onEdit={openEdit}
-    onDuplicate={(model) => void duplicateModel(model)}
+    onDuplicate={duplicateModel}
     onDelete={setDeleting}
     onTestPluginModel={(model) => void testModel({ model_hash: model.id, display_name: model.displayName })}
     onEditPluginModel={setPluginEditing}
@@ -301,7 +332,7 @@ export function CursorSettingsPage() {
   };
   const content = <CursorCaProvider><CursorCaGate busy={cursorBusy} waitingForRefresh={waitingForCaRefresh} onInitialize={() => void initializeCa()} onRefresh={() => void refreshCa()}>
     <div className={styles.page}>
-      <CursorModelProvider><CursorModelGate busy={cursorBusy} onAdd={openNew}>{list}</CursorModelGate></CursorModelProvider>
+      <CursorModelProvider><CursorModelGate busy={cursorBusy} onAdd={() => void openNew()}>{list}</CursorModelGate></CursorModelProvider>
     </div>
   </CursorCaGate></CursorCaProvider>;
 
@@ -347,7 +378,7 @@ export function CursorSettingsPage() {
       </div>
     </PageActions>
     <PageActions>
-      <TooltipTrigger label={caReady ? t("添加模型") : t("请先初始化 CA")}><button className={controls.iconButton} aria-label={t("添加模型")} disabled={!caReady || cursorBusy} onClick={openNew}><Icon icon={addIcon} size="1.1em" /></button></TooltipTrigger>
+      <TooltipTrigger label={caReady ? t("添加模型") : t("请先初始化 CA")}><button className={controls.iconButton} aria-label={t("添加模型")} disabled={!caReady || cursorBusy} onClick={() => void openNew()}><Icon icon={addIcon} size="1.1em" /></button></TooltipTrigger>
       <TooltipTrigger label={t("Cursor 设置")}><button className={controls.iconButton} aria-label={t("Cursor 设置")} onClick={() => setPanelOpen(true)}><Icon icon={gearIcon} size="1.1em" /></button></TooltipTrigger>
     </PageActions>
     <PageContent title="Cursor" sections={[{ key: "cursor-settings", estimatedHeight: estimatedModelHeight, content }]} />
@@ -370,10 +401,11 @@ export function CursorSettingsPage() {
       if (pluginEditing && pluginEditorTesting) void cancelModelTest(pluginEditing.id);
       setDraft(null);
       setEditing(null);
+      setDuplicateSource(null);
       setPluginEditing(null);
     }} onSubmit={() => { if (draft) void save(); else { try { pluginEditorRef.current?.save(); } catch (cause) { message(errorText(cause)); } } }} submitLabel={t("保存")} secondaryAction={editorAction}>
       {draft && <>
-        <CursorModelEditor draft={draft} modelOptions={modelOptions} discovering={discovering} editingExisting={editing !== null} onChange={setDraft} onDiscover={discover} />
+        <CursorModelEditor draft={draft} modelOptions={modelOptions} discovering={discovering} editingExisting={editing !== null || duplicateSource !== null} onChange={setDraft} onDiscover={discover} />
       </>}
       {pluginEditing && <PluginModelEditor ref={pluginEditorRef} model={pluginEditing} busy={pluginSaving} onSave={(input) => void savePluginOverride(input)} />}
     </Modal>
@@ -402,7 +434,6 @@ function groupInitialValues(group: CursorModelGroup) {
   return {
     name: group.models.find((model) => model.group_name?.trim())?.group_name?.trim() ?? "",
     url: sharedValue(group.models.map((model) => model.base_url)) ?? "",
-    key: sharedValue(group.models.map((model) => model.api_key)) ?? "",
   };
 }
 

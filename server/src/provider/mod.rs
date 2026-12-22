@@ -1,5 +1,4 @@
 //! Defines the provider interface and exports provider implementations.
-mod anthropic;
 mod event;
 pub(crate) mod headers;
 mod http;
@@ -17,7 +16,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{model::ModelInvocation, Result};
 
-pub use anthropic::AnthropicProvider;
 pub use event::*;
 pub use openai_chat::OpenAiChatProvider;
 pub use openai_responses::OpenAiResponsesProvider;
@@ -45,8 +43,7 @@ pub trait Provider: Send + Sync {
     /// with built-ins in ModelDirectory before resolution or publication.
     fn plugin_catalog<'a>(
         &'a self,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<crate::plugin::PluginModelDescriptor>>>
-    {
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<crate::model::PluginModelDescriptor>>> {
         Box::pin(std::future::ready(Ok(Vec::new())))
     }
 
@@ -69,7 +66,7 @@ fn json_type(value: &serde_json::Value) -> &'static str {
     }
 }
 
-/// OpenAI-style wire role names; Anthropic maps roles separately.
+/// OpenAI-style wire role names.
 fn role_name(role: &crate::model::Role) -> &'static str {
     match role {
         crate::model::Role::System => "system",
@@ -173,45 +170,19 @@ fn merge_object(
     }
 }
 
-/// Field that carries the fast tier for one provider protocol. Only this field
-/// is cleared when the resolved latency is Standard, so a same-named field with
-/// different semantics (Anthropic `service_tier`) survives extras.
-#[derive(Clone, Copy)]
-enum FastTierField {
-    ServiceTier,
-    Speed,
-}
-
-impl FastTierField {
-    fn remove(self, body: &mut serde_json::Map<String, serde_json::Value>) {
-        body.remove(match self {
-            Self::ServiceTier => "service_tier",
-            Self::Speed => "speed",
-        });
-    }
-}
-
-fn apply_request_overrides(
-    body: &mut serde_json::Value,
-    model: &crate::model::ModelSpec,
-    fast_tier: FastTierField,
-) {
+/// Clears the OpenAI fast-tier field when the resolved latency is Standard so
+/// extra params cannot silently keep a fast request.
+fn apply_request_overrides(body: &mut serde_json::Value, model: &crate::model::ModelSpec) {
     let object = body
         .as_object_mut()
         .expect("provider request body is an object");
     if model.reasoning.explicitly_disabled {
-        for field in ["reasoning", "reasoning_effort", "thinking"] {
+        for field in ["reasoning", "reasoning_effort"] {
             object.remove(field);
-        }
-        if let Some(config) = object
-            .get_mut("output_config")
-            .and_then(serde_json::Value::as_object_mut)
-        {
-            config.remove("effort");
         }
     }
     if model.latency == crate::model::ModelLatency::Standard {
-        fast_tier.remove(object);
+        object.remove("service_tier");
     }
 }
 

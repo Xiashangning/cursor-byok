@@ -4,6 +4,27 @@ use super::{
 };
 use crate::Error;
 
+struct GatedFixture {
+    _root: tempfile::TempDir,
+    store: Store,
+    registry: crate::plugin::PluginRegistry,
+}
+
+async fn gated_fixture() -> GatedFixture {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    let registry = crate::plugin::PluginRegistry::catalog_test_registry(
+        store.clone(),
+        root.path().to_path_buf(),
+    )
+    .unwrap();
+    GatedFixture {
+        _root: root,
+        store,
+        registry,
+    }
+}
+
 #[tokio::test]
 async fn image_generation_preserves_only_credentials_for_the_same_destination() {
     use super::ImageGenerationSettingsInput;
@@ -88,132 +109,74 @@ fn default_proxy_mode_uses_the_default_wire_value() {
 }
 
 #[tokio::test]
-async fn plugin_model_override_round_trips_and_drops_empty_entries() {
+async fn plugin_model_override_persistence_round_trips_and_removes_entries() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
-    let model_id = "07929241";
     assert!(store.plugin_model_overrides().await.unwrap().is_empty());
-
+    let first = PluginModelOverride {
+        display_name: Some("Kimi K2".into()),
+        tooltip: None,
+        effort_options: Some(vec!["low".into()]),
+        context_options: None,
+        max_output_tokens: None,
+        default_effort: Some("low".into()),
+        default_context: None,
+        fast_model_id: None,
+        supports_images: None,
+        custom_headers_enabled: Some(true),
+        custom_headers: Some(std::collections::HashMap::from([(
+            "X-Test".into(),
+            "1".into(),
+        )])),
+        extra_params_enabled: Some(true),
+        extra_params: Some(serde_json::json!({"temperature": 0.2})),
+    };
+    let second = PluginModelOverride {
+        display_name: Some("Other".into()),
+        ..Default::default()
+    };
     store
-        .set_plugin_model_override(
-            model_id,
-            PluginModelOverride {
-                display_name: Some("  Kimi K2 ".into()),
-                tooltip: Some("   ".into()),
-                effort_options: Some(vec!["low".into(), " ".into()]),
-                context_options: Some(Vec::new()),
-                max_output_tokens: Some(0),
-                default_effort: Some(" HIGH ".into()),
-                default_context: Some(" 1M ".into()),
-                fast_model_id: Some("  ".into()),
-                supports_images: None,
-                custom_headers_enabled: Some(true),
-                custom_headers: Some(std::collections::HashMap::from([(
-                    "X-Test".into(),
-                    "1".into(),
-                )])),
-                extra_params_enabled: Some(true),
-                extra_params: Some(serde_json::json!({"temperature": 0.2})),
-            },
-        )
+        .save_plugin_model_override("first", Some(first.clone()))
         .await
         .unwrap();
-    let overrides = store.plugin_model_overrides().await.unwrap();
-    // 轴归一后为 ["low"]:"high" 在白名单但不在轴上,默认档位锚定轴首项 "low"
-    // (与内置模型保存同规则:默认值有效则保留,否则取最终轴首项)。
+    store
+        .save_plugin_model_override("second", Some(second.clone()))
+        .await
+        .unwrap();
     assert_eq!(
-        overrides.get(model_id),
-        Some(&PluginModelOverride {
-            display_name: Some("Kimi K2".into()),
-            tooltip: None,
-            effort_options: Some(vec!["low".into()]),
-            context_options: None,
-            max_output_tokens: None,
-            default_effort: Some("low".into()),
-            default_context: Some("1m".into()),
-            fast_model_id: None,
-            supports_images: None,
-            custom_headers_enabled: Some(true),
-            custom_headers: Some(std::collections::HashMap::from([(
-                "X-Test".into(),
-                "1".into()
-            )])),
-            extra_params_enabled: Some(true),
-            extra_params: Some(serde_json::json!({"temperature": 0.2})),
-        })
+        store.plugin_model_overrides().await.unwrap(),
+        std::collections::HashMap::from([
+            ("first".to_owned(), first),
+            ("second".to_owned(), second),
+        ])
     );
 
     store
-        .set_plugin_model_override(model_id, PluginModelOverride::default())
+        .save_plugin_model_override("first", None)
         .await
         .unwrap();
-    assert!(store.plugin_model_overrides().await.unwrap().is_empty());
-}
-
-/// 显式空 Effort 轴或未提供轴都不形成 effort 覆盖;即使同时携带
-/// 默认值,store 也只保存 None,绝不写入宿主五档。其他覆盖存在时条目保留。
-#[tokio::test]
-async fn plugin_effort_empty_axis_resets_axis_and_default() {
-    let database = tempfile::tempdir().unwrap();
-    let store = Store::connect(&format!(
-        "sqlite://{}",
-        database.path().join("test.db").display()
-    ))
-    .await
-    .unwrap();
-    let model_id = "07929241";
-
-    for effort_options in [Some(Vec::new()), None] {
-        store
-            .set_plugin_model_override(
-                model_id,
-                PluginModelOverride {
-                    display_name: Some("Custom".into()),
-                    effort_options,
-                    default_effort: Some("high".into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        let overrides = store.plugin_model_overrides().await.unwrap();
-        let kept = overrides
-            .get(model_id)
-            .expect("the display-name override keeps the entry");
-        assert_eq!(kept.effort_options, None);
-        assert_eq!(kept.default_effort, None);
-    }
-
-    // 空轴是唯一覆盖时,条目整体删除。
-    store
-        .set_plugin_model_override(
-            model_id,
-            PluginModelOverride {
-                effort_options: Some(Vec::new()),
-                default_effort: Some("high".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert!(store.plugin_model_overrides().await.unwrap().is_empty());
+    let overrides = store.plugin_model_overrides().await.unwrap();
+    assert!(!overrides.contains_key("first"));
+    assert!(overrides.contains_key("second"));
 }
 
 #[tokio::test]
 async fn commit_locale_and_integration_preference_round_trip_without_losing_plugin_settings() {
     use super::{CommitPromptLocale, CommitSettings};
-    let store = Store::connect("sqlite::memory:").await.unwrap();
+    let g = gated_fixture().await;
+    let store = g.store.clone();
+    let registry = g.registry.clone();
     assert!(store.cursor_takeover_enabled().await.unwrap());
     let id = "07929241";
     let over = PluginModelOverride {
         display_name: Some("Custom".into()),
         ..Default::default()
     };
-    store
-        .set_plugin_model_override(id, over.clone())
+    registry
+        .set_plugin_model_override_for_test(id, over.clone())
         .await
         .unwrap();
-    store
-        .set_disabled_plugin_models(&std::collections::HashSet::from([id.to_owned()]))
+    registry
+        .set_disabled_plugin_models(std::collections::HashSet::from([id.to_owned()]))
         .await
         .unwrap();
     let settings = CommitSettings {
@@ -223,7 +186,9 @@ async fn commit_locale_and_integration_preference_round_trip_without_losing_plug
         prompt: String::new(),
         prompt_locale: CommitPromptLocale::EnUs,
     };
-    store.set_commit_settings(settings.clone()).await.unwrap();
+    crate::model_catalog::test_support::write_commit_settings(&store, settings.clone())
+        .await
+        .unwrap();
     store.set_cursor_takeover_enabled(false).await.unwrap();
     assert_eq!(store.commit_settings().await.unwrap(), settings);
     assert_eq!(
@@ -236,8 +201,8 @@ async fn commit_locale_and_integration_preference_round_trip_without_losing_plug
         store.plugin_model_overrides().await.unwrap().get(id),
         Some(&over)
     );
-    store
-        .set_disabled_plugin_models(&std::collections::HashSet::new())
+    registry
+        .set_disabled_plugin_models(std::collections::HashSet::new())
         .await
         .unwrap();
     assert!(store.disabled_plugin_models().await.unwrap().is_empty());
@@ -248,8 +213,7 @@ async fn commit_locale_and_integration_preference_round_trip_without_losing_plug
             ..Default::default()
         };
         assert_eq!(
-            store
-                .set_commit_settings(custom)
+            crate::model_catalog::test_support::write_commit_settings(&store, custom)
                 .await
                 .unwrap()
                 .effective_prompt(),
@@ -262,12 +226,14 @@ async fn commit_locale_and_integration_preference_round_trip_without_losing_plug
 #[tokio::test]
 async fn clearing_plugin_settings_keeps_other_plugins() {
     use std::collections::HashSet;
-    let store = Store::connect("sqlite::memory:").await.unwrap();
+    let g = gated_fixture().await;
+    let store = g.store.clone();
+    let registry = g.registry.clone();
     let cleared = "07929241";
     let kept = "7b3a6f3a";
     for id in [cleared, kept] {
-        store
-            .set_plugin_model_override(
+        registry
+            .set_plugin_model_override_for_test(
                 id,
                 PluginModelOverride {
                     display_name: Some("Custom".into()),
@@ -276,13 +242,13 @@ async fn clearing_plugin_settings_keeps_other_plugins() {
             )
             .await
             .unwrap();
-        store
-            .set_disabled_plugin_models(&std::collections::HashSet::from([id.to_owned()]))
+        registry
+            .set_disabled_plugin_models(std::collections::HashSet::from([id.to_owned()]))
             .await
             .unwrap();
     }
-    store
-        .set_disabled_plugin_accounts(&HashSet::from([
+    registry
+        .set_disabled_plugin_accounts(HashSet::from([
             "account-a".to_owned(),
             "account-b".to_owned(),
         ]))
@@ -635,8 +601,9 @@ fn commit_mode_round_trips_and_removed_modes_are_rejected() {
 #[tokio::test]
 async fn direct_does_not_persist_a_model_selection() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
-    let saved = store
-        .set_commit_settings(CommitSettings {
+    let saved = crate::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
             mode: CommitMode::Direct,
             model_id: "official-model".into(),
             parameters: crate::model::SelectionParameters {
@@ -645,9 +612,10 @@ async fn direct_does_not_persist_a_model_selection() {
             },
             prompt: "keep".into(),
             ..Default::default()
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(saved.mode, CommitMode::Direct);
     assert!(
         saved.model_id.is_empty(),
@@ -661,14 +629,16 @@ async fn direct_does_not_persist_a_model_selection() {
 async fn custom_requires_an_explicit_model_before_persisting() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
     for model_id in ["", "  "] {
-        let error = store
-            .set_commit_settings(CommitSettings {
+        let error = crate::model_catalog::test_support::write_commit_settings(
+            &store,
+            CommitSettings {
                 mode: CommitMode::Custom,
                 model_id: model_id.into(),
                 ..Default::default()
-            })
-            .await
-            .unwrap_err();
+            },
+        )
+        .await
+        .unwrap_err();
         assert!(
             matches!(error, crate::Error::Config(_)),
             "{model_id:?}: {error}"
@@ -683,14 +653,16 @@ async fn custom_requires_an_explicit_model_before_persisting() {
 #[tokio::test]
 async fn custom_persists_the_normalized_identity_it_was_given() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
-    let saved = store
-        .set_commit_settings(CommitSettings {
+    let saved = crate::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
             mode: CommitMode::Custom,
             model_id: "  plugin:6162:70:6d  ".into(),
             ..Default::default()
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(saved.mode, CommitMode::Custom);
     assert_eq!(saved.model_id, "plugin:6162:70:6d");
 }
@@ -708,11 +680,14 @@ async fn commit_selection_waits_for_write_ownership_before_validation() {
     let store = Store::connect("sqlite::memory:").await.unwrap();
     let write = store.writes.lock().await;
     store.pool().close().await;
-    let save = store.set_commit_settings(CommitSettings {
-        mode: CommitMode::Custom,
-        model_id: "missing".into(),
-        ..Default::default()
-    });
+    let save = crate::model_catalog::test_support::write_commit_settings(
+        &store,
+        CommitSettings {
+            mode: CommitMode::Custom,
+            model_id: "missing".into(),
+            ..Default::default()
+        },
+    );
     tokio::pin!(save);
     assert!(futures_util::poll!(&mut save).is_pending());
     drop(write);

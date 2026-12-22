@@ -7,18 +7,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     config::{ProviderConfig, ProviderKind},
-    model::{
-        ConfiguredModel, ModelDirectory, ModelInvocation, ModelLatency, NewLlmCall, ProviderType,
-        Resolution,
-    },
+    model::{ConfiguredModel, ModelInvocation, ModelLatency, NewLlmCall, ProviderType, Resolution},
     plugin::PluginRegistry,
     store::Store,
     Error, Result,
 };
 
 use super::{
-    normalize::NormalizedProvider, recorder::CancelOnDrop, AnthropicProvider, CallRecorder,
-    OpenAiChatProvider, OpenAiResponsesProvider, Provider, ProviderStream,
+    normalize::NormalizedProvider, recorder::CancelOnDrop, CallRecorder, OpenAiChatProvider,
+    OpenAiResponsesProvider, Provider, ProviderStream,
 };
 
 pub struct ProviderRouter {
@@ -78,7 +75,7 @@ impl ProviderRouter {
         plugins: &PluginRegistry,
         selected: &str,
     ) -> Result<ConfiguredModel> {
-        let directory = ModelDirectory::configured(store, Some(plugins)).await?;
+        let directory = crate::model_catalog::configured_directory(store, Some(plugins)).await?;
         let id = match directory.resolve_exact(selected) {
             Resolution::Matched { id, .. } => id,
             Resolution::NotFound => {
@@ -116,8 +113,7 @@ impl ProviderRouter {
 impl Provider for ProviderRouter {
     fn plugin_catalog<'a>(
         &'a self,
-    ) -> futures_util::future::BoxFuture<'a, Result<Vec<crate::plugin::PluginModelDescriptor>>>
-    {
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<crate::model::PluginModelDescriptor>>> {
         Box::pin(async move { self.plugins.configured_models().await })
     }
 
@@ -153,7 +149,7 @@ impl Provider for ProviderRouter {
                     routed.request.model.model_id = upstream_model_id.clone();
                     let recorder = start_recorder(&store, &routed, &model.model_hash, &model.display_name, provider_type, &request_url, &upstream_model_id).await?;
                     let guard = recorder.cancel_on_drop();
-                    let mut headers = super::headers::header_map(super::headers::protocol_headers(provider_type));
+                    let mut headers = super::headers::header_map(super::headers::protocol_headers());
                     if model.custom_headers_enabled {
                         let custom = custom_headers(&model.custom_headers, &invocation.conversation_id)?;
                         for (name, value) in &custom {
@@ -371,7 +367,7 @@ async fn finish_stream(recorder: &CallRecorder, cancellation: &CancellationToken
 /// 描述符由路由分支从目录解析并透传,执行流不再重复解析。
 struct PluginModelProvider {
     registry: PluginRegistry,
-    descriptor: crate::plugin::PluginModelDescriptor,
+    descriptor: crate::model::PluginModelDescriptor,
     recorder: CallRecorder,
 }
 
@@ -394,8 +390,7 @@ fn provider_kind(provider_type: ProviderType) -> ProviderKind {
     match provider_type {
         ProviderType::OpenAiChat => ProviderKind::OpenAiChat,
         ProviderType::OpenAiResponses => ProviderKind::OpenAiResponses,
-        ProviderType::Anthropic => ProviderKind::Anthropic,
-        // 内置模型的 provider_type 只来自 ModelType,不可能是插件。
+        // 内置模型的 provider_type 只来自 OpenAI 协议,不可能是插件。
         ProviderType::Plugin => unreachable!("plugin models never use built-in provider configs"),
     }
 }
@@ -476,9 +471,6 @@ fn build_observed(
         ProviderKind::OpenAiResponses => Arc::new(
             OpenAiResponsesProvider::new(client, config.clone()).with_recorder(Some(recorder)),
         ),
-        ProviderKind::Anthropic => {
-            Arc::new(AnthropicProvider::new(client, config.clone()).with_recorder(Some(recorder)))
-        }
     };
     Arc::new(NormalizedProvider::new(provider))
 }

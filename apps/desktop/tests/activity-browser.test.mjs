@@ -17,9 +17,9 @@ export const s={messages:[],gates:[],lifecycle:[],settings:null,snapshot:null,na
 export function update(patch){s.snapshot={...s.snapshot,...patch};listeners.forEach(fn=>fn())}
 export function reset(){s.messages=[];s.gates=[];s.lifecycle=[];
  s.settings={mode:'custom',model_id:'selected',parameters:{fast:true},prompt:'Server prompt',prompt_locale:'zh-CN',default_prompt:'Default'};
- update({locale:'zh-CN',models:[{model_hash:'selected',model_id:'a',display_name:'Selected',type:'openai',base_url:'https://model.invalid/a',api_key:'fixture-key-a'},
- {model_hash:'draft',model_id:'d',display_name:'Draft',type:'openai',base_url:'https://model.invalid/d',api_key:'fixture-key-d'},
- {model_hash:'other',model_id:'b',display_name:'Other',type:'openai',base_url:'https://model.invalid/b',api_key:'fixture-key-b'}],plugins:[]});}
+ update({locale:'zh-CN',models:[{model_hash:'selected',model_id:'a',display_name:'Selected',base_url:'https://model.invalid/a',api_key:'fixture-key-a'},
+ {model_hash:'draft',model_id:'d',display_name:'Draft',base_url:'https://model.invalid/d',api_key:'fixture-key-d'},
+ {model_hash:'other',model_id:'b',display_name:'Other',base_url:'https://model.invalid/b',api_key:'fixture-key-b'}],plugins:[]});}
 export const subscribe=fn=>(listeners.add(fn),()=>listeners.delete(fn));
 export const useAppStore=()=>useSyncExternalStore(subscribe,()=>s.snapshot);
 export const appStore={getSnapshot:()=>s.snapshot};
@@ -109,7 +109,7 @@ const result = await build({
       if (id === "\0activity:i18n") return `export {useI18n} from 'activity:state';`;
       if (id === "\0activity:message") return `import {message} from 'activity:state';export const useMessage=()=>message;`;
       if (id === "\0activity:provider") return `export const modelProviderName=()=>"Provider";`;
-      if (id === "\0activity:icons") return `export const claudeIcon=null,flatColorOrganizationIcon=null,openAiIcon=null;`;
+      if (id === "\0activity:icons") return `export const flatColorOrganizationIcon=null,openAiIcon=null;`;
       if (id === "\0activity:styles") return `export default {};`;
     },
     transform(code, id) {

@@ -296,14 +296,15 @@ async fn custom_model_with_missing_endpoint_fields_fails_closed() {
         .unwrap();
     let input: crate::model::ModelConfigInput = serde_json::from_value(serde_json::json!({
         "display_name": "Commit endpoint",
-        "type": "openai",
         "base_url": "https://commit.example/v1",
         "api_key": "key",
         "tooltip_data": "Commit endpoint",
         "model_id": "commit-model"
     }))
     .unwrap();
-    let model = store.create_model(&input).await.unwrap();
+    let model = crate::model_catalog::test_support::create_model(&store, &input)
+        .await
+        .unwrap();
     let registry = TransportRegistry::test_new(
         store.clone(),
         Arc::new(ScriptedProvider {

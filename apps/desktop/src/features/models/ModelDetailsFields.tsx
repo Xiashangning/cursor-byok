@@ -1,15 +1,13 @@
-import type { ModelType } from "../../shared/api";
 import { Checkbox } from "../../shared/ui/Checkbox";
 import { FormField, TextInput } from "../../shared/ui/FormControls";
 import { MarkdownInput } from "../../shared/ui/MarkdownInput";
 import { Select } from "../../shared/ui/Select";
-import { formatOptions, parseOptions } from "../../shared/utils/modelDefaults";
-import { effectiveContextDefault, effectiveEffortDefault } from "./modelAxes";
+import { effectiveContextDefault, effectiveEffortDefault, formatOptions, parseOptions } from "../../shared/utils/modelDefaults";
 import { ToggleJsonField } from "./ToggleJsonField";
 import styles from "./CursorSettings.module.scss";
 
 /** "plugin" shares every detail field but has no built-in connection data. */
-export type ModelDetailsKind = ModelType | "plugin";
+export type ModelDetailsKind = "openai" | "plugin";
 
 /** Editor state shared by the built-in and plugin model forms. */
 export type ModelDetailsValue = {
@@ -22,9 +20,10 @@ export type ModelDetailsValue = {
   defaultEffort: string | null;
   defaultContext: string | null;
   maxOutputTokensText: string;
-  thinkingBudgetText?: string;
   customHeadersEnabled: boolean;
   customHeadersText: string;
+  /** Plugin-only read-only display of descriptor default headers. */
+  defaultHeadersText?: string;
   extraParamsEnabled: boolean;
   extraParamsText: string;
 };
@@ -43,18 +42,10 @@ export function ModelDetailsFields({ kind, value, tooltipPreview, contextWindowT
   onChange: (patch: Partial<ModelDetailsValue>) => void;
 }) {
   const plugin = kind === "plugin";
-  const anthropic = kind === "anthropic";
   const effortOptions = parseOptions(value.effortOptionsText);
   const contextOptions = parseOptions(value.contextOptionsText);
-  // 与 server 的轴归一一致：默认值始终显示轴上有效档位，空轴不显示。
   const defaultEffort = effectiveEffortDefault(effortOptions, value.defaultEffort) ?? "";
   const defaultContext = effectiveContextDefault(contextOptions, value.defaultContext, contextWindowTokens ?? null) ?? "";
-  // 与 server `configure` 的 axis_supports_reasoning 对齐:只有轴里存在可启用档位,
-  // 留空 budget 才会落到 adaptive thinking;只有 none/off 的轴是显式关闭。
-  const reasoningCapable = effortOptions.some((option) => {
-    const normalized = option.trim().toLowerCase();
-    return Boolean(normalized) && normalized !== "none" && normalized !== "off";
-  });
 
   return <>
     <FormField label={t("Fast 模型名称")} hint={plugin ? t("Fast 请求使用该模型标识；留空交给插件处理。") : t("Fast 请求使用该模型标识；留空则拒绝 Fast 请求。")}>
@@ -81,14 +72,7 @@ export function ModelDetailsFields({ kind, value, tooltipPreview, contextWindowT
       <FormField label={t("默认 Context")}>
         <Select ariaLabel={t("默认 Context")} value={defaultContext} disabled={disabled || !contextOptions.length || Boolean(contextWindowTokens && contextWindowTokens > 0)} options={contextOptions.map((option) => ({ value: option, label: option }))} onChange={(next) => onChange({ defaultContext: next || null })} />
       </FormField>
-      {anthropic ? <div className={styles.defaultsOutput}>
-        <FormField label={t("最大输出 Token")}>
-          <TextInput type="number" min={1} step={1} required placeholder="8192" value={value.maxOutputTokensText} disabled={disabled} onChange={(event) => onChange({ maxOutputTokensText: event.target.value })} />
-        </FormField>
-        <FormField label={t("思考预算 Token")}>
-          <TextInput type="number" min={1024} step={1} placeholder={reasoningCapable ? t("留空使用 adaptive thinking") : "1024"} value={value.thinkingBudgetText ?? ""} disabled={disabled} onChange={(event) => onChange({ thinkingBudgetText: event.target.value })} />
-        </FormField>
-      </div> : plugin ? <FormField label={t("最大输出 Token")}>
+      {plugin ? <FormField label={t("最大输出 Token")}>
         <TextInput type="number" min={1} step={1} placeholder={t("留空使用上游默认值")} value={value.maxOutputTokensText} disabled={disabled} onChange={(event) => onChange({ maxOutputTokensText: event.target.value })} />
       </FormField> : <div className={styles.defaultsOutput}>
         <FormField className={styles.fullWidth} label={t("最大输出 Token")}>
@@ -97,6 +81,9 @@ export function ModelDetailsFields({ kind, value, tooltipPreview, contextWindowT
       </div>}
     </div>
 
+    {plugin && value.defaultHeadersText !== undefined && <FormField label={t("默认 Headers")} as="div" className={styles.fullWidth}>
+      <pre className={styles.defaultHeaders}>{value.defaultHeadersText}</pre>
+    </FormField>}
     <ToggleJsonField
       label={t("自定义 Headers")}
       enabled={value.customHeadersEnabled}
@@ -106,7 +93,7 @@ export function ModelDetailsFields({ kind, value, tooltipPreview, contextWindowT
       onTextChange={(customHeadersText) => onChange({ customHeadersText })}
     />
     <ToggleJsonField
-      label={anthropic ? t("Anthropic 额外参数") : plugin ? t("额外参数") : t("OpenAI 额外参数")}
+      label={plugin ? t("额外参数") : t("OpenAI 额外参数")}
       enabled={value.extraParamsEnabled}
       text={value.extraParamsText}
       disabled={disabled}

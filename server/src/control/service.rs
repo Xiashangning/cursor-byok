@@ -11,14 +11,11 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     control::auth::{AccessToken, AccessTokenSource},
     local_app::CursorHarness,
-    model::{
-        LlmCallRequest, LlmCallResponseChunk, LlmCallSummary, ModelConfig, ModelConfigInput,
-        Overview,
-    },
+    model::{LlmCallRequest, LlmCallResponseChunk, LlmCallSummary, ModelConfig, Overview},
     plugin::{PluginRegistry, PluginRuntime},
     provider::Provider,
     store::{
-        AppApiSettings, CommitMode, CommitSettings, DesktopSettings, ImageGenerationSettings,
+        AppApiSettings, CommitSettings, DesktopSettings, ImageGenerationSettings,
         ImageGenerationSettingsInput, PortSettingsPatch, ProxySettings, ProxySettingsInput, Store,
         TabSettings,
     },
@@ -42,11 +39,6 @@ pub struct ControlService {
     /// the fixed value and rejects writes instead of accepting a no-op.
     fixed_service_port: Option<u16>,
     pub(super) model_tests: Arc<Mutex<BTreeMap<String, CancellationToken>>>,
-    /// Per-service rendezvous immediately before entering Commit's write boundary.
-    #[cfg(test)]
-    pub(super) commit_save_barrier: Option<Arc<tokio::sync::Barrier>>,
-    #[cfg(test)]
-    pub(super) commit_resolved_barrier: Option<Arc<tokio::sync::Barrier>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -166,10 +158,6 @@ impl ControlService {
             data_root,
             fixed_service_port: None,
             model_tests: super::connectivity::new_model_tests_registry(),
-            #[cfg(test)]
-            commit_save_barrier: None,
-            #[cfg(test)]
-            commit_resolved_barrier: None,
         }
     }
 
@@ -205,6 +193,11 @@ impl ControlService {
         self.store.models().await
     }
 
+    /// Concrete model catalog owner for gated built-in saves and read composition.
+    pub(crate) fn catalog(&self) -> crate::model_catalog::ModelCatalog {
+        crate::model_catalog::ModelCatalog::new(self.store.clone(), self.plugins.clone())
+    }
+
     pub async fn overview(
         &self,
         start_ms: Option<i64>,
@@ -222,74 +215,6 @@ impl ControlService {
                 timezone_offset_minutes,
             )
             .await
-    }
-
-    pub async fn create_models(&self, models: &[ModelConfigInput]) -> Result<Vec<ModelConfig>> {
-        let _write = self.plugins.lock_model_writes().await;
-        self.store
-            .create_models_checked(models, &self.plugins.all_models().await?)
-            .await
-    }
-
-    pub async fn reorder_models(&self, model_hashes: &[String]) -> Result<Vec<ModelConfig>> {
-        self.store.reorder_models(model_hashes).await
-    }
-
-    pub async fn delete_model(&self, model_hash: &str) -> Result<()> {
-        self.store.delete_model(model_hash).await
-    }
-
-    pub async fn update_model(
-        &self,
-        model_hash: &str,
-        input: &ModelConfigInput,
-    ) -> Result<ModelConfig> {
-        let mut input = input.clone();
-        let existing = self
-            .store
-            .model(model_hash)
-            .await?
-            .ok_or_else(|| Error::RunNotFound(format!("model {model_hash}")))?;
-        if input.api_key == crate::model::REDACTED_SECRET {
-            input.api_key = existing.api_key;
-        }
-        restore_redacted_headers(&mut input.custom_headers, &existing.custom_headers);
-        let _write = self.plugins.lock_model_writes().await;
-        self.store
-            .update_model_checked(model_hash, &input, &self.plugins.all_models().await?)
-            .await
-    }
-
-    /// 分组设置整批保存:读现有配置 → 只合并用户编辑字段 → 占位符密钥回填 →
-    /// 统一归一校验 → 单事务全部生效或整体回滚。响应保持脱敏。
-    pub async fn update_model_group(
-        &self,
-        edits: &[crate::model::ModelGroupEdit],
-    ) -> Result<Vec<ModelConfig>> {
-        let _write = self.plugins.lock_model_writes().await;
-        let models = self
-            .store
-            .update_models_group(edits, &self.plugins.all_models().await?)
-            .await?;
-        Ok(models)
-    }
-
-    pub async fn duplicate_model(
-        &self,
-        model_hash: &str,
-        display_name: String,
-        sort_order: i64,
-    ) -> Result<ModelConfig> {
-        let existing = self
-            .store
-            .model(model_hash)
-            .await?
-            .ok_or_else(|| Error::RunNotFound(format!("model {model_hash}")))?;
-        let mut input = existing.into_input();
-        input.display_name = display_name;
-        input.sort_order = sort_order;
-        input.model_id.clear();
-        Ok(self.create_models(&[input]).await?.remove(0))
     }
 
     /// Calls 列表只返回真实 provider 调用;没有独立 trace 行需要合并。
@@ -428,78 +353,6 @@ impl ControlService {
     pub async fn commit_settings(&self) -> Result<CommitSettings> {
         self.store.commit_settings().await
     }
-
-    /// Single save entry. Snapshot the plugin catalog before the store lock:
-    /// plugin cleanup takes lifecycle locks before store writes. Built-in
-    /// resolution and persistence share the model mutation write boundary.
-    pub async fn set_commit_settings(&self, settings: CommitSettings) -> Result<CommitSettings> {
-        #[cfg(test)]
-        if let Some(barrier) = &self.commit_save_barrier {
-            barrier.wait().await;
-            barrier.wait().await;
-        }
-        let plugin_models = if settings.mode == CommitMode::Custom {
-            self.plugins.configured_models().await?
-        } else {
-            Vec::new()
-        };
-        let _write = self.store.writes.lock().await;
-        let settings = match settings.mode {
-            CommitMode::Direct => settings,
-            CommitMode::Custom => {
-                let models = self.store.models().await?;
-                let directory = crate::model::ModelDirectory::new(&models, &plugin_models)?;
-                let selection = crate::store::resolve_commit_model(&directory, &settings.model_id)?;
-                CommitSettings {
-                    mode: settings.mode,
-                    model_id: selection.id().to_owned(),
-                    parameters: selection.parameters().clone(),
-                    prompt: settings.prompt,
-                    prompt_locale: settings.prompt_locale,
-                }
-            }
-        };
-        #[cfg(test)]
-        if let Some(barrier) = &self.commit_resolved_barrier {
-            barrier.wait().await;
-            barrier.wait().await;
-        }
-        self.store.write_commit_settings(settings).await
-    }
-}
-
-/// 控制 API 会把已保存的敏感头值替换为 REDACTED_SECRET 占位符;更新时占位符
-/// 视为「未修改」,从现有配置回填(头名按 HTTP 语义大小写不敏感),空串视为
-/// 「清除」。非敏感头原样往返,用户在编辑器里的增删直接生效。返回回填的头数量。
-pub(super) fn restore_redacted_headers(
-    next: &mut serde_json::Value,
-    previous: &serde_json::Value,
-) -> usize {
-    let (Some(next), Some(previous)) = (next.as_object_mut(), previous.as_object()) else {
-        return 0;
-    };
-    let mut restored = 0;
-    for (name, value) in next.iter_mut() {
-        if !crate::model::is_sensitive_header(name)
-            || value.as_str() != Some(crate::model::REDACTED_SECRET)
-        {
-            continue;
-        }
-        if let Some(previous_value) = previous
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value)
-        {
-            *value = previous_value.clone();
-            restored += 1;
-        }
-    }
-    restored
-}
-
-pub(super) fn empty_json_object_ref() -> &'static serde_json::Value {
-    static EMPTY: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    EMPTY.get_or_init(|| serde_json::json!({}))
 }
 
 #[cfg(test)]

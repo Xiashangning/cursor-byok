@@ -133,7 +133,6 @@ const model: PluginModelDescriptor = {
 async function fixture() {
   const modelDefaults = await import("../src/shared/utils/modelDefaults.ts");
   (globalThis as any).t = (text: string, values: Record<string, string> = {}) => text.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
-  const modelAxes = await import("../src/features/models/modelAxes.ts");
   const modelDraft = await import("../src/features/models/modelDraft.ts");
   const modelTooltip = await import("../src/features/models/modelTooltip.ts");
   const h = editorHarness();
@@ -169,11 +168,9 @@ async function fixture() {
   };
   const modelDetails = await load("features/models/ModelDetailsFields.tsx", {
     "../../shared/utils/modelDefaults": modelDefaults,
-    "./modelAxes": modelAxes,
   });
   const module = await load("features/models/PluginModelEditor.tsx", {
     "../../shared/utils/modelDefaults": modelDefaults,
-    "./modelAxes": modelAxes,
     "./ModelDetailsFields": modelDetails,
     "./modelDraft": modelDraft,
     "./modelTooltip": modelTooltip,
@@ -238,40 +235,74 @@ test("option fields keep raw text while typing and format on blur", async () => 
   assert.deepEqual(input.contextOptions, ["200k", "1m"]);
 });
 
-test("headers default to the current plugin CLI identity when no override is enabled", async () => {
+test("custom headers show the stored override verbatim and default headers are read-only descriptor data", async () => {
   const { module, h } = await fixture();
   h.mount(module.PluginModelEditor, model);
   const headers = h.node("ToggleJsonField", (node) => node.props.label === "自定义 Headers");
   assert.equal(headers.props.enabled, false);
-  assert.deepEqual(JSON.parse(headers.props.text), model.defaultHeaders);
+  assert.equal(headers.props.text, JSON.stringify(model.customHeaders, null, 2));
+  const defaults = h.node("FormField", (node) => node.props.label === "默认 Headers");
+  assert.equal(defaults.props.children.props.children, JSON.stringify(model.defaultHeaders, null, 2));
+  assert.deepEqual(JSON.parse(defaults.props.children.props.children), model.defaultHeaders);
 });
 
-test("request headers and extra params use the built-in JSON validation and save parsed values", async () => {
+test("stored headers stay preserve until edited while typed headers replace literally", async () => {
   const { module, h } = await fixture();
   h.mount(module.PluginModelEditor, {
     ...model,
     customHeadersEnabled: true,
-    customHeaders: { "X-Client": "cursor-byok" },
+    customHeaders: { Authorization: "••••••••", "X-Client": "cursor-byok" },
     extraParamsEnabled: true,
     extraParams: { temperature: 0.2 },
   });
 
   const headers = () => h.node("ToggleJsonField", (node) => node.props.label === "自定义 Headers");
   const extra = () => h.node("ToggleJsonField", (node) => node.props.label === "额外参数");
-  assert.deepEqual(JSON.parse(headers().props.text), {
-    ...model.defaultHeaders,
-    "X-Client": "cursor-byok",
-  });
+  assert.equal(
+    headers().props.text,
+    JSON.stringify({ Authorization: "••••••••", "X-Client": "cursor-byok" }, null, 2),
+  );
   assert.deepEqual(JSON.parse(extra().props.text), { temperature: 0.2 });
-
-  headers().props.onTextChange('{"X-Tenant":"tenant-a"}');
-  extra().props.onTextChange('{"service_tier":"priority"}');
-  h.render();
-  const input = h.save();
+  let input = h.save();
   assert.equal(input.customHeadersEnabled, true);
-  assert.deepEqual(input.customHeaders, { "X-Tenant": "tenant-a" });
+  assert.deepEqual(input.customHeaders, {
+    Authorization: { op: "preserve" },
+    "X-Client": { op: "preserve" },
+  });
   assert.equal(input.extraParamsEnabled, true);
-  assert.deepEqual(input.extraParams, { service_tier: "priority" });
+  assert.deepEqual(input.extraParams, { temperature: 0.2 });
+
+  // Retyping a literal marker over a replaced value is ordinary literal input.
+  headers().props.onTextChange('{"Authorization":"typed","X-Client":"cursor-byok"}');
+  h.render();
+  headers().props.onTextChange('{"Authorization":"••••••••","X-Client":"cursor-byok"}');
+  h.render();
+  assert.deepEqual(h.save().customHeaders, {
+    Authorization: "••••••••",
+    "X-Client": { op: "preserve" },
+  });
+
+  // Editing stored values replaces them while untouched stored headers preserve.
+  headers().props.onTextChange('{"Authorization":"••••••••","X-Client":"edited"}');
+  h.render();
+  input = h.save();
+  assert.deepEqual(input.customHeaders, {
+    Authorization: "••••••••",
+    "X-Client": "edited",
+  });
+
+  // A new sensitive-looking header typed with the marker is a literal replacement.
+  headers().props.onTextChange('{"X-Tenant":"tenant-a","X-Api-Key":"••••••••"}');
+  h.render();
+  assert.deepEqual(h.save().customHeaders, {
+    "X-Tenant": "tenant-a",
+    "X-Api-Key": "••••••••",
+  });
+
+  // Omission clears headers.
+  headers().props.onTextChange("{}");
+  h.render();
+  assert.deepEqual(h.save().customHeaders, {});
 
   headers().props.onTextChange('{"X-Tenant":1}');
   h.render();
@@ -280,4 +311,113 @@ test("request headers and extra params use the built-in JSON validation and save
   extra().props.onTextChange("[]");
   h.render();
   assert.throws(() => h.save(), /额外参数 必须是 JSON 对象/);
+});
+
+test("editing extra params text parses and saves the edited object", async () => {
+  const { module, h } = await fixture();
+  h.mount(module.PluginModelEditor, {
+    ...model,
+    extraParamsEnabled: true,
+    extraParams: { temperature: 0.2 },
+  });
+  const extra = () => h.node("ToggleJsonField", (node) => node.props.label === "额外参数");
+  extra().props.onTextChange('{"top_p":0.9,"max_tokens":1024}');
+  h.render();
+  assert.equal(extra().props.text, '{"top_p":0.9,"max_tokens":1024}');
+  const input = h.save();
+  assert.equal(input.extraParamsEnabled, true);
+  assert.deepEqual(input.extraParams, { top_p: 0.9, max_tokens: 1024 });
+});
+
+test("null defaults display the effective axis defaults while saving null", async () => {
+  const { module, h } = await fixture();
+  h.mount(module.PluginModelEditor, {
+    ...model,
+    defaultEffort: null,
+    defaultContext: null,
+    effortOptions: ["low", "high"],
+    contextOptions: ["200k", "1m"],
+  });
+  const effort = h.node("Select", (node) => node.props.ariaLabel === "默认 Effort");
+  const context = h.node("Select", (node) => node.props.ariaLabel === "默认 Context");
+  assert.equal(effort.props.value, "low");
+  assert.equal(context.props.value, "200k");
+  const input = h.save();
+  assert.equal(input.defaultEffort, null);
+  assert.equal(input.defaultContext, null);
+});
+
+test("retyping a plugin axis preserves a still-valid explicit default", async () => {
+  const { module, h } = await fixture();
+  h.mount(module.PluginModelEditor, {
+    ...model,
+    effortOptions: ["low", "high"],
+    contextOptions: ["200k", "1m"],
+    defaultEffort: "high",
+    defaultContext: "1m",
+  });
+  const effort = () => h.node("TextInput", (node) => node.props["aria-label"] === "Effort 选项");
+  const context = () => h.node("TextInput", (node) => node.props["aria-label"] === "Context 选项");
+  effort().props.onChange({ target: { value: "lo" } });
+  context().props.onChange({ target: { value: "1" } });
+  h.render();
+  effort().props.onChange({ target: { value: "low, high" } });
+  context().props.onChange({ target: { value: "200k, 1m" } });
+  h.render();
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Effort").props.value, "high");
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Context").props.value, "1m");
+  const input = h.save();
+  assert.deepEqual(input.effortOptions, ["low", "high"]);
+  assert.deepEqual(input.contextOptions, ["200k", "1m"]);
+  assert.equal(input.defaultEffort, "high");
+  assert.equal(input.defaultContext, "1m");
+});
+
+test("changing a non-empty plugin axis displays runtime fallback and sends raw defaults", async () => {
+  const { module, h } = await fixture();
+  h.mount(module.PluginModelEditor, {
+    ...model,
+    effortOptions: ["low", "high"],
+    contextOptions: ["200k", "1m"],
+    defaultEffort: "high",
+    defaultContext: "1m",
+  });
+  const effort = () => h.node("TextInput", (node) => node.props["aria-label"] === "Effort 选项");
+  const context = () => h.node("TextInput", (node) => node.props["aria-label"] === "Context 选项");
+  effort().props.onChange({ target: { value: "low, medium" } });
+  context().props.onChange({ target: { value: "200k, 500k" } });
+  h.render();
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Effort").props.value, "low");
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Context").props.value, "200k");
+  const input = h.save();
+  assert.deepEqual(input.effortOptions, ["low", "medium"]);
+  assert.deepEqual(input.contextOptions, ["200k", "500k"]);
+  assert.equal(input.defaultEffort, "high");
+  assert.equal(input.defaultContext, "1m");
+});
+
+test("clearing plugin options hides defaults and leaves reset to server policy", async () => {
+  const { module, h } = await fixture();
+  h.mount(module.PluginModelEditor, {
+    ...model,
+    effortOptions: ["low", "high"],
+    contextOptions: ["200k", "1m"],
+    defaultEffort: "high",
+    defaultContext: "1m",
+  });
+  const effort = () => h.node("TextInput", (node) => node.props["aria-label"] === "Effort 选项");
+  const context = () => h.node("TextInput", (node) => node.props["aria-label"] === "Context 选项");
+
+  context().props.onChange({ target: { value: "" } });
+  effort().props.onChange({ target: { value: "  " } });
+  h.render();
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Effort").props.value, "");
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Effort").props.disabled, true);
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Context").props.value, "");
+  assert.equal(h.node("Select", (node) => node.props.ariaLabel === "默认 Context").props.disabled, true);
+  const input = h.save();
+  assert.deepEqual(input.effortOptions, []);
+  assert.deepEqual(input.contextOptions, []);
+  assert.equal(input.defaultEffort, "high");
+  assert.equal(input.defaultContext, "1m");
 });

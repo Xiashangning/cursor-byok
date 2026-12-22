@@ -82,7 +82,7 @@ impl ControlService {
 
         // 控制 API 是纯本地配置入口:按统一目录解析,未命中即校验错误。
         let directory =
-            crate::model::ModelDirectory::configured(&self.store, Some(&self.plugins)).await?;
+            crate::model_catalog::configured_directory(&self.store, Some(&self.plugins)).await?;
         let mut model = ModelSpec::new(model_hash);
         match directory.resolve(model_hash) {
             crate::model::Resolution::Matched { id, .. } => {

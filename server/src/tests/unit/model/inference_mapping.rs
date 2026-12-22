@@ -6,8 +6,8 @@ use crate::local_loop::protocol_projection::{
     response_info, StreamAccumulator,
 };
 use crate::model::{
-    AssistantPart, ContentPart, ModelConfigInput, ModelSelection, ModelType, OpenAiPhase,
-    ProjectedContent, ProviderReplayState, SelectionParameters, ToolResultPart, ToolSource, Usage,
+    AssistantPart, ContentPart, ModelConfigInput, ModelSelection, OpenAiPhase, ProjectedContent,
+    ProviderReplayState, SelectionParameters, ToolResultPart, ToolSource, Usage,
     OPENAI_RESPONSES_ENDPOINT,
 };
 use crate::{
@@ -114,7 +114,6 @@ fn full_request() -> inference_pb::InferenceStreamRequest {
             inference_pb::InferenceAssistantPartKind::ToolCall as i32,
             inference_pb::InferenceAssistantPartKind::ToolCall as i32,
         ],
-        anthropic_native_content: Some("[{\"type\":\"text\",\"text\":\"native\"}]".into()),
         lineage_tag: Some("lineage".into()),
         ..Default::default()
     };
@@ -282,7 +281,6 @@ fn maps_every_request_field_that_reaches_a_provider() {
         reasoning,
         provider_message_id,
         openai_phase,
-        anthropic_native_content,
         lineage_tag,
         ..
     } = &mapped.history[1].content
@@ -302,10 +300,6 @@ fn maps_every_request_field_that_reaches_a_provider() {
     );
     assert_eq!(provider_message_id.as_deref(), Some("provider-message"));
     assert_eq!(openai_phase, &OpenAiPhase::Value("commentary".into()));
-    assert_eq!(
-        anthropic_native_content.as_deref(),
-        Some("[{\"type\":\"text\",\"text\":\"native\"}]")
-    );
     assert_eq!(lineage_tag.as_deref(), Some("lineage"));
     assert!(matches!(
         parts.as_slice(),
@@ -717,7 +711,9 @@ fn maps_stream_errors_to_wire_categories() {
     }
     // SSE error events carry no HTTP status; the provider message decides.
     assert_eq!(
-        class(&Error::Provider("Anthropic error: Overloaded".into())),
+        class(&Error::Provider(
+            "OpenAI Responses error: Overloaded".into()
+        )),
         (
             "overloaded".into(),
             inference_pb::InferenceStreamErrorType::Overloaded as i32,
@@ -727,7 +723,7 @@ fn maps_stream_errors_to_wire_categories() {
     );
     assert_eq!(
         class(&Error::Provider(
-            "Anthropic error: rate_limit_error: Number of requests has exceeded your rate limit"
+            "OpenAI Chat error: rate_limit_error: Number of requests has exceeded your rate limit"
                 .into()
         )),
         (
@@ -782,12 +778,6 @@ fn response_info_carries_the_complete_assistant_message() {
             delta: "{\"path\":\"a.rs\"}".into(),
         },
         ModelEvent::ToolCallEnd { index: 0 },
-        ModelEvent::ProviderReplayState(ProviderReplayState {
-            provider_kind: "anthropic".into(),
-            value: serde_json::json!({"blocks": [
-                {"index": 0, "type": "thinking", "thinking": "think", "signature": "sig"}
-            ]}),
-        }),
     ] {
         state.apply_event(&event);
     }
@@ -831,7 +821,8 @@ fn response_info_carries_the_complete_assistant_message() {
             }),
         Some("a.rs")
     );
-    assert_eq!(message.reasoning_parts[0].signature.as_deref(), Some("sig"));
+    assert_eq!(message.reasoning_parts[0].text, "think");
+    assert!(!message.reasoning_parts[0].is_redacted);
     assert_eq!(message.model_provider_message_id.as_deref(), Some("resp-1"));
     assert_eq!(
         message.assistant_part_order,
@@ -842,12 +833,6 @@ fn response_info_carries_the_complete_assistant_message() {
         ]
     );
     assert_eq!(message.assistant_text_parts, vec!["answer"]);
-    let native: Vec<serde_json::Value> =
-        serde_json::from_str(message.anthropic_native_content.as_deref().unwrap()).unwrap();
-    assert_eq!(native[0]["type"], "thinking");
-    assert_eq!(native[0]["signature"], "sig");
-    assert_eq!(native[1]["type"], "text");
-    assert_eq!(native[2]["type"], "tool_use");
     assert!(message.openai_phase.is_none());
     assert!(message.lineage_tag.is_none());
 }
@@ -871,17 +856,10 @@ fn response_info_preserves_interleaved_part_order() {
         ModelEvent::ThinkingStart,
         ModelEvent::ThinkingDelta("second".into()),
         ModelEvent::ThinkingEnd,
-        ModelEvent::ProviderReplayState(ProviderReplayState {
-            provider_kind: "anthropic".into(),
-            value: serde_json::json!({"blocks": [
-                {"index": 0, "type": "thinking", "thinking": "first", "signature": "sig-first"},
-                {"index": 1, "type": "thinking", "thinking": "second", "signature": "sig-second"}
-            ]}),
-        }),
     ] {
         state.apply_event(&event);
     }
-    let response = response_info(&state, &ModelSpec::new("claude"));
+    let response = response_info(&state, &ModelSpec::new("model"));
     let Some(inference_pb::inference_stream_response::Response::ResponseInfo(info)) =
         response.response
     else {
@@ -898,68 +876,9 @@ fn response_info_preserves_interleaved_part_order() {
         ]
     );
     assert_eq!(message.assistant_text_parts, vec!["answer"]);
-    let native: Vec<serde_json::Value> =
-        serde_json::from_str(message.anthropic_native_content.as_deref().unwrap()).unwrap();
-    assert_eq!(native.len(), 4);
-    assert_eq!(native[0]["type"], "thinking");
-    assert_eq!(native[1]["type"], "text");
-    assert_eq!(native[2]["type"], "tool_use");
-    assert_eq!(native[3]["type"], "thinking");
-    assert_eq!(native[3]["signature"], "sig-second");
-}
-
-#[test]
-fn wrapped_anthropic_replay_preserves_each_thinking_block_once() {
-    let replay = ProviderReplayState {
-        provider_kind: "anthropic".into(),
-        // The live ProviderRouter wraps replay state with its persistence route.
-        value: serde_json::json!({"route": "scope", "payload": {"blocks": [
-            {"index": 0, "type": "thinking", "thinking": "A", "signature": "sigA"},
-            {"index": 1, "type": "thinking", "thinking": "B", "signature": "sigB"},
-            {"index": 2, "type": "redacted_thinking", "data": "opaque"},
-        ]}}),
-    };
-    let mut state = StreamAccumulator::default();
-    for event in [
-        ModelEvent::ThinkingStart,
-        ModelEvent::ThinkingDelta("A".into()),
-        ModelEvent::ThinkingEnd,
-        ModelEvent::ThinkingStart,
-        ModelEvent::ThinkingDelta("B".into()),
-        ModelEvent::ThinkingEnd,
-        ModelEvent::ProviderReplayState(replay.clone()),
-    ] {
-        state.apply_event(&event);
-    }
-
-    let responses = replay_responses(&replay);
-    assert_eq!(responses.len(), 3);
-    assert!(matches!(
-        responses[0].response,
-        Some(inference_pb::inference_stream_response::Response::ThinkingPart(ref part))
-            if part.signature.as_deref() == Some("sigA") && part.text.is_empty()
-    ));
-    assert!(matches!(
-        responses[1].response,
-        Some(inference_pb::inference_stream_response::Response::ThinkingPart(ref part))
-            if part.signature.as_deref() == Some("sigB")
-    ));
-    assert!(matches!(
-        responses[2].response,
-        Some(inference_pb::inference_stream_response::Response::ThinkingPart(ref part))
-            if part.redacted_data.as_deref() == Some("opaque")
-    ));
-    let info = response_info(&state, &ModelSpec::new("claude"));
-    let Some(inference_pb::inference_stream_response::Response::ResponseInfo(info)) = info.response
-    else {
-        panic!("response info");
-    };
-    assert_eq!(info.messages[0].reasoning_parts.len(), 3);
-    assert_eq!(
-        info.messages[0].reasoning_parts[1].signature.as_deref(),
-        Some("sigB")
-    );
-    assert!(info.messages[0].reasoning_parts[2].is_redacted);
+    assert_eq!(message.reasoning_parts.len(), 2);
+    assert_eq!(message.reasoning_parts[0].text, "first");
+    assert_eq!(message.reasoning_parts[1].text, "second");
 }
 
 #[test]
@@ -1033,7 +952,6 @@ fn plugin_replay_survives_checkpoint_round_trip() {
                 openai_phase_null: message.openai_phase_null,
                 assistant_part_order: message.assistant_part_order.clone(),
                 assistant_text_parts: message.assistant_text_parts.clone(),
-                anthropic_native_content: message.anthropic_native_content.clone(),
                 lineage_tag: message.lineage_tag.clone(),
                 ..Default::default()
             }],
@@ -1357,43 +1275,33 @@ impl Drop for ServiceHarness {
     }
 }
 
-fn service_model_input(model_type: ModelType, address: std::net::SocketAddr) -> ModelConfigInput {
-    let anthropic = matches!(&model_type, ModelType::Anthropic);
+fn service_model_input(address: std::net::SocketAddr) -> ModelConfigInput {
     ModelConfigInput {
         sort_order: 0,
         display_name: "Service Model".into(),
         group_name: None,
-        model_type,
         base_url: format!("http://{address}"),
         use_full_url: true,
         api_key: "test-key".into(),
         tooltip_data: "service".into(),
-        model_id: if anthropic { "claude" } else { "gpt-5" }.into(),
+        model_id: "gpt-5".into(),
         fast_model_id: String::new(),
         default_context: None,
         default_effort: None,
         effort_options: Vec::new(),
         context_options: Vec::new(),
-        openai_endpoint: if anthropic {
-            String::new()
-        } else {
-            OPENAI_RESPONSES_ENDPOINT.into()
-        },
+        openai_endpoint: OPENAI_RESPONSES_ENDPOINT.into(),
         openai_extra_params_enabled: false,
         openai_extra_params: json!({}),
         custom_headers_enabled: false,
         custom_headers: json!({}),
-        anthropic_extra_params_enabled: false,
-        anthropic_extra_params: json!({}),
         context_window_tokens: Some(200_000),
         max_completion_tokens: Some(4096),
-        anthropic_max_tokens: Some(4096),
-        thinking_budget_tokens: None,
         supports_images: false,
     }
 }
 
-async fn service_harness(app: axum::Router, model_type: ModelType) -> ServiceHarness {
+async fn service_harness(app: axum::Router) -> ServiceHarness {
     let directory = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -1404,10 +1312,10 @@ async fn service_harness(app: axum::Router, model_type: ModelType) -> ServiceHar
     ))
     .await
     .unwrap();
-    let model = store
-        .create_model(&service_model_input(model_type, address))
-        .await
-        .unwrap();
+    let model =
+        crate::model_catalog::test_support::create_model(&store, &service_model_input(address))
+            .await
+            .unwrap();
     let runtime = PluginRuntime::at(directory.path().join("plugins/runtime")).unwrap();
     let plugins = PluginRegistry::at(
         store.clone(),
@@ -1538,7 +1446,7 @@ fn stream_responses(frames: &[ipc::Frame]) -> Vec<inference_pb::InferenceStreamR
 #[tokio::test]
 async fn lifecycle_recovery_excludes_a_concurrent_commit_call() {
     let app = axum::Router::new().route("/", axum::routing::post(std::future::pending::<()>));
-    let harness = service_harness(app, ModelType::OpenAi).await;
+    let harness = service_harness(app).await;
     let sink = Arc::new(ServiceSink::default());
     start_run(&harness, &sink).await;
     invoke(&harness, &sink, "wire-running", "hold").await;
@@ -1622,118 +1530,6 @@ async fn lifecycle_recovery_excludes_a_concurrent_commit_call() {
     harness.service.close_lifecycle(sink.id()).await;
 }
 
-const ANTHROPIC_REPLAY_SSE: &str = concat!(
-    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"model\":\"claude\"}}\n\n",
-    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"A\",\"signature\":\"sigA\"}}\n\n",
-    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
-    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"B\",\"signature\":\"sigB\"}}\n\n",
-    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
-    "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}}\n\n",
-    "data: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
-    "data: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-    "data: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"text_delta\",\"text\":\"answer\"}}\n\n",
-    "data: {\"type\":\"content_block_stop\",\"index\":3}\n\n",
-    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
-    "data: {\"type\":\"message_stop\"}\n\n",
-);
-
-#[tokio::test]
-async fn service_streams_real_router_replay_into_response_info() {
-    let app = axum::Router::new().route(
-        "/",
-        axum::routing::post(|| async {
-            (
-                [("content-type", "text/event-stream")],
-                ANTHROPIC_REPLAY_SSE,
-            )
-        }),
-    );
-    let harness = service_harness(app, ModelType::Anthropic).await;
-    let sink = Arc::new(ServiceSink::default());
-    start_run(&harness, &sink).await;
-    invoke(&harness, &sink, "wire-1", "hello").await;
-    let frames = wait_for_end_frames(&sink, 1).await;
-    let stream = frames
-        .iter()
-        .filter(|frame| frame.kind() == FrameType::InferenceStream)
-        .collect::<Vec<_>>();
-    assert!(stream
-        .iter()
-        .all(|frame| frame.string("wire_invocation_id") == Some("wire-1")));
-    let responses = stream_responses(&frames);
-
-    let identity = responses
-        .iter()
-        .find_map(|response| match response.response.as_ref()? {
-            inference_pb::inference_stream_response::Response::InvocationId(id) => {
-                Some(id.invocation_id.clone())
-            }
-            _ => None,
-        })
-        .expect("invocation identity frame");
-    assert_eq!(identity, "wire-1");
-
-    let thinking = responses
-        .iter()
-        .filter_map(|response| match response.response.as_ref()? {
-            inference_pb::inference_stream_response::Response::ThinkingPart(part) => Some(part),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        thinking
-            .iter()
-            .filter(|part| !part.is_final && !part.text.is_empty())
-            .count(),
-        2,
-        "thinking deltas stream before the final replay blocks"
-    );
-    let signed = thinking
-        .iter()
-        .filter(|part| part.signature.is_some())
-        .collect::<Vec<_>>();
-    assert_eq!(signed.len(), 2, "{responses:?}");
-    assert_eq!(signed[0].signature.as_deref(), Some("sigA"));
-    assert_eq!(signed[1].signature.as_deref(), Some("sigB"));
-    assert!(signed.iter().all(|part| part.text.is_empty()));
-    assert!(thinking
-        .iter()
-        .any(|part| part.redacted_data.as_deref() == Some("opaque")));
-
-    let info = responses
-        .iter()
-        .find_map(|response| match response.response.as_ref()? {
-            inference_pb::inference_stream_response::Response::ResponseInfo(info) => Some(info),
-            _ => None,
-        })
-        .expect("response_info");
-    assert_eq!(info.messages.len(), 1);
-    assert_eq!(info.messages[0].content.as_deref(), Some("answer"));
-    assert_eq!(info.messages[0].reasoning_parts.len(), 3);
-    assert_eq!(
-        info.messages[0].reasoning_parts[0].signature.as_deref(),
-        Some("sigA")
-    );
-    assert_eq!(
-        info.messages[0].reasoning_parts[1].signature.as_deref(),
-        Some("sigB")
-    );
-    assert!(info.messages[0].reasoning_parts[2].is_redacted);
-    assert!(info.messages[0].anthropic_native_content.is_some());
-
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let calls = harness.store.llm_calls(10).await.unwrap();
-            if calls.len() == 1 && calls[0].status == "completed" {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("provider call completed");
-}
-
 #[derive(Clone)]
 struct ResponsesRecorder {
     bodies: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
@@ -1763,7 +1559,7 @@ async fn service_round_trips_responses_reasoning_through_the_next_request() {
     let app = axum::Router::new()
         .route("/", axum::routing::post(responses_service_handler))
         .with_state(recorder.clone());
-    let harness = service_harness(app, ModelType::OpenAi).await;
+    let harness = service_harness(app).await;
     let sink = Arc::new(ServiceSink::default());
     start_run(&harness, &sink).await;
 
@@ -1844,7 +1640,7 @@ struct ConcurrentGate {
     barrier: Arc<tokio::sync::Barrier>,
 }
 
-async fn concurrent_anthropic(
+async fn concurrent_responses(
     axum::extract::State(gate): axum::extract::State<ConcurrentGate>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> ([(&'static str, &'static str); 1], String) {
@@ -1856,12 +1652,10 @@ async fn concurrent_anthropic(
     gate.barrier.wait().await;
     let sse = format!(
         concat!(
-            "data: {{\"type\":\"message_start\",\"message\":{{\"id\":\"msg-{text}\",\"model\":\"claude\"}}}}\n\n",
-            "data: {{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{{\"type\":\"text\",\"text\":\"\"}}}}\n\n",
-            "data: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{text}\"}}}}\n\n",
-            "data: {{\"type\":\"content_block_stop\",\"index\":0}}\n\n",
-            "data: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"end_turn\"}}}}\n\n",
-            "data: {{\"type\":\"message_stop\"}}\n\n",
+            "data: {{\"type\":\"response.created\",\"response\":{{\"id\":\"resp-{text}\",\"model\":\"gpt-5\"}}}}\n\n",
+            "data: {{\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"{text}\"}}\n\n",
+            "data: {{\"type\":\"response.output_text.done\",\"output_index\":0,\"text\":\"{text}\"}}\n\n",
+            "data: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp-{text}\"}}}}\n\n",
         ),
         text = text
     );
@@ -1874,9 +1668,9 @@ async fn service_keeps_concurrent_invocations_isolated() {
         barrier: Arc::new(tokio::sync::Barrier::new(3)),
     };
     let app = axum::Router::new()
-        .route("/", axum::routing::post(concurrent_anthropic))
+        .route("/", axum::routing::post(concurrent_responses))
         .with_state(gate.clone());
-    let harness = service_harness(app, ModelType::Anthropic).await;
+    let harness = service_harness(app).await;
     let sink = Arc::new(ServiceSink::default());
     start_run(&harness, &sink).await;
     invoke(&harness, &sink, "wire-first", "first").await;
@@ -1895,9 +1689,12 @@ async fn service_keeps_concurrent_invocations_isolated() {
             info.messages[0].content.clone().unwrap_or_default(),
         );
     }
-    assert_eq!(contents.get("msg-first").map(String::as_str), Some("first"));
     assert_eq!(
-        contents.get("msg-second").map(String::as_str),
+        contents.get("resp-first").map(String::as_str),
+        Some("first")
+    );
+    assert_eq!(
+        contents.get("resp-second").map(String::as_str),
         Some("second")
     );
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -1932,11 +1729,11 @@ async fn service_maps_a_real_provider_error_message() {
             (
                 axum::http::StatusCode::BAD_REQUEST,
                 [("content-type", "application/json")],
-                r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 208310 tokens > 200000 maximum"}}"#,
+                r#"{"error":{"type":"invalid_request_error","message":"prompt is too long: 208310 tokens > 200000 maximum"}}"#,
             )
         }),
     );
-    let harness = service_harness(app, ModelType::Anthropic).await;
+    let harness = service_harness(app).await;
     let sink = Arc::new(ServiceSink::default());
     start_run(&harness, &sink).await;
     invoke(&harness, &sink, "wire-error", "hello").await;
@@ -1959,41 +1756,36 @@ async fn service_maps_a_real_provider_error_message() {
 }
 
 #[tokio::test]
-async fn run_ready_subagent_catalog_excludes_editable_drafts() {
-    let harness = service_harness(axum::Router::new(), ModelType::OpenAi).await;
+async fn saving_an_empty_model_id_is_rejected() {
+    let harness = service_harness(axum::Router::new()).await;
     let existing = harness
         .store
         .model(&harness.model_hash)
         .await
         .unwrap()
         .expect("configured model");
+    let original_model_id = existing.model_id.clone();
     let mut input = existing.into_input();
-    input.display_name = "Editable draft".into();
     input.model_id.clear();
-    let draft = harness.store.create_model(&input).await.unwrap();
-    let sink = Arc::new(ServiceSink::default());
-
-    start_run(&harness, &sink).await;
-
-    let ready = decoded_frames(&sink)
-        .into_iter()
-        .find(|frame| frame.kind() == FrameType::InferenceRunReady)
-        .expect("run-ready frame");
-    let ready = inference_pb::RunInferenceRunReady::decode(ready.binary().unwrap()).unwrap();
-    let policies = ready
-        .prompt_model_metadata
-        .and_then(|metadata| metadata.subagent_model_config)
-        .expect("subagent model config")
-        .models;
-    assert!(policies.iter().any(|policy| {
-        policy.slug == harness.model_hash
-            || policy.slug.starts_with(&format!("{}-", harness.model_hash))
-    }));
+    let error = crate::model_catalog::test_support::update_model(
+        &harness.store,
+        &harness.model_hash,
+        &input,
+    )
+    .await
+    .unwrap_err();
     assert!(
-        policies.iter().all(|policy| {
-            policy.slug != draft.model_hash
-                && !policy.slug.starts_with(&format!("{}-", draft.model_hash))
-        }),
-        "draft identities must not enter the run-ready subagent catalog"
+        matches!(error, crate::Error::ModelValidation(_)),
+        "empty model_id must fail validation: {error}"
+    );
+    assert_eq!(
+        harness
+            .store
+            .model(&harness.model_hash)
+            .await
+            .unwrap()
+            .unwrap()
+            .model_id,
+        original_model_id
     );
 }

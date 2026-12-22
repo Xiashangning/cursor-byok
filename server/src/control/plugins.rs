@@ -7,11 +7,11 @@ use axum::{
 use serde::Deserialize;
 
 use crate::{
+    model::PluginModelDescriptor,
     plugin::{
         ImportResponse, InstallPluginResponse, OAuthBeginResponse, OAuthPollResponse,
-        PluginDescriptor, PluginRuntimeStatus,
+        PluginDescriptor, PluginRuntimeStatus, SetModelOverrideInput,
     },
-    store::PluginModelOverride,
     Result,
 };
 
@@ -189,8 +189,12 @@ pub async fn set_disabled_models(
     Json(input): Json<SetDisabledModelsInput>,
 ) -> Result<Json<Vec<String>>> {
     let model_ids = input.model_ids.into_iter().collect();
-    service.store.set_disabled_plugin_models(&model_ids).await?;
-    Ok(Json(disabled_models(&service).await?))
+    Ok(Json(
+        service
+            .plugins
+            .set_disabled_plugin_models(model_ids)
+            .await?,
+    ))
 }
 
 async fn disabled_models(service: &ControlService) -> Result<Vec<String>> {
@@ -221,11 +225,12 @@ pub async fn set_disabled_accounts(
     Json(input): Json<SetDisabledAccountsInput>,
 ) -> Result<Json<Vec<String>>> {
     let account_ids = input.account_ids.into_iter().collect();
-    service
-        .store
-        .set_disabled_plugin_accounts(&account_ids)
-        .await?;
-    Ok(Json(disabled_accounts(&service).await?))
+    Ok(Json(
+        service
+            .plugins
+            .set_disabled_plugin_accounts(account_ids)
+            .await?,
+    ))
 }
 
 async fn disabled_accounts(service: &ControlService) -> Result<Vec<String>> {
@@ -239,65 +244,19 @@ async fn disabled_accounts(service: &ControlService) -> Result<Vec<String>> {
     Ok(list)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetModelOverrideInput {
-    /// 插件模型的统一 6 位 ID。
-    pub id: String,
-    pub display_name: String,
-    pub tooltip: String,
-    /// 空数组 ⇒ 重置 effort 轴与默认;非空数组为显式轴。
-    pub effort_options: Vec<String>,
-    pub context_options: Vec<String>,
-    pub max_output_tokens: Option<u64>,
-    pub default_effort: Option<String>,
-    pub default_context: Option<String>,
-    pub fast_model_id: String,
-    pub supports_images: bool,
-    pub custom_headers_enabled: bool,
-    pub custom_headers: std::collections::HashMap<String, String>,
-    pub extra_params_enabled: bool,
-    pub extra_params: serde_json::Value,
-}
-
-/// 保存模型覆盖；effort_options 为空数组时重置轴与默认。
+/// Saves one plugin model override and returns its canonical redacted
+/// descriptor. Empty axes reset axis and default; omitted headers clear.
 pub async fn set_model_override(
     State(service): State<ControlService>,
-    Json(input): Json<SetModelOverrideInput>,
-) -> Result<StatusCode> {
-    crate::model::validate_object(&input.extra_params, "plugin extra params")?;
-    let _write = service.plugins.lock_model_writes().await;
-    let previous = service.store.plugin_model_overrides().await?;
-    let previous_headers = previous
-        .get(&input.id)
-        .and_then(|over| over.custom_headers.as_ref());
-    let mut custom_headers = serde_json::to_value(&input.custom_headers)?;
-    super::service::restore_redacted_headers(
-        &mut custom_headers,
-        &serde_json::to_value(previous_headers)?,
-    );
-    crate::model::validate_headers(&custom_headers)?;
-    let custom_headers = serde_json::from_value(custom_headers)?;
-    service
-        .store
-        .set_plugin_model_override(
-            &input.id,
-            PluginModelOverride {
-                display_name: Some(input.display_name),
-                tooltip: Some(input.tooltip),
-                effort_options: Some(input.effort_options),
-                context_options: Some(input.context_options),
-                max_output_tokens: input.max_output_tokens,
-                default_effort: input.default_effort,
-                default_context: input.default_context,
-                fast_model_id: Some(input.fast_model_id),
-                supports_images: Some(input.supports_images),
-                custom_headers_enabled: Some(input.custom_headers_enabled),
-                custom_headers: Some(custom_headers),
-                extra_params_enabled: Some(input.extra_params_enabled),
-                extra_params: Some(input.extra_params),
-            },
-        )
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
+    payload: std::result::Result<
+        Json<SetModelOverrideInput>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> Result<Json<PluginModelDescriptor>> {
+    let input = super::models::json_body(payload)?;
+    Ok(Json(service.plugins.save_model_override(&input).await?))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/control/plugins.rs"]
+mod tests;

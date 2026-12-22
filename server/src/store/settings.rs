@@ -271,45 +271,6 @@ impl CommitSettings {
     }
 }
 
-/// Resolves the `custom` Commit destination against one model directory.
-///
-/// The directory already encodes "configured and enabled": built-ins come from
-/// `model_configs`, plugins from `PluginRegistry::configured_models()`, which
-/// drops unconfigured providers and explicitly disabled plugin models. Plugin
-/// descriptors carry `enabled == true` unconditionally, so their presence in
-/// this directory — never that flag — is the availability signal.
-///
-/// Both production entry points (saving settings and generating a message) use
-/// this, so a persisted selection cannot become a destination the other side
-/// would have refused.
-pub(crate) fn resolve_commit_model(
-    directory: &crate::model::ModelDirectory,
-    key: &str,
-) -> Result<crate::model::ModelSelection> {
-    let key = key.trim();
-    if key.is_empty() {
-        return Err(crate::Error::Config(
-            "custom commit mode requires an explicitly selected model".into(),
-        ));
-    }
-    let (id, parts) = match directory.resolve(key) {
-        crate::model::Resolution::Matched { id, parts } => (id, parts),
-        crate::model::Resolution::Ambiguous { candidates } => {
-            return Err(crate::Error::Config(format!(
-                "commit model '{key}' is ambiguous; use one of the model IDs: {}",
-                candidates.join(", ")
-            )))
-        }
-        crate::model::Resolution::NotFound => {
-            return Err(crate::Error::Config(format!(
-                "commit model '{key}' is not configured or is disabled"
-            )))
-        }
-    };
-    directory.require_available(&id)?;
-    Ok(crate::model::ModelSelection::matched(directory, id, parts))
-}
-
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ProxySettingsInput {
     pub mode: ProxyMode,
@@ -357,56 +318,6 @@ pub struct PluginModelOverride {
     pub custom_headers: Option<std::collections::HashMap<String, String>>,
     pub extra_params_enabled: Option<bool>,
     pub extra_params: Option<serde_json::Value>,
-}
-
-impl PluginModelOverride {
-    /// 非 Effort 字段去空白,空值表示无覆盖;Effort 显式空轴重置轴与默认。
-    /// 全部字段未指定时删除覆盖条目。
-    pub fn normalized(self) -> Self {
-        let text = |value: Option<String>| {
-            value
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-        };
-        let text_lower = |value: Option<String>| {
-            value
-                .map(|value| value.trim().to_ascii_lowercase())
-                .filter(|value| !value.is_empty())
-        };
-        let options = |values: Option<Vec<String>>| {
-            values
-                .map(|values| {
-                    values
-                        .into_iter()
-                        .map(|value| value.trim().to_ascii_lowercase())
-                        .filter(|value| !value.is_empty())
-                        .collect::<Vec<_>>()
-                })
-                .filter(|values| !values.is_empty())
-        };
-        // 显式 [] 是控制面的清空信号;即使带默认值也一并重置。
-        let (effort_options, default_effort) = crate::model::normalize_plugin_effort_override(
-            self.effort_options,
-            self.default_effort,
-        );
-        Self {
-            display_name: text(self.display_name),
-            tooltip: text(self.tooltip),
-            effort_options,
-            context_options: options(self.context_options),
-            max_output_tokens: self.max_output_tokens.filter(|tokens| *tokens > 0),
-            default_effort,
-            default_context: text_lower(self.default_context),
-            fast_model_id: text(self.fast_model_id),
-            supports_images: self.supports_images,
-            custom_headers_enabled: self.custom_headers_enabled.filter(|enabled| *enabled),
-            custom_headers: self.custom_headers.filter(|headers| !headers.is_empty()),
-            extra_params_enabled: self.extra_params_enabled.filter(|enabled| *enabled),
-            extra_params: self
-                .extra_params
-                .filter(|params| params.as_object().is_some_and(|params| !params.is_empty())),
-        }
-    }
 }
 
 impl ProxySettingsSecret {
@@ -715,13 +626,8 @@ impl Store {
         Ok(settings)
     }
 
-    pub async fn set_commit_settings(&self, settings: CommitSettings) -> Result<CommitSettings> {
-        let _write = self.writes.lock().await;
-        self.write_commit_settings(settings).await
-    }
-
     /// Caller holds `writes` throughout destination validation and persistence.
-    /// The control service validates both built-ins and plugins under that lock;
+    /// The model catalog validates both built-ins and plugins under that lock;
     /// this shared writer also serves store fixtures that have no plugin registry.
     pub(crate) async fn write_commit_settings(
         &self,
@@ -850,28 +756,32 @@ impl Store {
         Ok(settings)
     }
 
+    /// Reads persisted override rows verbatim. Plugin-owned policy normalizes
+    /// damaged rows and removes entries that collapse to no override.
     pub async fn plugin_model_overrides(&self) -> Result<HashMap<String, PluginModelOverride>> {
         let value = self.read_setting(PLUGIN_MODEL_OVERRIDES_KEY).await?;
-        value
-            .map(|value| serde_json::from_str(&value).map_err(Into::into))
-            .unwrap_or_else(|| Ok(HashMap::new()))
+        match value {
+            Some(value) => Ok(serde_json::from_str(&value)?),
+            None => Ok(HashMap::new()),
+        }
     }
 
-    /// 覆盖先归一再写入;全空时删除该模型的条目(即恢复插件默认)。
-    /// `id` 为模型的统一 6 位 ID。
-    pub async fn set_plugin_model_override(
+    /// Persists one already-normalized override entry (`None` removes it).
+    pub async fn save_plugin_model_override(
         &self,
         id: &str,
-        over: PluginModelOverride,
+        over: Option<PluginModelOverride>,
     ) -> Result<()> {
         // 读-改-写整体串行化,避免并发保存互相覆盖。
         let _write = self.writes.lock().await;
         let mut overrides = self.plugin_model_overrides().await?;
-        let over = over.normalized();
-        if over == PluginModelOverride::default() {
-            overrides.remove(id);
-        } else {
-            overrides.insert(id.to_owned(), over);
+        match over {
+            Some(over) => {
+                overrides.insert(id.to_owned(), over);
+            }
+            None => {
+                overrides.remove(id);
+            }
         }
         Self::write_setting(
             &self.pool,
@@ -939,13 +849,5 @@ impl Store {
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/store/commit_destination.rs"]
-mod commit_destination;
-
-#[cfg(test)]
 #[path = "../tests/unit/store/ports.rs"]
 mod ports;
-
-#[cfg(test)]
-#[path = "../tests/unit/store/commit_reference.rs"]
-mod commit_reference;

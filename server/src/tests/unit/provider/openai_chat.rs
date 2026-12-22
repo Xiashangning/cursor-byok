@@ -44,7 +44,6 @@ fn tool_history_strings_are_execution_text_not_json_string_values() {
                     reasoning: Vec::new(),
                     provider_message_id: None,
                     openai_phase: Default::default(),
-                    anthropic_native_content: None,
                     lineage_tag: None,
 
                     text: String::new(),

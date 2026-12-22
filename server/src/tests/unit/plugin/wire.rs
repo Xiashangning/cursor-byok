@@ -33,7 +33,6 @@ fn projects_history_into_wire_messages() {
                         reasoning: Vec::new(),
                         provider_message_id: None,
                         openai_phase: OpenAiPhase::Value("commentary".into()),
-                        anthropic_native_content: None,
                         lineage_tag: None,
 
                         text: "".into(),
@@ -107,7 +106,6 @@ fn assistant_phase_is_wired_only_when_the_canonical_value_is_explicit() {
                         reasoning: Vec::new(),
                         provider_message_id: None,
                         openai_phase: phase,
-                        anthropic_native_content: None,
                         lineage_tag: None,
                     },
                 }],
