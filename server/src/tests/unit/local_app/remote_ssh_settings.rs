@@ -6,13 +6,13 @@ fn enable_at(path: &Path, directory: &Path, port: u16) {
         directory,
         &format!("http://127.0.0.1:{port}"),
         port,
-        &SkillSyncServer::at(directory.join("skills"), "test-token"),
+        &RemoteSyncServer::at(directory.join("skills"), "test-token"),
     )
     .unwrap();
 }
 
 #[test]
-fn enable_writes_skill_sync_only_and_disable_removes_all_managed_files() {
+fn enable_writes_remote_sync_and_disable_removes_all_managed_files() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("settings.json");
     let directory = root.path().join("remote-ssh");
@@ -22,7 +22,7 @@ fn enable_writes_skill_sync_only_and_disable_removes_all_managed_files() {
     assert!(!config.contains("RemoteForward"));
     assert!(!config.contains("RemoteCommand"));
     assert!(config.contains("PermitLocalCommand yes"));
-    let helper = fs::read_to_string(directory.join(SKILL_HELPER_UNIX)).unwrap();
+    let helper = fs::read_to_string(directory.join(SYNC_HELPER_UNIX)).unwrap();
     assert!(helper.contains("BatchMode=yes"));
     assert!(helper.contains("127.0.0.1:32123"));
     let values = settings::read_at(&path).unwrap();
@@ -32,7 +32,7 @@ fn enable_writes_skill_sync_only_and_disable_removes_all_managed_files() {
 
     disable(&path, &directory).unwrap();
     assert!(!directory.join(CONFIG_FILE_NAME).exists());
-    assert!(!directory.join(SKILL_HELPER_UNIX).exists());
+    assert!(!directory.join(SYNC_HELPER_UNIX).exists());
     assert!(!directory.join(BACKUP_FILE_NAME).exists());
 }
 
@@ -184,7 +184,7 @@ fn incompatible_backup_requires_manual_repair_without_migration() {
             &directory,
             "http://127.0.0.1:32124",
             32124,
-            &SkillSyncServer::at(root.path().to_path_buf(), "token"),
+            &RemoteSyncServer::at(root.path().to_path_buf(), "token"),
         )
         .unwrap_err()
         .to_string();

@@ -21,7 +21,7 @@ use crate::{
     Error, Result,
 };
 
-use super::{ca::LoadedCa, remote_ssh::SkillSyncServer};
+use super::{ca::LoadedCa, remote_ssh::RemoteSyncServer};
 
 #[derive(Default)]
 pub struct ProxyRuntime {
@@ -30,7 +30,7 @@ pub struct ProxyRuntime {
     stop: Option<oneshot::Sender<()>>,
     shutdown: Option<CancellationToken>,
     task: Option<JoinHandle<()>>,
-    skill_sync: Option<SkillSyncServer>,
+    remote_sync: Option<RemoteSyncServer>,
 }
 
 impl ProxyRuntime {
@@ -48,8 +48,8 @@ impl ProxyRuntime {
         }
     }
 
-    pub fn skill_sync(&self) -> Option<SkillSyncServer> {
-        self.running().then(|| self.skill_sync.clone()).flatten()
+    pub fn remote_sync(&self) -> Option<RemoteSyncServer> {
+        self.running().then(|| self.remote_sync.clone()).flatten()
     }
 
     pub async fn start(
@@ -58,13 +58,13 @@ impl ProxyRuntime {
         ca: LoadedCa,
         requested_port: u16,
         tab_mode: Arc<RwLock<TabMode>>,
-        skill_sync: SkillSyncServer,
+        remote_sync: RemoteSyncServer,
     ) -> Result<(String, u16)> {
         if let Some(url) = self.url() {
             return Ok((url, self.port.unwrap_or_default()));
         }
         let listener = bind_proxy_listener(requested_port).await?;
-        self.start_with_listener(backend, ca, listener, tab_mode, skill_sync)
+        self.start_with_listener(backend, ca, listener, tab_mode, remote_sync)
             .await
     }
 
@@ -74,7 +74,7 @@ impl ProxyRuntime {
         ca: LoadedCa,
         listener: TcpListener,
         tab_mode: Arc<RwLock<TabMode>>,
-        skill_sync: SkillSyncServer,
+        remote_sync: RemoteSyncServer,
     ) -> Result<(String, u16)> {
         if let Some(url) = self.url() {
             return Ok((url, self.port.unwrap_or_default()));
@@ -90,7 +90,7 @@ impl ProxyRuntime {
             .with_http_handler(CursorRelay {
                 backend,
                 tab_mode,
-                skill_sync: skill_sync.clone(),
+                remote_sync: remote_sync.clone(),
                 shutdown: shutdown.clone(),
             })
             .with_graceful_shutdown(async move {
@@ -102,7 +102,7 @@ impl ProxyRuntime {
         self.shutdown = Some(shutdown);
         self.url = Some(format!("http://{address}"));
         self.port = Some(address.port());
-        self.skill_sync = Some(skill_sync);
+        self.remote_sync = Some(remote_sync);
         self.task = Some(tokio::spawn(async move {
             if let Err(error) = proxy.start().await {
                 tracing::error!(%error, "Cursor proxy stopped unexpectedly");
@@ -129,7 +129,7 @@ impl ProxyRuntime {
         }
         self.url = None;
         self.port = None;
-        self.skill_sync = None;
+        self.remote_sync = None;
     }
 }
 
@@ -154,7 +154,7 @@ pub(super) async fn bind_proxy_listener(requested_port: u16) -> Result<TcpListen
 struct CursorRelay {
     backend: SocketAddr,
     tab_mode: Arc<RwLock<TabMode>>,
-    skill_sync: SkillSyncServer,
+    remote_sync: RemoteSyncServer,
     shutdown: CancellationToken,
 }
 
@@ -175,23 +175,13 @@ impl CursorRelay {
             return request.into();
         }
         if request.method() == Method::GET {
-            if let Some(script) = self.skill_sync.script_for_path(original.path()) {
-                let (status, body) = match script {
-                    Ok(script) => (StatusCode::OK, script),
-                    Err(error) => {
-                        tracing::warn!(%error, "failed to prepare user skills for Remote SSH");
-                        (
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "Cursor BYOK could not prepare the local user skills.\n".into(),
-                        )
-                    }
-                };
+            if let Some(body) = self.remote_sync.script_for_path(original.path()) {
                 return Response::builder()
-                    .status(status)
+                    .status(StatusCode::OK)
                     .header("content-type", "text/plain; charset=utf-8")
                     .header("cache-control", "no-store")
                     .body(Body::from(body))
-                    .expect("static Remote SSH skill response is valid")
+                    .expect("static Remote SSH sync response is valid")
                     .into();
             }
         }

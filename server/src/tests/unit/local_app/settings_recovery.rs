@@ -25,7 +25,7 @@ async fn unreadable_settings_keep_valid_backup_evidence_until_safe_restore() {
             &harness.inner.remote_ssh_dir,
             "http://127.0.0.1:32123",
             32123,
-            &remote_ssh::SkillSyncServer::at(root.path().join("skills"), "token"),
+            &remote_ssh::RemoteSyncServer::at(root.path().join("skills"), "token"),
         )
         .unwrap();
         let managed_text = std::fs::read(&path).unwrap();
@@ -206,7 +206,7 @@ async fn standalone_restore_cleans_the_valid_backup_after_restoring_recorded_ori
         &harness.inner.remote_ssh_dir,
         "http://127.0.0.1:32123",
         32123,
-        &remote_ssh::SkillSyncServer::at(root.path().join("skills"), "token"),
+        &remote_ssh::RemoteSyncServer::at(root.path().join("skills"), "token"),
     )
     .unwrap();
     store.set_cursor_takeover_enabled(false).await.unwrap();

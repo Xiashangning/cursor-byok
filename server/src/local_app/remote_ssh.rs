@@ -1,5 +1,5 @@
-//! Syncs user skills into Cursor Remote SSH sessions.
-mod skills;
+//! Syncs user skills and required settings into Cursor Remote SSH sessions.
+mod sync;
 
 use std::{
     collections::BTreeMap,
@@ -17,15 +17,16 @@ use crate::{Error, Result};
 
 use super::settings;
 
-pub(super) use skills::SkillSyncServer;
+pub(super) use sync::RemoteSyncServer;
 
 pub(super) const DIRECTORY_NAME: &str = "remote-ssh";
 const CONFIG_FILE_NAME: &str = "ssh-config";
 const BACKUP_FILE_NAME: &str = "cursor-settings-backup.json";
 const CONFIG_KEY: &str = "remote.SSH.configFile";
 const REMOTE_PLATFORM_KEY: &str = "remote.SSH.remotePlatform";
-const SKILL_HELPER_UNIX: &str = "push-skills.sh";
-const SKILL_LOG: &str = "sync.log";
+const SYNC_HELPER_UNIX: &str = "push-sync.sh";
+const SYNC_LOG: &str = "sync.log";
+const SYNC_SSH_OPTIONS: &str = "-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o LogLevel=ERROR -o RemoteCommand=none";
 const CONTROL_SOCKET_NAME: &str = "cm-%C";
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -70,7 +71,7 @@ pub fn enable(
     directory: &Path,
     proxy_url: &str,
     proxy_port: u16,
-    skill_sync: &SkillSyncServer,
+    remote_sync: &RemoteSyncServer,
 ) -> Result<()> {
     fs::create_dir_all(directory)?;
     let config_path = directory.join(CONFIG_FILE_NAME);
@@ -79,7 +80,7 @@ pub fn enable(
     let backup = load_or_create_backup(&cursor_settings, &backup_path, proxy_url, &config_path)?;
     let source_config = source_config(&backup, &config_path)?;
     let windows_hosts = windows_hosts(&cursor_settings)?;
-    write_skill_helper(directory, &source_config, proxy_port, skill_sync)?;
+    write_sync_helper(directory, &source_config, proxy_port, remote_sync)?;
     let config = render_config(&source_config, directory, &windows_hosts);
     write_atomic(&config_path, config.as_bytes())?;
 
@@ -113,8 +114,8 @@ pub(super) fn disable(settings_path: &Path, directory: &Path) -> Result<()> {
     })?;
     remove_if_exists(&directory.join(CONFIG_FILE_NAME))
         .map_err(|error| Error::Store(format!("remove managed SSH config: {error}")))?;
-    if let Err(error) = remove_if_exists(&directory.join(SKILL_HELPER_UNIX)) {
-        tracing::warn!(file = SKILL_HELPER_UNIX, %error, "failed to remove managed SSH helper");
+    if let Err(error) = remove_if_exists(&directory.join(SYNC_HELPER_UNIX)) {
+        tracing::warn!(file = SYNC_HELPER_UNIX, %error, "failed to remove managed SSH helper");
     }
     remove_if_exists(&backup_path)
 }
@@ -327,7 +328,7 @@ fn render_config(
 }
 
 /// A password-authenticated session cannot authenticate a second SSH
-/// connection, so skill sync reuses the interactive connection's multiplex
+/// connection, so Remote SSH sync reuses the interactive connection's multiplex
 /// master.
 fn control_master_config(directory: &std::path::Path) -> String {
     format!(
@@ -343,22 +344,22 @@ fn control_master_config(directory: &std::path::Path) -> String {
 fn local_command(directory: &std::path::Path, remote_platform: &str) -> String {
     format!(
         "sh \"{}\" %n %p %r {remote_platform}",
-        escape_ssh_quoted(&directory.join(SKILL_HELPER_UNIX))
+        escape_ssh_quoted(&directory.join(SYNC_HELPER_UNIX))
     )
 }
 
-fn write_skill_helper(
+fn write_sync_helper(
     directory: &std::path::Path,
     source_config: &std::path::Path,
     proxy_port: u16,
-    skill_sync: &SkillSyncServer,
+    remote_sync: &RemoteSyncServer,
 ) -> Result<()> {
-    let unix_url = skill_sync.unix_url(proxy_port);
-    let windows_url = skill_sync.windows_url(proxy_port);
+    let unix_url = remote_sync.unix_url(proxy_port);
+    let windows_url = remote_sync.windows_url(proxy_port);
     let windows_command = windows_remote_command();
     let config = directory.join(CONFIG_FILE_NAME);
-    let log = directory.join(SKILL_LOG);
-    let script = unix_skill_helper(
+    let log = directory.join(SYNC_LOG);
+    let script = unix_sync_helper(
         directory,
         &config,
         source_config,
@@ -367,7 +368,7 @@ fn write_skill_helper(
         &windows_command,
         &log,
     );
-    write_atomic(&directory.join(SKILL_HELPER_UNIX), script.as_bytes())
+    write_atomic(&directory.join(SYNC_HELPER_UNIX), script.as_bytes())
 }
 
 /// Stages the pushed script on disk before running it. Reading stdin into a
@@ -391,7 +392,7 @@ try { & powershell -NoProfile -ExecutionPolicy Bypass -File $f } finally { Remov
     format!("powershell -NoProfile -EncodedCommand {encoded}")
 }
 
-fn unix_skill_helper(
+fn unix_sync_helper(
     directory: &std::path::Path,
     config: &std::path::Path,
     source_config: &std::path::Path,
@@ -423,9 +424,9 @@ case "$1" in
   fi
   socket=$(ssh -G -F "$config" -p "$port" -l "$user" -- "$alias" 2>>"$log" | sed -n 's/^controlpath //p' | head -n 1)
   if [ -z "$socket" ] || [ "$socket" = none ]; then
-    printf '%s\n' 'Cursor BYOK: skill sync skipped; no SSH control socket is available.' >>"$log"
+    printf '%s\n' 'Cursor BYOK: Remote SSH sync failed; no SSH control socket is available.' >>"$log"
     rm -f "$script"
-    exit 0
+    exit 1
   fi
   n=0
   while [ "$n" -lt 50 ]; do
@@ -435,12 +436,13 @@ case "$1" in
     sleep 0.2
     n=$((n + 1))
   done
-  ssh -S "$socket" -F "$source" -T -p "$port" -l "$user" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o LogLevel=ERROR -o RemoteCommand=none -- "$alias" "$remote_command" < "$script" >>"$log" 2>&1
-  if [ $? -ne 0 ]; then
-    printf '%s\n' 'Cursor BYOK: user skill sync failed; continuing the Remote SSH connection.' >>"$log"
+  ssh -S "$socket" -F "$source" -T -p "$port" -l "$user" {ssh_options} -- "$alias" "$remote_command" < "$script" >>"$log" 2>&1
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    printf '%s\n' "Cursor BYOK: Remote SSH sync failed with status $status." >>"$log"
   fi
   rm -f "$script"
-  exit 0
+  exit "$status"
   ;;
 esac
 alias="$1"
@@ -449,7 +451,7 @@ user="$3"
 platform="$4"
 dir='{dir}'
 log='{log}'
-script="$dir/sync-skills.$$"
+script="$dir/sync-remote.$$"
 mkdir -p "$dir"
 if [ "$platform" = windows ]; then
   url='{windows_url}'
@@ -459,14 +461,15 @@ else
   remote_command='bash -s'
 fi
 if ! curl -fsS --max-time 15 --noproxy '*' "$url" -o "$script" 2>>"$log"; then
-  printf '%s\n' 'Cursor BYOK: user skill sync download failed; continuing the Remote SSH connection.' >>"$log"
+  printf '%s\n' 'Cursor BYOK: Remote SSH sync download failed.' >>"$log"
   rm -f "$script"
-  exit 0
+  exit 1
 fi
-ssh -F '{source}' -T -p "$port" -l "$user" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o LogLevel=ERROR -o ControlMaster=no -o ControlPath=none -o RemoteCommand=none -- "$alias" "$remote_command" < "$script" >>"$log" 2>&1
-if [ $? -eq 0 ]; then
+ssh -F '{source}' -T -p "$port" -l "$user" {ssh_options} -o ControlMaster=no -o ControlPath=none -- "$alias" "$remote_command" < "$script" >>"$log" 2>&1
+status=$?
+if [ "$status" -ne 255 ]; then
   rm -f "$script"
-  exit 0
+  exit "$status"
 fi
 # The fast path needs a key or agent. A password-authenticated connection
 # cannot authenticate a second session, so retry through the multiplex master
@@ -482,6 +485,7 @@ exit 0
         unix_url = unix_url,
         windows_url = windows_url,
         windows_command = windows_command,
+        ssh_options = SYNC_SSH_OPTIONS,
     )
 }
 

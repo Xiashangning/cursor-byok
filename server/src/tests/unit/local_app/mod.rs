@@ -11,7 +11,7 @@ async fn running_fixture() -> (tempfile::TempDir, CursorHarness, PathBuf) {
     Arc::get_mut(&mut harness.inner).unwrap().settings_path = Some(path.clone());
     let manager = CaManager::at(directory.path().join("proxy-ca"));
     manager.initialize_local().unwrap();
-    let skill_sync = remote_ssh::SkillSyncServer::at(directory.path().join("skills"), "token");
+    let remote_sync = remote_ssh::RemoteSyncServer::at(directory.path().join("skills"), "token");
     let (url, port) = harness
         .inner
         .proxy
@@ -22,7 +22,7 @@ async fn running_fixture() -> (tempfile::TempDir, CursorHarness, PathBuf) {
             manager.load().unwrap(),
             0,
             harness.inner.tab_mode.clone(),
-            skill_sync.clone(),
+            remote_sync.clone(),
         )
         .await
         .unwrap();
@@ -41,7 +41,7 @@ async fn running_fixture() -> (tempfile::TempDir, CursorHarness, PathBuf) {
         &harness.inner.remote_ssh_dir,
         &url,
         port,
-        &skill_sync,
+        &remote_sync,
     )
     .unwrap();
     harness.start_settings_maintenance();
@@ -550,7 +550,7 @@ async fn production_startup_cleanup_preserves_user_transport_when_only_ssh_is_ma
         &remote_dir,
         "http://127.0.0.1:32123",
         32123,
-        &remote_ssh::SkillSyncServer::at(directory.path().join("skills"), "token"),
+        &remote_ssh::RemoteSyncServer::at(directory.path().join("skills"), "token"),
     )
     .unwrap();
     let mut harness = CursorHarness::at(store.clone(), data);
@@ -1079,7 +1079,7 @@ async fn self_loop_check_uses_the_running_proxy_port() {
     manager.initialize_local().unwrap();
     let ca = manager.load().unwrap();
     let backend = std::net::SocketAddr::from(([127, 0, 0, 1], 1));
-    let skill_sync = remote_ssh::SkillSyncServer::at(directory.path().join("skills"), "token");
+    let remote_sync = remote_ssh::RemoteSyncServer::at(directory.path().join("skills"), "token");
     harness
         .inner
         .proxy
@@ -1090,7 +1090,7 @@ async fn self_loop_check_uses_the_running_proxy_port() {
             ca,
             40721,
             Arc::new(RwLock::new(TabMode::Direct)),
-            skill_sync,
+            remote_sync,
         )
         .await
         .unwrap();

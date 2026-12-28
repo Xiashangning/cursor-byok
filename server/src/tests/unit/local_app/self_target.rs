@@ -101,7 +101,7 @@ async fn setters_and_startup_validation_reject_aliases_at_the_actual_proxy_port(
             manager.load().unwrap(),
             0,
             Arc::new(RwLock::new(TabMode::Direct)),
-            remote_ssh::SkillSyncServer::at(directory.path().join("skills"), "token"),
+            remote_ssh::RemoteSyncServer::at(directory.path().join("skills"), "token"),
         )
         .await
         .unwrap();

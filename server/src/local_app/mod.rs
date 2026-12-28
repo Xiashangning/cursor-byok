@@ -595,10 +595,10 @@ impl CursorHarness {
             process::terminate_cursor().await?;
         }
         if proxy.running() {
-            if let (Some(url), Some(port), Some(skill_sync)) =
-                (proxy.url(), proxy.port(), proxy.skill_sync())
+            if let (Some(url), Some(port), Some(remote_sync)) =
+                (proxy.url(), proxy.port(), proxy.remote_sync())
             {
-                self.apply_cursor_configuration(&url, port, &skill_sync)
+                self.apply_cursor_configuration(&url, port, &remote_sync)
                     .await?;
             }
             self.start_settings_maintenance();
@@ -620,7 +620,7 @@ impl CursorHarness {
     ) -> Result<()> {
         self.stop_settings_maintenance();
         let ca = self.inner.ca.load()?;
-        let skill_sync = remote_ssh::SkillSyncServer::new()?;
+        let remote_sync = remote_ssh::RemoteSyncServer::new()?;
         *self.inner.tab_mode.write() = self.inner.store.tab_settings().await?.mode;
         let (url, actual_port) = match listener {
             Some(listener) => {
@@ -630,7 +630,7 @@ impl CursorHarness {
                         ca,
                         listener,
                         self.inner.tab_mode.clone(),
-                        skill_sync.clone(),
+                        remote_sync.clone(),
                     )
                     .await?
             }
@@ -642,7 +642,7 @@ impl CursorHarness {
                         ca,
                         requested_port,
                         self.inner.tab_mode.clone(),
-                        skill_sync.clone(),
+                        remote_sync.clone(),
                     )
                     .await?
             }
@@ -652,7 +652,7 @@ impl CursorHarness {
             return Err(error);
         }
         if let Err(error) = self
-            .apply_cursor_configuration(&url, actual_port, &skill_sync)
+            .apply_cursor_configuration(&url, actual_port, &remote_sync)
             .await
         {
             proxy.stop().await;
@@ -727,7 +727,7 @@ impl CursorHarness {
         &self,
         proxy_url: &str,
         proxy_port: u16,
-        skill_sync: &remote_ssh::SkillSyncServer,
+        remote_sync: &remote_ssh::RemoteSyncServer,
     ) -> Result<()> {
         account::ensure_local_account_at(&self.account_state_db_path()?).await?;
         remote_ssh::enable(
@@ -735,7 +735,7 @@ impl CursorHarness {
             &self.inner.remote_ssh_dir,
             proxy_url,
             proxy_port,
-            skill_sync,
+            remote_sync,
         )
     }
 }
@@ -749,13 +749,14 @@ pub fn enable_remote_ssh_for_test(
     proxy_port: u16,
     skills_root: &std::path::Path,
 ) -> Result<()> {
-    let skill_sync = remote_ssh::SkillSyncServer::at(skills_root.to_path_buf(), "test-skill-token");
+    let remote_sync =
+        remote_ssh::RemoteSyncServer::at(skills_root.to_path_buf(), "test-skill-token");
     remote_ssh::enable(
         settings_path,
         remote_ssh_dir,
         proxy_url,
         proxy_port,
-        &skill_sync,
+        &remote_sync,
     )
 }
 

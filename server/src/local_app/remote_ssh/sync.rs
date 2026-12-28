@@ -1,4 +1,4 @@
-//! Serves user-level Cursor skills to Remote SSH bootstrap sessions.
+//! Serves user-level Cursor skills and remote settings to Remote SSH bootstrap sessions.
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -7,18 +7,19 @@ use walkdir::WalkDir;
 
 use crate::{Error, Result};
 
-const ENDPOINT_PREFIX: &str = "/.cursor-byok/remote-ssh/skills";
+const ENDPOINT_PREFIX: &str = "/.cursor-byok/remote-ssh/sync";
+const REMOTE_SETTINGS_DIR: &str = ".cursor-server/data/Machine";
 const MANAGED_DIRECTORY: &str = "cursor-byok-synced";
 const MANAGED_MARKER: &str = ".cursor-byok-managed";
 const MANAGED_MARKER_CONTENT: &str = "Cursor BYOK managed user skills v1";
 
 #[derive(Clone)]
-pub(in crate::local_app) struct SkillSyncServer {
+pub(in crate::local_app) struct RemoteSyncServer {
     token: String,
     sources: Vec<PathBuf>,
 }
 
-impl SkillSyncServer {
+impl RemoteSyncServer {
     pub(in crate::local_app) fn new() -> Result<Self> {
         let home = dirs::home_dir()
             .ok_or_else(|| Error::Config("cannot resolve user home directory".into()))?;
@@ -50,16 +51,163 @@ impl SkillSyncServer {
         )
     }
 
-    pub(in crate::local_app) fn script_for_path(&self, path: &str) -> Option<Result<String>> {
+    pub(in crate::local_app) fn script_for_path(&self, path: &str) -> Option<String> {
         let platform = path.strip_prefix(&format!("{ENDPOINT_PREFIX}/{}/", self.token))?;
-        match platform {
-            "unix" => Some(load_user_skills(&self.sources).map(|skills| render_unix(&skills))),
-            "windows" => {
-                Some(load_user_skills(&self.sources).map(|skills| render_windows(&skills)))
+        let unix = match platform {
+            "unix" => true,
+            "windows" => false,
+            _ => return None,
+        };
+        let skills = match load_user_skills(&self.sources) {
+            Ok(skills) => skills,
+            Err(error) => {
+                tracing::warn!(%error, "failed to load user skills; syncing required Remote SSH settings only");
+                return Some(if unix {
+                    render_unix_settings()
+                } else {
+                    render_windows_settings()
+                });
             }
-            _ => None,
-        }
+        };
+        Some(if unix {
+            render_unix(&skills)
+        } else {
+            render_windows(&skills)
+        })
     }
+}
+
+const REMOTE_SETTINGS_PY: &str = r#"import json, re, sys
+
+path = sys.argv[1]
+required = json.loads(sys.argv[2])
+try:
+    with open(path, 'r', encoding='utf-8') as file:
+        text = file.read()
+except FileNotFoundError:
+    text = ''
+
+TOKEN = re.compile(r'''
+    (?P<space>\s+)
+  | (?P<comment>//[^\r\n]*|/\*.*?\*/)
+  | (?P<string>"(?:\\.|[^"\\])*")
+  | (?P<punct>[{}\[\]:,])
+  | (?P<literal>[^\s{}\[\]:,"/]+)
+  | (?P<invalid>.)
+''', re.DOTALL | re.VERBOSE)
+
+
+def tokens_of(source):
+    tokens = []
+    for match in TOKEN.finditer(source):
+        kind = match.lastgroup
+        if kind == 'invalid':
+            raise ValueError('invalid remote settings token')
+        if kind not in ('space', 'comment'):
+            tokens.append((kind, match.start(), match.end(), match.group()))
+    return tokens
+
+
+def root_properties(tokens):
+    if not tokens or tokens[0][3] != '{':
+        raise ValueError('remote settings root is not an object')
+    properties = []
+    index = 1
+    while index < len(tokens) and tokens[index][3] != '}':
+        if tokens[index][3] == ',':
+            index += 1
+            continue
+        if tokens[index][0] != 'string' or index + 2 >= len(tokens) or tokens[index + 1][3] != ':':
+            raise ValueError('invalid remote settings object')
+        start = index + 2
+        end = start
+        depth = 0
+        while end < len(tokens):
+            token = tokens[end][3]
+            if depth == 0 and token in (',', '}'):
+                break
+            if token in ('{', '['):
+                depth += 1
+            elif token in ('}', ']'):
+                if depth == 0:
+                    raise ValueError('unbalanced remote settings value')
+                depth -= 1
+            end += 1
+        if end == start or end >= len(tokens):
+            raise ValueError('invalid remote settings value')
+        properties.append((json.loads(tokens[index][3]), start, end - 1))
+        index = end
+    if index >= len(tokens):
+        raise ValueError('unterminated remote settings object')
+    return index, properties
+
+
+def parse_jsonc(tokens):
+    parts = []
+    for index, token in enumerate(tokens):
+        if token[3] == ',' and index + 1 < len(tokens) and tokens[index + 1][3] in ('}', ']'):
+            continue
+        parts.append(token[3])
+    return json.loads(' '.join(parts))
+
+
+def same_value(actual, expected):
+    return type(actual) is type(expected) and actual == expected
+
+
+if not text.strip():
+    output = json.dumps(required, indent=2) + '\n'
+else:
+    tokens = tokens_of(text)
+    close_index, properties = root_properties(tokens)
+    edits = []
+    missing = []
+    for key, value in required.items():
+        expected = json.dumps(value, separators=(',', ':'))
+        matches = [entry for entry in properties if entry[0] == key]
+        if matches and all(tokens[start][1] == tokens[end][2] and tokens[start][3] == expected
+                           for _, start, end in matches):
+            continue
+        if matches:
+            edits.extend((tokens[start][1], tokens[end][2], expected) for _, start, end in matches)
+        else:
+            missing.append((key, expected))
+    if missing:
+        body = ',\n  '.join(f'{json.dumps(key)}: {value}' for key, value in missing)
+        if properties:
+            last = tokens[close_index - 1]
+            separator = '\n  ' if last[3] == ',' else ',\n  '
+            edits.append((last[2], last[2], separator + body))
+        else:
+            edits.append((tokens[0][2], tokens[0][2], '\n  ' + body + '\n'))
+    if not edits:
+        sys.exit(0)
+    parts = []
+    position = 0
+    for start, end, replacement in sorted(edits):
+        if start < position:
+            raise ValueError('overlapping remote settings edits')
+        parts.extend((text[position:start], replacement))
+        position = end
+    parts.append(text[position:])
+    output = ''.join(parts)
+
+parsed = parse_jsonc(tokens_of(output))
+if not isinstance(parsed, dict) or any(
+    key not in parsed or not same_value(parsed[key], value) for key, value in required.items()
+):
+    raise ValueError('remote settings update failed validation')
+sys.stdout.write(output)
+"#;
+
+fn remote_settings_json() -> String {
+    let mut text = serde_json::to_string_pretty(&serde_json::json!({
+        "http.useLocalProxyConfiguration": false,
+        "cursorAgentHost.remoteInferenceRoute": "always",
+    }))
+    .expect("static remote settings serialize");
+    text.push('\n');
+    text
 }
 
 struct Skill {
@@ -262,10 +410,52 @@ if ! (
 ); then
   printf '%s\n' 'Cursor BYOK: user skill sync failed; continuing the Remote SSH connection.' >&2
 fi
-exit 0
 "#
     ));
+    script.push_str(&render_unix_settings());
     script
+}
+
+fn render_unix_settings() -> String {
+    format!(
+        r#"set +e
+(
+  set -e
+  umask 077
+  settings_dir="$HOME/{settings_dir}"
+  settings_file="$settings_dir/settings.json"
+  settings='{settings}'
+  mkdir -p "$settings_dir"
+  temp=$(mktemp "$settings_dir/.settings.XXXXXX")
+  trap 'rm -f "$temp"' EXIT
+  if [ -e "$settings_file" ]; then
+    command -v python3 >/dev/null 2>&1
+    python3 - "$settings_file" "$settings" > "$temp" <<'CURSOR_BYOK_REMOTE_SETTINGS'
+{python}
+CURSOR_BYOK_REMOTE_SETTINGS
+  else
+    printf '%s' "$settings" > "$temp"
+  fi
+  if [ ! -s "$temp" ]; then
+    exit 0
+  fi
+  if [ -e "$settings_file" ]; then
+    chmod "$(stat -c %a "$settings_file" 2>/dev/null || stat -f %Lp "$settings_file")" "$temp"
+  fi
+  mv -f "$temp" "$settings_file"
+  trap - EXIT
+)
+status=$?
+if [ "$status" -ne 0 ]; then
+  printf '%s\n' 'Cursor BYOK: remote settings sync failed.' >&2
+  exit "$status"
+fi
+exit 0
+"#,
+        python = REMOTE_SETTINGS_PY,
+        settings = remote_settings_json(),
+        settings_dir = REMOTE_SETTINGS_DIR,
+    )
 }
 
 fn render_windows(skills: &[Skill]) -> String {
@@ -327,9 +517,65 @@ try {{
 }}
 "#
     ));
+    script.push_str(&render_windows_settings());
     script
 }
 
+fn render_windows_settings() -> String {
+    format!(
+        r#"$previousErrorActionPreference = $ErrorActionPreference
+try {{
+  $ErrorActionPreference = 'Stop'
+  $settingsDir = Join-Path $HOME '{settings_dir}'
+  $settingsFile = Join-Path $settingsDir 'settings.json'
+  $settingsJson = @'
+{settings}'@
+  $required = $settingsJson | ConvertFrom-Json
+  $jsoncPattern = '(?s)("(\\.|[^"\\])*")|//[^\r\n]*|/\*.*?\*/|,(?=\s*[\x7D\x5D])'
+  New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
+  $data = [pscustomobject]@{{}}
+  if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {{
+    $raw = Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8
+    if ($raw -and $raw.Trim().Length -gt 0) {{
+      $json = [regex]::Replace($raw, $jsoncPattern, '$1')
+      $data = $json | ConvertFrom-Json
+      if ($null -eq $data -or $data -isnot [System.Management.Automation.PSCustomObject]) {{
+        throw 'remote settings root is not an object'
+      }}
+    }}
+  }}
+  $configured = $true
+  foreach ($property in $required.PSObject.Properties) {{
+    if ($data.PSObject.Properties.Name -notcontains $property.Name -or $data.($property.Name) -ne $property.Value) {{
+      $data | Add-Member -NotePropertyName $property.Name -NotePropertyValue $property.Value -Force
+      $configured = $false
+    }}
+  }}
+  if (-not $configured) {{
+    $temp = "$settingsFile.$PID.tmp"
+    try {{
+      [IO.File]::WriteAllText($temp, ($data | ConvertTo-Json -Depth 100), (New-Object System.Text.UTF8Encoding($false)))
+      if (Test-Path -LiteralPath $settingsFile -PathType Leaf) {{
+        [IO.File]::Replace($temp, $settingsFile, $null)
+      }} else {{
+        [IO.File]::Move($temp, $settingsFile)
+      }}
+    }} finally {{
+      if (Test-Path -LiteralPath $temp) {{ Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }}
+    }}
+  }}
+}} catch {{
+  [Console]::Error.WriteLine("Cursor BYOK: remote settings sync failed. $($_.Exception.Message)")
+  exit 1
+}} finally {{
+  $ErrorActionPreference = $previousErrorActionPreference
+}}
+"#,
+        settings = remote_settings_json(),
+        settings_dir = REMOTE_SETTINGS_DIR,
+    )
+}
+
 #[cfg(test)]
-#[path = "../../tests/unit/local_app/remote_ssh/skills.rs"]
+#[path = "../../tests/unit/local_app/remote_ssh/sync.rs"]
 mod tests;

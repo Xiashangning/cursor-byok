@@ -15,7 +15,7 @@ async fn runtime_at(directory: &std::path::Path, backend: SocketAddr) -> ProxyRu
             ca.load().unwrap(),
             0,
             Arc::new(RwLock::new(TabMode::Direct)),
-            SkillSyncServer::at(directory.join("skills"), "isolated-token"),
+            RemoteSyncServer::at(directory.join("skills"), "isolated-token"),
         )
         .await
         .unwrap();
@@ -132,7 +132,7 @@ async fn disable_cancels_established_connect_and_joins_before_returning() {
     assert!(runtime.task.is_none());
     assert!(runtime.port().is_none());
     assert!(runtime.url().is_none());
-    assert!(runtime.skill_sync().is_none());
+    assert!(runtime.remote_sync().is_none());
     runtime.stop().await;
 }
 
@@ -305,13 +305,13 @@ async fn proxy_listener_port_zero_uses_os_assignment() {
 #[tokio::test]
 async fn relay_preserves_tunnels_hosts_tab_modes_and_skill_ownership() {
     let directory = tempfile::tempdir().unwrap();
-    let skills = SkillSyncServer::at(directory.path().to_path_buf(), "test-token");
+    let skills = RemoteSyncServer::at(directory.path().to_path_buf(), "test-token");
     let skill_url = skills.unix_url(12345);
     let relay = CursorRelay {
         shutdown: CancellationToken::new(),
         backend: "127.0.0.1:12346".parse().unwrap(),
         tab_mode: Arc::new(RwLock::new(TabMode::Direct)),
-        skill_sync: skills,
+        remote_sync: skills,
     };
     for mode in [TabMode::Custom, TabMode::Direct] {
         *relay.tab_mode.write() = mode;
@@ -387,7 +387,7 @@ fn relay_preserves_websocket_upgrade_requests() {
         shutdown: CancellationToken::new(),
         backend: "127.0.0.1:12346".parse().unwrap(),
         tab_mode: Arc::new(RwLock::new(TabMode::Direct)),
-        skill_sync: SkillSyncServer::at(directory.path().to_path_buf(), "test-token"),
+        remote_sync: RemoteSyncServer::at(directory.path().to_path_buf(), "test-token"),
     };
     let url = "https://api2.cursor.sh/ws-reachability-probe";
     let request = Request::builder()

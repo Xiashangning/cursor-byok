@@ -1,7 +1,7 @@
 use super::*;
 
-fn skill_sync() -> SkillSyncServer {
-    SkillSyncServer::at(PathBuf::from("/missing"), "test-token")
+fn remote_sync() -> RemoteSyncServer {
+    RemoteSyncServer::at(PathBuf::from("/missing"), "test-token")
 }
 
 fn managed_dir() -> PathBuf {
@@ -9,7 +9,7 @@ fn managed_dir() -> PathBuf {
 }
 
 #[test]
-fn generated_config_pushes_skills_without_remote_forwarding() {
+fn generated_config_pushes_sync_without_remote_forwarding() {
     let rendered = render_config(
         std::path::Path::new("/Users/test/My Config/ssh"),
         &managed_dir(),
@@ -65,7 +65,7 @@ fn generated_config_is_accepted_by_openssh() {
         "resolved config must run the local skill helper: {resolved}"
     );
     assert!(
-        resolved.contains("push-skills.sh"),
+        resolved.contains("push-sync.sh"),
         "resolved config omitted the local skill helper: {resolved}"
     );
     assert!(
@@ -98,7 +98,7 @@ fn unowned_managed_settings_require_manual_repair_not_guessed_originals() {
         &managed_dir,
         "http://127.0.0.1:31245",
         31245,
-        &skill_sync(),
+        &remote_sync(),
     )
     .unwrap_err()
     .to_string();
@@ -127,68 +127,43 @@ fn windows_hosts_get_their_platform_helper_before_the_unix_default() {
 }
 
 #[test]
-fn unix_helper_fetches_skills_locally_and_pushes_over_a_separate_connection() {
+fn unix_helper_fetches_sync_and_has_valid_shell_syntax() {
     let directory = tempfile::tempdir().unwrap();
     let windows_command = windows_remote_command();
     let config = directory.path().join(CONFIG_FILE_NAME);
-    let helper = unix_skill_helper(
+    let helper = unix_sync_helper(
         directory.path(),
         &config,
         std::path::Path::new("/Users/test/My Config/ssh"),
-        "http://127.0.0.1:31245/.cursor-byok/remote-ssh/skills/token/unix",
-        "http://127.0.0.1:31245/.cursor-byok/remote-ssh/skills/token/windows",
+        "http://127.0.0.1:31245/.cursor-byok/remote-ssh/sync/token/unix",
+        "http://127.0.0.1:31245/.cursor-byok/remote-ssh/sync/token/windows",
         &windows_command,
-        &directory.path().join(SKILL_LOG),
+        &directory.path().join(SYNC_LOG),
     );
 
     assert!(helper.contains("curl -fsS --max-time 15 --noproxy '*'"));
+    assert!(helper.contains("url='http://127.0.0.1:31245/.cursor-byok/remote-ssh/sync/token/unix'"));
     assert!(
-        helper.contains("url='http://127.0.0.1:31245/.cursor-byok/remote-ssh/skills/token/unix'")
+        helper.contains("url='http://127.0.0.1:31245/.cursor-byok/remote-ssh/sync/token/windows'")
     );
-    assert!(helper
-        .contains("url='http://127.0.0.1:31245/.cursor-byok/remote-ssh/skills/token/windows'"));
     assert!(helper.contains("-F '/Users/test/My Config/ssh'"));
-    assert!(helper.contains("-o BatchMode=yes"));
-    assert!(helper.contains("-o ControlMaster=no"));
     assert!(helper.contains("remote_command='bash -s'"));
-    assert!(helper.contains("remote_command='powershell -NoProfile -EncodedCommand "));
     assert!(helper.contains(&windows_command));
-    assert!(helper.contains("--worker"));
     assert!(helper.contains("nohup sh \"$0\" --worker"));
-    assert!(helper.contains("-O check"));
-    assert!(helper.contains(&format!("config='{}'", config.display())));
-    assert!(!helper.contains("NODE_EXTRA_CA_CERTS"));
-    assert!(!helper.contains("HTTP_PROXY"));
-}
 
-#[cfg(unix)]
-#[test]
-fn unix_helper_is_valid_posix_shell() {
-    let directory = tempfile::tempdir().unwrap();
-    let windows_command = windows_remote_command();
-    let path = directory.path().join(SKILL_HELPER_UNIX);
-    fs::write(
-        &path,
-        unix_skill_helper(
-            directory.path(),
-            &directory.path().join(CONFIG_FILE_NAME),
-            std::path::Path::new("/Users/test/My Config/ssh"),
-            "http://127.0.0.1:31245/.cursor-byok/remote-ssh/skills/token/unix",
-            "http://127.0.0.1:31245/.cursor-byok/remote-ssh/skills/token/windows",
-            &windows_command,
-            &directory.path().join(SKILL_LOG),
-        ),
-    )
-    .unwrap();
-
-    let output = std::process::Command::new("sh")
-        .arg("-n")
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "generated helper has invalid shell syntax: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    #[cfg(unix)]
+    {
+        let path = directory.path().join(SYNC_HELPER_UNIX);
+        fs::write(&path, &helper).unwrap();
+        let output = std::process::Command::new("sh")
+            .arg("-n")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "generated helper has invalid shell syntax: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

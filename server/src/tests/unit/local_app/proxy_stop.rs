@@ -17,7 +17,7 @@ async fn stop_cancels_the_token_that_start_with_listener_gave_the_running_relay(
             ca.load().unwrap(),
             listener,
             Arc::new(RwLock::new(TabMode::Direct)),
-            SkillSyncServer::at(root.path().join("skills"), "test-token"),
+            RemoteSyncServer::at(root.path().join("skills"), "test-token"),
         )
         .await
         .unwrap();
@@ -52,7 +52,7 @@ async fn cancelled_relay_rejects_further_requests_on_its_existing_relay() {
     let relay = CursorRelay {
         backend: "127.0.0.1:1".parse().unwrap(),
         tab_mode: Arc::new(RwLock::new(TabMode::Direct)),
-        skill_sync: SkillSyncServer::at(root.path().to_path_buf(), "test-token"),
+        remote_sync: RemoteSyncServer::at(root.path().to_path_buf(), "test-token"),
         shutdown,
     };
     for url in [
