@@ -54,13 +54,12 @@ export function kimiDefaultHeaders(deviceId: string): Record<string, string> {
   };
 }
 
-/** Kimi For Coding 订阅额度:周限额、300 分钟(5 小时)窗口与月度限额。 */
+/** Kimi For Coding 订阅额度:5 小时滚动窗口与月度限额。 */
 export type AccountQuota = {
   /** 桌面档位徽章文案,直接透传 /coding/v1/me 的 user_level_name。 */
   tier: string | null;
-  weekly: QuotaWindow | null;
   fiveHour: QuotaWindow | null;
-  /** 新套餐的月度限额;旧套餐或字段缺失时为 null。 */
+  /** 月度限额(usages.limit_month_total);接口未提供时为 null。 */
   monthly: QuotaWindow | null;
   updatedAtMs: number;
 };
@@ -279,78 +278,62 @@ function windowMinutes(entry: Record<string, unknown>): number | null {
   return duration;
 }
 
-/** 新套餐 usages 形状:每条带 code 与 duration;code 含 month 或 duration≈30 天为月度。 */
-function parseNewUsages(root: Record<string, unknown>): {
-  fiveHour: QuotaWindow | null;
-  weekly: QuotaWindow | null;
-  monthly: QuotaWindow | null;
-} | null {
-  const usages = Array.isArray(root.usages) ? root.usages : null;
-  if (!usages) return null;
-  let fiveHour: QuotaWindow | null = null;
-  let weekly: QuotaWindow | null = null;
-  let monthly: QuotaWindow | null = null;
-  for (const value of usages) {
-    const entry = object(value);
-    if (!entry) continue;
-    const code = (text(entry.code) ?? "").toLowerCase();
-    const minutes = windowMinutes(entry);
-    const window = quotaWindow(entry.detail ?? entry);
-    // code 与 duration 任一命中即可归类;上游省略 window 时按 code 兜底,不丢条目。
-    if (
-      code.includes("month") || (minutes !== null && minutes >= 30 * 24 * 60)
-    ) {
-      monthly = monthly ?? window;
-    } else if (
-      code.includes("week") || code.includes("7d") ||
-      (minutes !== null && minutes >= 7 * 24 * 60)
-    ) {
-      weekly = weekly ?? window;
-    } else if (
-      code.includes("hour") || code.includes("5h") ||
-      (minutes !== null && minutes <= 5 * 60 + 1)
-    ) {
-      fiveHour = fiveHour ?? window;
-    }
-  }
-  return { fiveHour, weekly, monthly };
+/** usages 字典条目的 used_ratio 是已用占比(0..1),reset_time 为 ISO 时间。 */
+function ratioWindow(value: unknown): QuotaWindow | null {
+  const entry = object(value);
+  if (!entry) return null;
+  const ratio = number(entry.used_ratio);
+  if (ratio === null) return null;
+  return {
+    remainingPercent: clampPercent(Math.round((1 - ratio) * 100)),
+    resetAtMs: resetAtMs(entry),
+  };
 }
 
+/**
+ * 解析 /coding/v1/usages 的 5 小时与月度窗口。
+ * limits 中 300 分钟窗口提供 5 小时计数明细,usages 字典提供 limit_5h / limit_month_total
+ * 的 used_ratio 与 reset_time;优先保留计数明细的精确余量与 resetTime,缺失时用比例补齐。
+ */
 export function parseKimiUsage(body: unknown): AccountQuota {
   const root = object(body) ?? {};
-  // 新套餐:usages 数组带 code 与 duration;旧套餐:顶层 usage(周)+ limits(300 分钟)。
-  const parsed = parseNewUsages(root);
-  if (parsed) {
-    return { tier: null, ...parsed, updatedAtMs: Date.now() };
-  }
-  const weekly = quotaWindow(root.usage);
+  const usages = object(root.usages);
   const limits = Array.isArray(root.limits) ? root.limits : [];
   const fiveHourEntry = limits.map(object).find((entry) => {
-    const window = object(entry?.window);
-    if (number(window?.duration) !== 300) return false;
-    const unit = text(window?.timeUnit ?? window?.time_unit);
-    return unit === null || unit.toUpperCase().includes("MINUTE");
+    if (!entry) return false;
+    const code = (text(entry.code) ?? "").toLowerCase();
+    return code.includes("5h") || windowMinutes(entry) === 5 * 60;
   });
+  const fiveHourCounter = fiveHourEntry ? quotaWindow(fiveHourEntry.detail ?? fiveHourEntry) : null;
+  const fiveHourRatio = ratioWindow(usages?.limit_5h);
+  const fiveHour = fiveHourCounter?.remainingPercent != null ? fiveHourCounter : (fiveHourRatio ?? fiveHourCounter);
   return {
     tier: null,
-    weekly,
-    fiveHour: quotaWindow(fiveHourEntry?.detail ?? null),
-    monthly: null,
+    fiveHour,
+    monthly: ratioWindow(usages?.limit_month_total),
     updatedAtMs: Date.now(),
   };
 }
 
-/** 额度耗尽的冷却截止:周额度优先,其次 5 小时窗口;拿不到重置时间回退 5 小时。 */
+function windowCoolingUntil(
+  window: QuotaWindow | null,
+  nowMs: number,
+): number | null {
+  if (window?.remainingPercent !== 0) return null;
+  if (window.resetAtMs !== null && window.resetAtMs <= nowMs) return null;
+  return window.resetAtMs ?? nowMs + FIVE_HOURS_MS;
+}
+
+/** 额度耗尽的冷却截止:5 小时或月度窗口任一耗尽即冷却,取最晚的重置时间。 */
 export function quotaCoolingUntil(
   quota: AccountQuota,
   nowMs = Date.now(),
 ): number | null {
-  for (const window of [quota.weekly, quota.fiveHour, quota.monthly]) {
-    if (!window || window.remainingPercent !== 0) continue;
-    if (window.resetAtMs !== null && window.resetAtMs <= nowMs) continue;
-    return window.resetAtMs ?? nowMs + FIVE_HOURS_MS;
-  }
-  return null;
+  const resets = [
+    windowCoolingUntil(quota.fiveHour, nowMs),
+    windowCoolingUntil(quota.monthly, nowMs),
+  ].filter((value): value is number => value !== null);
+  return resets.length > 0 ? Math.max(...resets) : null;
 }
 
 export function quotaState(
@@ -366,14 +349,35 @@ export function quotaState(
   };
 }
 
-/** 429 时的资源补丁:标记 5 小时窗口耗尽,按回退时间进入冷却。 */
-export function quotaExhaustedPatch(
+/** 额度耗尽错误判定:429,或官方 403 携带 exceeded_current_quota_error / "usage limit" 文案,命中后按额度冷却处理。 */
+export function isQuotaExhaustedError(status: number, body: string): boolean {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  const root = parseJsonObject(body);
+  const error = object(root.error);
+  const nested = error ? object(error.error) : null;
+  const codes = [root.code, root.type, error?.code, error?.type, nested?.code, nested?.type];
+  if (codes.some((value) => text(value) === "exceeded_current_quota_error")) return true;
+  const message = text(error?.message) ?? text(nested?.message) ?? text(root.message) ?? "";
+  return /^you(?:['’]ve| have) reached (?:your|the|kimi) (?:\(?[\w-]+\)? )*usage limit\b/i.test(message);
+}
+
+/** 额度耗尽时的资源补丁:实时读取 /usages 的月/5 小时剩余与重置时间;拉取失败回退 5 小时保守冷却。 */
+export async function quotaExhaustedPatch(
+  resourceId: string,
   data: AccountData,
+  context: PluginContext,
   nowMs = Date.now(),
-): ResourcePatch {
+): Promise<ResourcePatch> {
+  const fetched = await fetchAccountQuota(resourceId, data, context);
+  if (fetched) {
+    return {
+      privateData: fetched.data,
+      state: quotaState(fetched.quota, nowMs),
+    };
+  }
   const quota: AccountQuota = {
     tier: data.quota?.tier ?? null,
-    weekly: data.quota?.weekly ?? null,
     fiveHour: { remainingPercent: 0, resetAtMs: nowMs + FIVE_HOURS_MS },
     monthly: data.quota?.monthly ?? null,
     updatedAtMs: nowMs,
@@ -395,6 +399,34 @@ export function presentAccount(resource: ResourceSnapshot): ResourceView {
   };
 }
 
+/** 并行拉取 /usages 与 /me 并合并档位;两者都不可达时返回 null,不抛错。 */
+async function fetchAccountQuota(
+  resourceId: string,
+  data: AccountData,
+  context: PluginContext,
+): Promise<{ data: AccountData; quota: AccountQuota } | null> {
+  const headers = accountHeaders(data);
+  const [usage, me] = await Promise.all([
+    fetchJson(context, USAGE_URL, headers),
+    fetchJson(context, ME_URL, headers),
+  ]);
+  const meSource = object(me?.data) ?? me;
+  const tier = text(meSource?.user_level_name ?? meSource?.userLevelName);
+  let quota = usage ? parseKimiUsage(usage) : null;
+  // usages 失败但拿到档位时,保留档位,窗口留空。
+  if (tier) {
+    quota = quota ? { ...quota, tier } : {
+      tier,
+      fiveHour: null,
+      monthly: null,
+      updatedAtMs: Date.now(),
+    };
+  }
+  if (!quota) return null;
+  const next = rememberAccountData(resourceId, { ...data, quota });
+  return { data: next, quota };
+}
+
 /** 只有访问令牌进入到期前 10 分钟或已过期时才尝试轮换,其余轮次只刷新额度。 */
 export async function refreshAccount(
   resource: ResourceSnapshot,
@@ -414,7 +446,7 @@ export async function refreshAccount(
     data = refreshed;
     rotated = true;
   }
-  let response = await checkCredentials(data, context);
+  const response = await checkCredentials(data, context);
   if (isRejected(response.status)) {
     return {
       ...(rotated ? { privateData: data } : {}),
@@ -426,31 +458,13 @@ export async function refreshAccount(
       `Kimi credential check failed (HTTP ${response.status}): ${response.body}`,
     );
   }
-  const headers = accountHeaders(data);
-  const [usage, me] = await Promise.all([
-    fetchJson(context, USAGE_URL, headers),
-    fetchJson(context, ME_URL, headers),
-  ]);
-  const meSource = object(me?.data) ?? me;
-  const tier = text(meSource?.user_level_name ?? meSource?.userLevelName);
-  let quota = usage ? parseKimiUsage(usage) : null;
-  // usages 失败但拿到档位时,保留档位,窗口留空。
-  if (tier) {
-    quota = quota ? { ...quota, tier } : {
-      tier,
-      weekly: null,
-      fiveHour: null,
-      monthly: null,
-      updatedAtMs: Date.now(),
-    };
-  }
-  if (!quota) {
+  const fetched = await fetchAccountQuota(resource.id, data, context);
+  if (!fetched) {
     return rotated ? { privateData: data } : { state: { status: "ready" } };
   }
-  data = rememberAccountData(resource.id, { ...data, quota });
   return {
-    privateData: data,
-    state: quotaState(quota),
+    privateData: fetched.data,
+    state: quotaState(fetched.quota),
   };
 }
 
