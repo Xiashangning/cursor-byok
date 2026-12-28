@@ -19,6 +19,7 @@ import {
   accountIdentity,
   credentialDraft,
   credentialImport,
+  isQuotaExhaustedError,
   parseKimiUsage,
   presentAccount,
   refreshAccessToken,
@@ -120,93 +121,70 @@ Deno.test("模型发现解析 Kimi Code 列表,无权限时回退已知模型", 
   assertEquals(fallback, FALLBACK_MODELS);
 });
 
-Deno.test("用量解析兼容新旧套餐形状、字符串数值与损坏字段", () => {
-  const quota = parseKimiUsage({
-    usage: {
-      limit: "2048",
-      used: "1024",
-      remaining: "1024",
-      resetTime: "2026-09-07T00:00:00Z",
-    },
+Deno.test("用量解析读取 5 小时与月度窗口并从比例补齐计数缺失", () => {
+  const live = parseKimiUsage({
     limits: [
       {
         window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
         detail: {
-          limit: "200",
-          used: "150",
-          remaining: "50",
-          resetTime: 1_800_000_000,
+          limit: "100",
+          used: "2",
+          remaining: "98",
+          resetTime: "2026-12-28T05:48:07.010024Z",
         },
       },
-      {
-        window: { duration: 1440, timeUnit: "TIME_UNIT_MINUTE" },
-        detail: { limit: "500", used: "0", remaining: "500" },
-      },
     ],
+    usages: {
+      limit_5h: { used_ratio: 0.0169, reset_time: "2026-12-28T05:48:06Z" },
+      limit_month_total: { used_ratio: 0.024, reset_time: "2027-01-19T15:48:07Z" },
+      limit_month_code: { used_ratio: 0.5, reset_time: "2027-01-19T15:48:07Z" },
+    },
   });
-  assertEquals(quota.weekly, {
-    remainingPercent: 50,
-    resetAtMs: Date.parse("2026-09-07T00:00:00Z"),
+  assertEquals(live.fiveHour, {
+    remainingPercent: 98,
+    resetAtMs: Date.UTC(2026, 11, 28, 5, 48, 7, 10),
   });
-  assertEquals(quota.fiveHour, {
-    remainingPercent: 25,
-    resetAtMs: 1_800_000_000_000,
+  assertEquals(live.monthly, {
+    remainingPercent: 98,
+    resetAtMs: Date.UTC(2027, 0, 19, 15, 48, 7),
   });
 
-  const weeklyOnly = parseKimiUsage({
-    usage: { limit: "2048", remaining: "2048" },
+  // limits 没有 5 小时条目时由 usages.limit_5h 补齐;月限额取总桶 limit_month_total。
+  const ratiosOnly = parseKimiUsage({
+    usages: {
+      limit_5h: { used_ratio: 0.4, reset_time: "2030-01-01T05:00:00Z" },
+      limit_month_total: { used_ratio: "0.6", reset_time: "2030-02-01T00:00:00Z" },
+      limit_month_code: { used_ratio: 0.95 },
+    },
   });
-  assertEquals(weeklyOnly.weekly?.remainingPercent, 100);
-  assertEquals(weeklyOnly.weekly?.resetAtMs, null);
-  assertEquals(weeklyOnly.fiveHour, null);
+  assertEquals(ratiosOnly.fiveHour, {
+    remainingPercent: 60,
+    resetAtMs: Date.parse("2030-01-01T05:00:00Z"),
+  });
+  assertEquals(ratiosOnly.monthly, {
+    remainingPercent: 40,
+    resetAtMs: Date.parse("2030-02-01T00:00:00Z"),
+  });
 
-  const malformed = parseKimiUsage({
-    usage: { limit: "lots", remaining: "some" },
+  // 计数明细缺少有效余量时也回退到 limit_5h 比例。
+  const counterFallback = parseKimiUsage({
     limits: [{
-      window: { duration: 300 },
+      window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
       detail: { limit: "0", remaining: "0" },
     }],
+    usages: {
+      limit_5h: { used_ratio: 0.25, reset_time: "2030-01-01T08:00:00Z" },
+      limit_month_total: { used_ratio: 0.5 },
+    },
   });
-  assertEquals(malformed.weekly?.remainingPercent, null);
-  assertEquals(malformed.fiveHour?.remainingPercent, null);
-
-  const usages = parseKimiUsage({
-    usages: [
-      {
-        code: "limit_5h",
-        window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
-        detail: { limit: "100", used: "40", remaining: "60" },
-      },
-      {
-        code: "limit_7d",
-        window: { duration: 7, timeUnit: "TIME_UNIT_DAY" },
-        detail: { limit: "2048", used: "1024", remaining: "1024" },
-      },
-      {
-        code: "limit_month_total",
-        detail: { limit: "10000", used: "2000", remaining: "8000" },
-      },
-    ],
+  assertEquals(counterFallback.fiveHour, {
+    remainingPercent: 75,
+    resetAtMs: Date.parse("2030-01-01T08:00:00Z"),
   });
-  assertEquals(usages.fiveHour?.remainingPercent, 60);
-  assertEquals(usages.weekly?.remainingPercent, 50);
-  assertEquals(usages.monthly?.remainingPercent, 80);
-
-  // 上游省略 window 时按 code 归类,条目不丢。
-  const noWindow = parseKimiUsage({
-    usages: [
-      {
-        code: "limit_5h",
-        detail: { limit: "100", used: "40", remaining: "60" },
-      },
-      {
-        code: "limit_7d",
-        detail: { limit: "2048", used: "1024", remaining: "1024" },
-      },
-    ],
+  assertEquals(counterFallback.monthly, {
+    remainingPercent: 50,
+    resetAtMs: null,
   });
-  assertEquals(noWindow.fiveHour?.remainingPercent, 60);
-  assertEquals(noWindow.weekly?.remainingPercent, 50);
 });
 
 Deno.test("refreshAccount 轮换过期令牌、容忍额度失败并识别失效凭证", async () => {
@@ -315,62 +293,64 @@ Deno.test("refreshAccount 未临期不轮换令牌,仍刷新额度", async () =>
   assertEquals(data.refreshToken, "refresh-old");
 });
 
-Deno.test("refreshAccount 保存额度、冷却耗尽账号并投影指标", async () => {
+Deno.test("refreshAccount 保存月度额度、按月重置时间冷却并投影指标", async () => {
   const draft = await credentialDraft({
     accessToken: jwt({ sub: "user-1" }),
     refreshToken: null,
     displayName: null,
   });
-  const weeklyReset = Date.now() + 86_400_000;
-  const fiveHourReset = Date.now() + 3_600_000;
-  const patch = await refreshAccount(
-    kimiSnapshot(draft.privateData, "kimi-quota"),
-    context({
-      fetch: (url) => {
-        if (url.endsWith("/models")) return response('{"data":[]}');
-        if (url.endsWith("/me")) {
-          return response({ data: { user_level_name: "Allegro" } });
-        }
-        assertEquals(url, "https://api.kimi.com/coding/v1/usages");
-        return response({
-          usage: {
-            limit: "2048",
-            used: "2048",
-            remaining: "0",
-            resetTime: weeklyReset,
-          },
-          limits: [{
-            window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
-            detail: {
-              limit: "200",
-              used: "150",
-              remaining: "50",
-              resetTime: fiveHourReset,
-            },
-          }],
-        });
+  const now = Date.now();
+  const monthlyReset = now + 20 * 86_400_000;
+  const fiveHourReset = now + 3_600_000;
+  const usageBody = (monthRatio: number, fiveHourRatio: number) => ({
+    limits: [{
+      window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
+      detail: {
+        limit: "100",
+        remaining: String(Math.round(100 * (1 - fiveHourRatio))),
+        resetTime: new Date(fiveHourReset).toISOString(),
       },
-    }),
-  );
+    }],
+    usages: {
+      limit_month_total: { used_ratio: monthRatio, reset_time: new Date(monthlyReset).toISOString() },
+    },
+  });
+  const runRefresh = async (body: unknown, id: string) =>
+    refreshAccount(
+      kimiSnapshot(draft.privateData, id),
+      context({
+        fetch: (url) => {
+          if (url.endsWith("/models")) return response('{"data":[]}');
+          if (url.endsWith("/me")) return response({ user_level_name: "Allegretto" });
+          assertEquals(url, "https://api.kimi.com/coding/v1/usages");
+          return response(body);
+        },
+      }),
+    );
+
+  const patch = await runRefresh(usageBody(1, 0.75), "kimi-monthly-cooling");
   assertEquals(patch.state, {
     status: "cooling",
-    retryAtMs: weeklyReset,
+    retryAtMs: monthlyReset,
     message: "Kimi quota is exhausted",
   });
   const saved = (patch.privateData as Record<string, unknown>).quota as Record<
     string,
     unknown
   >;
-  assertEquals((saved.weekly as Record<string, unknown>).remainingPercent, 0);
-  assertEquals(
-    (saved.fiveHour as Record<string, unknown>).remainingPercent,
-    25,
-  );
+  assertEquals(saved.monthly, {
+    remainingPercent: 0,
+    resetAtMs: monthlyReset,
+  });
+  assertEquals(saved.fiveHour, {
+    remainingPercent: 25,
+    resetAtMs: fiveHourReset,
+  });
 
   const view = presentAccount(
-    kimiSnapshot(patch.privateData as JsonValue, "kimi-quota-view"),
+    kimiSnapshot(patch.privateData as JsonValue, "kimi-monthly-view"),
   );
-  assertEquals(view.tier, "ALLEGRO");
+  assertEquals(view.tier, "ALLEGRETTO");
   assertEquals(view.metrics, [
     {
       id: "five-hour",
@@ -380,13 +360,26 @@ Deno.test("refreshAccount 保存额度、冷却耗尽账号并投影指标", asy
       resetAtMs: fiveHourReset,
     },
     {
-      id: "weekly",
-      label: { "en-US": "Weekly quota", "zh-CN": "周额度" },
+      id: "monthly",
+      label: { "en-US": "Monthly quota", "zh-CN": "月额度" },
       unit: "percent",
       value: 0,
-      resetAtMs: weeklyReset,
+      resetAtMs: monthlyReset,
     },
   ]);
+
+  // 5 小时与月度同时耗尽时冷却到最晚的重置时间。
+  const bothExhausted = await runRefresh(usageBody(1, 1), "kimi-both-cooling");
+  assertEquals(bothExhausted.state, {
+    status: "cooling",
+    retryAtMs: monthlyReset,
+    message: "Kimi quota is exhausted",
+  });
+
+  // 月度与 5 小时窗口均有剩余时保持可用。
+  const healthy = await runRefresh(usageBody(0.1, 0.75), "kimi-monthly-ready");
+  assertEquals(healthy.state, { status: "ready" });
+
   const bare = presentAccount(
     kimiSnapshot(draft.privateData, "kimi-bare-view"),
   );
@@ -616,12 +609,16 @@ Deno.test("invoke 流式输出文本并逐 item 对账终态", async () => {
   ]);
 });
 
-Deno.test("invoke 将 429 映射为冷却、401 映射为失效", async () => {
+Deno.test("invoke 将 429 与 403 月限额耗尽映射为冷却,401 与普通 403 映射为失效", async () => {
   const draft = await credentialDraft({
-    accessToken: jwt({ sub: "user-1" }),
-    refreshToken: null,
+    accessToken: jwt({ sub: "user-1", exp: Math.floor(Date.now() / 1000) + 3600 }),
+    refreshToken: "refresh-keep",
     displayName: null,
   });
+  const now = Date.now();
+  const fiveHourReset = new Date(now + 2 * 3_600_000).toISOString();
+  const monthlyReset = new Date(now + 18 * 86_400_000).toISOString();
+
   const throttled = await kimiProvider.invoke(
     {
       model: { id: "kimi-for-coding", displayName: "Kimi for Coding" },
@@ -630,6 +627,18 @@ Deno.test("invoke 将 429 映射为冷却、401 映射为失效", async () => {
     },
     { emit: () => {} },
     context({
+      fetch: (url) => {
+        if (url.endsWith("/usages")) {
+          return response({
+            usages: {
+              limit_5h: { used_ratio: 1, reset_time: fiveHourReset },
+              limit_month_total: { used_ratio: 0.4, reset_time: monthlyReset },
+            },
+          });
+        }
+        if (url.endsWith("/me")) return response({ user_level_name: "Allegretto" });
+        throw new Error(`unexpected fetch: ${url}`);
+      },
       stream: () => streamResponse(['{"error":"rate limit exceeded"}'], 429),
     }),
   );
@@ -637,14 +646,64 @@ Deno.test("invoke 将 429 映射为冷却、401 映射为失效", async () => {
     throttled.status === "resource-error",
     `expected resource-error, received ${throttled.status}`,
   );
-  assert(
-    throttled.patch.state?.status === "cooling",
-    "429 should cool the resource",
+  assertEquals(throttled.patch.state, {
+    status: "cooling",
+    retryAtMs: Date.parse(fiveHourReset),
+    message: "Kimi quota is exhausted",
+  });
+
+  // 官方 403 月限额耗尽:按 /usages 的月重置时间进入冷却。
+  const monthlyExhausted = await kimiProvider.invoke(
+    {
+      model: { id: "kimi-for-coding", displayName: "Kimi for Coding" },
+      resource: kimiSnapshot(draft.privateData, "kimi-403-monthly"),
+      request: request(),
+    },
+    { emit: () => {} },
+    context({
+      fetch: (url) => {
+        if (url.endsWith("/usages")) {
+          return response({
+            usages: {
+              limit_5h: { used_ratio: 0.2, reset_time: fiveHourReset },
+              limit_month_total: { used_ratio: 1, reset_time: monthlyReset },
+            },
+          });
+        }
+        if (url.endsWith("/me")) return response({ user_level_name: "Plus" });
+        throw new Error(`unexpected fetch: ${url}`);
+      },
+      stream: () => streamResponse([
+        '{"error":{"message":"You have reached your monthly usage limit","type":"exceeded_current_quota_error"}}',
+      ], 403),
+    }),
   );
+  assert(monthlyExhausted.status === "resource-error");
+  assertEquals(monthlyExhausted.patch.state, {
+    status: "cooling",
+    retryAtMs: Date.parse(monthlyReset),
+    message: "Kimi quota is exhausted",
+  });
+
+  // /usages 查询失败时 429 回退保守冷却,不判失效。
+  const fallback429 = await kimiProvider.invoke(
+    {
+      model: { id: "kimi-for-coding", displayName: "Kimi for Coding" },
+      resource: kimiSnapshot(draft.privateData, "kimi-429-fallback"),
+      request: request(),
+    },
+    { emit: () => {} },
+    context({
+      fetch: () => response("upstream down", 503),
+      stream: () => streamResponse(['{"error":"rate limit exceeded"}'], 429),
+    }),
+  );
+  assert(fallback429.status === "resource-error");
+  assert(fallback429.patch.state?.status === "cooling");
   assert(
-    throttled.patch.state.retryAtMs !== undefined &&
-      throttled.patch.state.retryAtMs > Date.now(),
-    "cooling should carry a future retry time",
+    fallback429.patch.state?.status === "cooling" &&
+      (fallback429.patch.state.retryAtMs ?? 0) > Date.now(),
+    "fallback cooling must carry a future retry time",
   );
 
   const invalid = await kimiProvider.invoke(
@@ -655,17 +714,38 @@ Deno.test("invoke 将 429 映射为冷却、401 映射为失效", async () => {
     },
     { emit: () => {} },
     context({
+      fetch: () => response({ access_token: "tok", refresh_token: "ref" }),
       stream: () => streamResponse(['{"error":"unauthorized"}'], 401),
     }),
   );
-  assert(
-    invalid.status === "resource-error",
-    `expected resource-error, received ${invalid.status}`,
+  assert(invalid.status === "resource-error");
+  assertEquals(invalid.patch.state?.status, "invalid");
+
+  // 权限拒绝(403 permission_denied)按凭证失效处理。
+  const noRefreshData = {
+    ...(draft.privateData as Record<string, unknown>),
+    refreshToken: null,
+  } as JsonValue;
+  const plain403 = await kimiProvider.invoke(
+    {
+      model: { id: "kimi-for-coding", displayName: "Kimi for Coding" },
+      resource: kimiSnapshot(noRefreshData, "kimi-403-auth"),
+      request: request(),
+    },
+    { emit: () => {} },
+    context({
+      stream: () => streamResponse(['{"error":{"message":"access denied","type":"permission_denied_error"}}'], 403),
+    }),
   );
-  assert(
-    invalid.patch.state?.status === "invalid",
-    "auth failure should invalidate the resource",
-  );
+  assert(plain403.status === "resource-error");
+  assertEquals(plain403.patch.state?.status, "invalid");
+});
+
+Deno.test("isQuotaExhaustedError 识别 429 与官方 403 月限额信号", () => {
+  assert(isQuotaExhaustedError(429, '{"error":"rate limit exceeded"}'));
+  assert(isQuotaExhaustedError(403, '{"error":{"code":"exceeded_current_quota_error","message":"quota exhausted"}}'));
+  assert(isQuotaExhaustedError(403, '{"error":{"message":"You\'ve reached the kimi usage limit"}}'));
+  assert(isQuotaExhaustedError(403, '{"code":"exceeded_current_quota_error"}'));
 });
 
 Deno.test("invoke 提前刷新临期令牌并在 401 后重试一次", async () => {

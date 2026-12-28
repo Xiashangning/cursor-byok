@@ -72,6 +72,10 @@
 .body {
   flex: 1 1 auto;
   min-height: 0;
+  // A stretched grid item has a definite size even when .dialog only sets max-height,
+  // giving ScrollArea's height:100% chain a bounded viewport to scroll within.
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .bodyContent {

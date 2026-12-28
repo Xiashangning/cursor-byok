@@ -12,6 +12,7 @@ import {
   accountData,
   accountHeaders,
   EXPIRED_MESSAGE,
+  isQuotaExhaustedError,
   latestAccountData,
   quotaExhaustedPatch,
   RESOURCE_TYPE,
@@ -89,6 +90,14 @@ async function invoke(
         ? { status: "completed", patch: { privateData: data } }
         : { status: "completed" };
     } catch (error) {
+      // 月额度/5 小时额度耗尽(429 或 403 quota_exhausted):实时刷新 /usages 并按上游重置时间进入冷却。
+      if (error instanceof HttpError && isQuotaExhaustedError(error.status, error.body)) {
+        return {
+          status: "resource-error",
+          message: error.message,
+          patch: await quotaExhaustedPatch(input.resource.id, data, context),
+        };
+      }
       // 401/403 先刷新一次再重试:令牌可能已过期或被同账号的其他客户端轮换。
       // HttpError 只在读取响应状态时抛出,此时尚未发出任何事件,重试不会重复输出。
       if (
@@ -118,13 +127,6 @@ async function invoke(
       if (error instanceof HttpError) {
         if (error.status === 401 || error.status === 403) {
           return invalidResult(error.message);
-        }
-        if (error.status === 429) {
-          return {
-            status: "resource-error",
-            message: error.message,
-            patch: quotaExhaustedPatch(data),
-          };
         }
         return { status: "request-error", message: error.message };
       }
