@@ -88,6 +88,61 @@ async fn a_pending_route_answers_one_client_kv_get() {
     assert_eq!(request.await.unwrap().unwrap(), vec![1, 2, 3]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn checkpoint_blob_activity_extends_the_first_output_idle_deadline() {
+    use sha2::{Digest, Sha256};
+    use std::time::Duration;
+
+    let handle =
+        TransportHandle::pending("request-hydration", "session-hydration", "turn-hydration");
+    let mut output = handle.subscribe().expect("replay is available");
+    let waiting = {
+        let handle = handle.clone();
+        tokio::spawn(async move { handle.wait_first_output_idle(Duration::from_secs(30)).await })
+    };
+    let hydration = {
+        let handle = handle.clone();
+        tokio::spawn(async move {
+            for byte in [1_u8, 2, 3] {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                let bytes = vec![byte];
+                let hash = hex::encode(Sha256::digest(&bytes));
+                let request = {
+                    let handle = handle.clone();
+                    tokio::spawn(async move { handle.request_client_blob(&hash).await })
+                };
+                let frame = output.recv().await.expect("client KV request is emitted");
+                let message: pb::AgentServerMessage = connect::decode_unary(&frame).unwrap();
+                let Some(pb::agent_server_message::Message::KvServerMessage(kv)) = message.message
+                else {
+                    panic!("expected a KV server message");
+                };
+                handle
+                    .send_client_message(blob_response(kv.id, Some(bytes.clone())))
+                    .await
+                    .unwrap();
+                assert_eq!(request.await.unwrap().unwrap(), bytes);
+            }
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            handle.mark_first_output();
+        })
+    };
+    hydration.await.unwrap();
+    assert!(
+        waiting.await.unwrap(),
+        "active checkpoint hydration must not hit the first-output idle deadline"
+    );
+
+    let inactive =
+        TransportHandle::pending("request-inactive", "session-inactive", "turn-inactive");
+    assert!(
+        !inactive
+            .wait_first_output_idle(Duration::from_secs(30))
+            .await,
+        "a route with no output or hydration activity must still time out"
+    );
+}
+
 #[tokio::test]
 async fn a_client_kv_error_is_a_missing_blob_not_a_fabricated_closure() {
     let handle = TransportHandle::pending("request-blob", "session-blob", "turn-blob");

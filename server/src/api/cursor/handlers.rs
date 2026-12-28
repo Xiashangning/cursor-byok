@@ -731,12 +731,9 @@ async fn local_turn(
         // The target is now the active source: a later switch cancels it
         // instead of racing this routing decision.
         drop(claim);
-        if tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            handle.wait_first_output(),
-        )
-        .await
-        .is_err()
+        if !handle
+            .wait_first_output_idle(std::time::Duration::from_secs(30))
+            .await
         {
             if child.is_some() {
                 worktrees

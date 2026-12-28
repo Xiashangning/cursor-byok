@@ -5,7 +5,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         Arc,
     },
     time::Duration,
@@ -122,6 +122,7 @@ pub struct TransportHandle {
     terminal: AtomicBool,
     terminal_notify: tokio::sync::Notify,
     first_output: AtomicBool,
+    checkpoint_activity: AtomicU64,
     output_notify: tokio::sync::Notify,
     switch_cancel: AtomicBool,
     output_detached: AtomicBool,
@@ -198,6 +199,7 @@ impl TransportHandle {
             terminal: AtomicBool::new(false),
             terminal_notify: tokio::sync::Notify::new(),
             first_output: AtomicBool::new(false),
+            checkpoint_activity: AtomicU64::new(0),
             output_notify: tokio::sync::Notify::new(),
             switch_cancel: AtomicBool::new(false),
             output_detached: AtomicBool::new(false),
@@ -385,6 +387,35 @@ impl TransportHandle {
         }
     }
 
+    fn mark_checkpoint_activity(&self) {
+        self.checkpoint_activity.fetch_add(1, Ordering::AcqRel);
+        self.output_notify.notify_waiters();
+    }
+
+    /// Waits for real Node output while checkpoint KV exchanges reset the idle deadline.
+    pub async fn wait_first_output_idle(&self, idle_timeout: Duration) -> bool {
+        loop {
+            let activity = self.checkpoint_activity.load(Ordering::Acquire);
+            let notified = self.output_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.first_output.load(Ordering::Acquire) || self.is_terminal() {
+                return true;
+            }
+            if self.checkpoint_activity.load(Ordering::Acquire) != activity {
+                continue;
+            }
+            if tokio::time::timeout(idle_timeout, notified).await.is_err() {
+                if self.first_output.load(Ordering::Acquire) || self.is_terminal() {
+                    return true;
+                }
+                if self.checkpoint_activity.load(Ordering::Acquire) == activity {
+                    return false;
+                }
+            }
+        }
+    }
+
     /// Marks this old Local turn as a model-switch source. Its runtime
     /// cancellation error becomes the single Canceled terminal for the client.
     pub fn mark_switch_cancel(&self) {
@@ -472,6 +503,7 @@ impl TransportHandle {
             self.expired_blobs.lock().insert(id);
             return Err(Error::Protocol("checkpoint-blob-unavailable".into()));
         }
+        self.mark_checkpoint_activity();
         let timeout = Duration::from_millis(self.blob_timeout_ms.load(Ordering::Acquire));
         match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(Some(bytes))) => {
@@ -619,6 +651,7 @@ impl TransportHandle {
             return BlobReply::NotBlob;
         };
         if let Some(sender) = self.blobs.lock().remove(&kv.id) {
+            self.mark_checkpoint_activity();
             let value = if result.error.is_some() {
                 None
             } else {
