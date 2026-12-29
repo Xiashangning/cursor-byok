@@ -8,11 +8,11 @@ import { DatabaseSync } from "node:sqlite";
 
 import runtime from "../../index.cjs";
 import storageModule from "../storage.cjs";
-import entrypoint from "../entrypoint.cjs";
+import turnModule from "../turn.cjs";
 import { createClientBlobStore } from "../client_blobs.cjs";
 
 const { createHostStorage, createDurableStorageBackend } = storageModule;
-const { createSessionHost } = entrypoint;
+const { createTurnOwner } = turnModule;
 
 function temporaryDirectory(name = "local-loop-storage-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), name));
@@ -1650,7 +1650,7 @@ test("the real session lifecycle persists workspacePaths for sidecar recovery", 
       prepareInput("session", history([1]), resolverFor([1])),
     );
     const store = await initial.storage.consumePreparedSessionStore(prepared);
-    const host = createSessionHost({
+    const host = createTurnOwner({
       lifecycleId: "lifecycle",
       storageDir: directory,
       adapter: { async run() {} },

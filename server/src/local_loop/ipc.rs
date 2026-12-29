@@ -16,7 +16,7 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
 };
 
-pub const PROTOCOL_VERSION: u64 = 1;
+pub const PROTOCOL_VERSION: u64 = 2;
 pub const BINARY_MAX: usize = 64 * 1024 * 1024;
 pub const BASE64_MAX: usize = 4 * BINARY_MAX.div_ceil(3);
 pub const ENVELOPE_MAX: usize = 64 * 1024;
@@ -66,13 +66,13 @@ enum FieldKind {
     SwitchRevision,
     Bytes,
     String { min: usize, max: usize },
-    Literal(&'static str),
     Enum(&'static [&'static str]),
     Object(fn(&Value) -> Result<(), Error>),
     NullableObject(fn(&Value) -> Result<(), Error>),
     Usage,
     Bool,
     StringList { max: usize },
+    Array(fn(&Value) -> Result<(), Error>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,7 +121,41 @@ struct FrameSchema {
     optional: Fields,
 }
 
-const TURN_STATUSES: &[&str] = &["completed", "cancelled", "error"];
+const TURN_ADMISSION_STATUSES: &[&str] = &["accepted", "rejected"];
+const TURN_CANCEL_ACK_STATUSES: &[&str] = &["accepted", "already_settled", "stale"];
+const TURN_OUTCOMES: &[&str] = &["completed", "cancelled", "error"];
+const TURN_REASONS: &[&str] = &[
+    "completed",
+    "user",
+    "client-disconnected",
+    "model-switch",
+    "shutdown",
+    "superseded",
+    "lifecycle-ended",
+    "timeout",
+    "provider-failure",
+    "protocol-failure",
+    "recovery-timeout",
+    "internal-error",
+];
+const TURN_CANCELLED_REASONS: &[&str] = &[
+    "user",
+    "client-disconnected",
+    "model-switch",
+    "shutdown",
+    "superseded",
+    "lifecycle-ended",
+    "timeout",
+];
+const TURN_ERROR_REASONS: &[&str] = &[
+    "provider-failure",
+    "protocol-failure",
+    "recovery-timeout",
+    "internal-error",
+];
+const TURN_DRAIN_STATUSES: &[&str] = &["drained", "timeout", "disconnected", "not_applicable"];
+const SHUTDOWN_ACK_STATUSES: &[&str] = &["clean", "forced", "failed"];
+const SHUTDOWN_SETTLEMENTS: &[&str] = &["settled", "unsettled"];
 const SWITCH_RESULT_STATUSES: &[&str] = &["equal", "error"];
 const CANCEL_CODES: &[&str] = &[
     "user",
@@ -154,6 +188,7 @@ const HELLO_READY_REQUIRED: Fields = fields![
     "manifest_sha256" => field(FieldKind::Sha256),
 ];
 const RUN_REQUEST_REQUIRED: Fields = fields![
+    "correlation_id" => field(FieldKind::Correlation),
     "request_id" => field(FieldKind::Id),
     "session_id" => field(FieldKind::Id),
     "turn_id" => field(FieldKind::Id),
@@ -172,9 +207,24 @@ const CLIENT_MESSAGE_REQUIRED: Fields = fields![
     "data_base64" => field(FieldKind::Bytes),
 ];
 const RUN_CANCEL_REQUIRED: Fields = fields![
+    "correlation_id" => field(FieldKind::Correlation),
     "request_id" => field(FieldKind::Id),
     "turn_id" => field(FieldKind::Id),
-    "reason" => object(validate_cancel_reason),
+    "reason" => object(validate_run_cancel_reason),
+];
+const TURN_ADMISSION_REQUIRED: Fields = fields![
+    "response_to" => field(FieldKind::Correlation),
+    "request_id" => field(FieldKind::Id),
+    "session_id" => field(FieldKind::Id),
+    "turn_id" => field(FieldKind::Id),
+    "status" => field(FieldKind::Enum(TURN_ADMISSION_STATUSES)),
+    "error" => nullable_object(validate_bridge_error),
+];
+const TURN_CANCEL_ACK_REQUIRED: Fields = fields![
+    "response_to" => field(FieldKind::Correlation),
+    "request_id" => field(FieldKind::Id),
+    "turn_id" => field(FieldKind::Id),
+    "status" => field(FieldKind::Enum(TURN_CANCEL_ACK_STATUSES)),
 ];
 const SERVER_MESSAGE_REQUIRED: Fields = fields![
     "request_id" => field(FieldKind::Id),
@@ -185,9 +235,12 @@ const SERVER_MESSAGE_REQUIRED: Fields = fields![
 ];
 const TURN_END_REQUIRED: Fields = fields![
     "request_id" => field(FieldKind::Id),
+    "session_id" => field(FieldKind::Id),
     "turn_id" => field(FieldKind::Id),
     "event_id" => field(FieldKind::EventId),
-    "status" => field(FieldKind::Enum(TURN_STATUSES)),
+    "outcome" => field(FieldKind::Enum(TURN_OUTCOMES)),
+    "reason" => field(FieldKind::Enum(TURN_REASONS)),
+    "drain" => object(validate_turn_drain),
     "usage" => nullable(FieldKind::Usage),
     "error" => nullable_object(validate_bridge_error),
 ];
@@ -284,10 +337,14 @@ const AGENT_TOOL_RESULT_REQUIRED: Fields = fields![
     "error" => nullable_object(validate_bridge_error),
 ];
 const SHUTDOWN_REQUIRED: Fields = fields![
+    "correlation_id" => field(FieldKind::Correlation),
     "reason" => object(validate_cancel_reason),
 ];
 const SHUTDOWN_ACK_REQUIRED: Fields = fields![
-    "status" => field(FieldKind::Literal("closed")),
+    "response_to" => field(FieldKind::Correlation),
+    "status" => field(FieldKind::Enum(SHUTDOWN_ACK_STATUSES)),
+    "turns" => field(FieldKind::Array(validate_shutdown_turns)),
+    "error" => nullable_object(validate_bridge_error),
 ];
 const ERROR_REQUIRED: Fields = fields![
     "code" => text(1, 64),
@@ -356,8 +413,10 @@ pub enum FrameType {
     Hello,
     HelloReady,
     RunRequest,
+    TurnAdmission,
     ClientMessage,
     RunCancel,
+    TurnCancelAck,
     ServerMessage,
     TurnEnd,
     CheckpointBarrier,
@@ -390,8 +449,10 @@ impl FrameType {
             "hello" => Self::Hello,
             "hello_ready" => Self::HelloReady,
             "run_request" => Self::RunRequest,
+            "turn_admission" => Self::TurnAdmission,
             "client_message" => Self::ClientMessage,
             "run_cancel" => Self::RunCancel,
+            "turn_cancel_ack" => Self::TurnCancelAck,
             "server_message" => Self::ServerMessage,
             "turn_end" => Self::TurnEnd,
             "checkpoint_barrier" => Self::CheckpointBarrier,
@@ -425,8 +486,10 @@ impl FrameType {
             Self::Hello => "hello",
             Self::HelloReady => "hello_ready",
             Self::RunRequest => "run_request",
+            Self::TurnAdmission => "turn_admission",
             Self::ClientMessage => "client_message",
             Self::RunCancel => "run_cancel",
+            Self::TurnCancelAck => "turn_cancel_ack",
             Self::ServerMessage => "server_message",
             Self::TurnEnd => "turn_end",
             Self::CheckpointBarrier => "checkpoint_barrier",
@@ -471,6 +534,11 @@ impl FrameType {
                 required: RUN_REQUEST_REQUIRED,
                 optional: NO_FIELDS,
             },
+            Self::TurnAdmission => FrameSchema {
+                direction: DirectionFilter::NodeToRust,
+                required: TURN_ADMISSION_REQUIRED,
+                optional: NO_FIELDS,
+            },
             Self::ClientMessage => FrameSchema {
                 direction: DirectionFilter::RustToNode,
                 required: CLIENT_MESSAGE_REQUIRED,
@@ -479,6 +547,11 @@ impl FrameType {
             Self::RunCancel => FrameSchema {
                 direction: DirectionFilter::RustToNode,
                 required: RUN_CANCEL_REQUIRED,
+                optional: NO_FIELDS,
+            },
+            Self::TurnCancelAck => FrameSchema {
+                direction: DirectionFilter::NodeToRust,
+                required: TURN_CANCEL_ACK_REQUIRED,
                 optional: NO_FIELDS,
             },
             Self::ServerMessage => FrameSchema {
@@ -891,16 +964,71 @@ fn validate_envelope(value: &Value, direction: Direction) -> Result<FrameType, E
                 return Err(Error::FrameDecode);
             }
         }
-        FrameType::TurnEnd => {
+        FrameType::TurnAdmission => {
             let status = object
                 .get("status")
                 .and_then(Value::as_str)
                 .ok_or(Error::FrameDecode)?;
             let error_null = object.get("error").is_some_and(Value::is_null);
-            if status == "completed" && !error_null {
+            if (status == "accepted") != error_null {
                 return Err(Error::FrameDecode);
             }
-            if status != "completed" && error_null {
+        }
+        FrameType::TurnEnd => {
+            let outcome = object
+                .get("outcome")
+                .and_then(Value::as_str)
+                .ok_or(Error::FrameDecode)?;
+            let reason = object
+                .get("reason")
+                .and_then(Value::as_str)
+                .ok_or(Error::FrameDecode)?;
+            let error_null = object.get("error").is_some_and(Value::is_null);
+            let valid = match outcome {
+                "completed" => reason == "completed" && error_null,
+                "cancelled" => TURN_CANCELLED_REASONS.contains(&reason) && !error_null,
+                "error" => TURN_ERROR_REASONS.contains(&reason) && !error_null,
+                _ => false,
+            };
+            if !valid {
+                return Err(Error::FrameDecode);
+            }
+        }
+        FrameType::ShutdownAck => {
+            let status = object
+                .get("status")
+                .and_then(Value::as_str)
+                .ok_or(Error::FrameDecode)?;
+            let error_null = object.get("error").is_some_and(Value::is_null);
+            let turns = object
+                .get("turns")
+                .and_then(Value::as_array)
+                .ok_or(Error::FrameDecode)?;
+            let mut all_settled = true;
+            let mut all_drained = true;
+            for turn in turns {
+                let settlement = turn
+                    .get("settlement")
+                    .and_then(Value::as_str)
+                    .ok_or(Error::FrameDecode)?;
+                let drain = turn
+                    .get("drain_status")
+                    .and_then(Value::as_str)
+                    .ok_or(Error::FrameDecode)?;
+                if settlement != "settled" {
+                    all_settled = false;
+                }
+                if !matches!(drain, "drained" | "not_applicable") {
+                    all_drained = false;
+                }
+            }
+            let valid = match status {
+                "clean" => error_null && all_settled && all_drained,
+                "forced" => !error_null && all_settled,
+                "failed" => !error_null,
+                _ => false,
+            };
+            if !valid {
                 return Err(Error::FrameDecode);
             }
         }
@@ -1054,13 +1182,6 @@ fn validate_field(value: &Value, spec: FieldSpec) -> Result<(), Error> {
             Ok(())
         }
         FieldKind::String { min, max } => text_value(value, min, max),
-        FieldKind::Literal(expected) => {
-            if value.as_str() == Some(expected) {
-                Ok(())
-            } else {
-                Err(Error::FrameDecode)
-            }
-        }
         FieldKind::Enum(allowed) => {
             let Some(text) = value.as_str() else {
                 return Err(Error::FrameDecode);
@@ -1097,6 +1218,12 @@ fn validate_field(value: &Value, spec: FieldSpec) -> Result<(), Error> {
             } else {
                 Err(Error::FrameDecode)
             }
+        }
+        FieldKind::Array(validate) => {
+            if !value.is_array() {
+                return Err(Error::FrameDecode);
+            }
+            validate(value)
         }
         FieldKind::StringList { max } => {
             let Some(values) = value.as_array() else {
@@ -1167,6 +1294,91 @@ fn exact_object<'a>(
     Ok(object)
 }
 
+fn validate_turn_drain(value: &Value) -> Result<(), Error> {
+    let object = exact_object(value, &["status", "pending_exec_ids"], &[])?;
+    let status = object
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or(Error::FrameDecode)?;
+    validate_field(
+        object.get("status").expect("required"),
+        field(FieldKind::Enum(TURN_DRAIN_STATUSES)),
+    )?;
+    let ids = object
+        .get("pending_exec_ids")
+        .and_then(Value::as_array)
+        .ok_or(Error::FrameDecode)?;
+    if ids.len() > 256 {
+        return Err(Error::FrameDecode);
+    }
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        let Some(number) = id.as_u64() else {
+            return Err(Error::FrameDecode);
+        };
+        if number > MAX_EVENT_ID || !seen.insert(number) {
+            return Err(Error::FrameDecode);
+        }
+    }
+    match status {
+        "drained" | "not_applicable" => {
+            if !seen.is_empty() {
+                return Err(Error::FrameDecode);
+            }
+        }
+        "timeout" | "disconnected" => {
+            if seen.is_empty() {
+                return Err(Error::FrameDecode);
+            }
+        }
+        _ => return Err(Error::FrameDecode),
+    }
+    Ok(())
+}
+
+fn validate_shutdown_turns(value: &Value) -> Result<(), Error> {
+    let turns = value.as_array().ok_or(Error::FrameDecode)?;
+    if turns.len() > 256 {
+        return Err(Error::FrameDecode);
+    }
+    let mut seen = BTreeSet::new();
+    for turn in turns {
+        let object = exact_object(
+            turn,
+            &["request_id", "turn_id", "settlement", "drain_status"],
+            &[],
+        )?;
+        let request_id = object
+            .get("request_id")
+            .and_then(Value::as_str)
+            .ok_or(Error::FrameDecode)?;
+        let turn_id = object
+            .get("turn_id")
+            .and_then(Value::as_str)
+            .ok_or(Error::FrameDecode)?;
+        validate_field(
+            object.get("request_id").expect("required"),
+            field(FieldKind::Id),
+        )?;
+        validate_field(
+            object.get("turn_id").expect("required"),
+            field(FieldKind::Id),
+        )?;
+        validate_field(
+            object.get("settlement").expect("required"),
+            field(FieldKind::Enum(SHUTDOWN_SETTLEMENTS)),
+        )?;
+        validate_field(
+            object.get("drain_status").expect("required"),
+            field(FieldKind::Enum(TURN_DRAIN_STATUSES)),
+        )?;
+        if !seen.insert((request_id.to_owned(), turn_id.to_owned())) {
+            return Err(Error::FrameDecode);
+        }
+    }
+    Ok(())
+}
+
 fn validate_cancel_reason(value: &Value) -> Result<(), Error> {
     let object = exact_object(value, &["code", "message"], &[])?;
     let code = object
@@ -1177,6 +1389,14 @@ fn validate_cancel_reason(value: &Value) -> Result<(), Error> {
         return Err(Error::FrameDecode);
     }
     validate_field(object.get("message").expect("required"), text(0, 4096))
+}
+
+fn validate_run_cancel_reason(value: &Value) -> Result<(), Error> {
+    validate_cancel_reason(value)?;
+    if value.get("code").and_then(Value::as_str) == Some("model-switch") {
+        return Err(Error::FrameDecode);
+    }
+    Ok(())
 }
 
 fn validate_bridge_error(value: &Value) -> Result<(), Error> {

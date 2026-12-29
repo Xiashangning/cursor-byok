@@ -19,7 +19,7 @@ const LIFECYCLE = "77777777-7777-4777-8777-777777777777";
 
 function frame(type, fields) {
   const body = Buffer.from(
-    JSON.stringify({ protocol_version: 1, type, lifecycle_id: LIFECYCLE, ...fields }),
+    JSON.stringify({ protocol_version: 2, type, lifecycle_id: LIFECYCLE, ...fields }),
     "utf8",
   );
   const prefix = Buffer.alloc(4);
@@ -570,7 +570,9 @@ async function drive(script) {
     const sessionId = script.sessionId ?? "conversation-tools";
     let turnId = "turn-tools";
     let generateImageEnabled = script.generateImageEnabled === true;
+    let correlation = 0;
     const startTurn = (data) => harness.send("run_request", {
+      correlation_id: ++correlation,
       request_id: requestId,
       session_id: sessionId,
       turn_id: turnId,
@@ -622,7 +624,7 @@ async function drive(script) {
       if (value.type === "turn_end") {
         timeline.push({ type: "turn_end" });
         terminal = value;
-        if (terminal.status !== "completed" || continuations.length === 0) break;
+        if (terminal.outcome !== "completed" || continuations.length === 0) break;
         assert.ok(checkpoint, "a continuation needs the preceding durable checkpoint");
         const queued = continuations.shift();
         const next = typeof queued === "function" ? queued() : queued;
@@ -1104,7 +1106,7 @@ test("real entrypoint runs WebSearch through the agent tool frame and the next m
       );
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
   assert.deepEqual(output.seenTools, ["web_search"]);
@@ -1154,7 +1156,7 @@ test("GenerateImage uses the real RPC contract and returns the saved image to th
       assert.ok(JSON.stringify(result).includes("/tmp/assets/cat.png"), "the model must receive the saved image path");
     },
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
   assert.deepEqual(output.seenTools, ["generate_image"], JSON.stringify(output.modelRequests.at(-1)?.messages.at(-1)));
@@ -1180,7 +1182,7 @@ test("GenerateImage RPC errors reach the next model request", async () => {
       assert.ok(JSON.stringify(request.messages).includes("image provider busy"), JSON.stringify(request.messages));
     },
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.invocation, 2);
   assert.deepEqual(output.seenTools, ["generate_image"]);
   assert.equal(output.writeRequests.length, 0);
@@ -1233,7 +1235,7 @@ test("GenerateImage availability changes on a continuation without replacing the
     }],
     toolResult: () => imageErrorBytes({ error: "offline fixture" }),
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.invocation, 3);
   assert.deepEqual(output.seenTools, ["generate_image"]);
   assert.match(output.stderr, /session\.continue/);
@@ -1253,7 +1255,7 @@ test("GenerateImage is not advertised and fails locally without an agent tool fr
       throw new Error("GenerateImage must not reach the transport");
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.invocation, 2);
   assert.deepEqual(output.seenTools, []);
 });
@@ -1276,7 +1278,7 @@ test("AskQuestion accept flows through the real interaction listener", async () 
       assert.ok(request.messages.length > 0, "the second model turn carries the answer");
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
 });
@@ -1292,7 +1294,7 @@ test("client Read exec returns to the model in the same turn", async () => {
       assert.ok(request.messages.length > 0, "the second model turn carries the read result");
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
   assert.equal(output.readExecs, 1);
@@ -1320,7 +1322,7 @@ test("native steer targets the actual hosted generation and rejects an old gener
       assert.doesNotMatch(messages, /REJECT_STALE_STEER|REJECT_TRANSPORT_ID/);
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   const states = output.injectionUpdates.filter((update) => update.case === "contextInjectionState");
   assert.ok(states.some(({ value }) => value.injectionId === "current-steer" && value.state?.queued));
   assert.ok(states.some(({ value }) => value.injectionId === "old-steer" && value.state?.rejected?.reason === "run_mismatch"));
@@ -1357,12 +1359,12 @@ test("an overdue parent steer stays in the child run until its safe boundary", {
     // real child terminal, then exercise the real parent completion handler.
     continuations: [() => completionRun("child-finished", {
       taskId: "conversation-tools", toolCallId: "call-1", kind: 2, reason: 1,
-      status: output.terminal.status === "completed" ? 1 : 3,
+      status: output.terminal.outcome === "completed" ? 1 : 3,
       title: "Steered child finished", detail: "Child execution settled",
     })],
   });
   assert.equal(output.steerDeadlineAdvanced, true);
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   const states = output.injectionUpdates.filter(update => update.case === "contextInjectionState");
   assert.equal(states.some(update => update.value.state?.queuedForNextTurn), false,
     "an active parent's steer must not trigger the client's cancel-and-follow-up path");
@@ -1370,7 +1372,7 @@ test("an overdue parent steer stays in the child run until its safe boundary", {
   assert.equal(output.injectionUpdates.filter(update => update.case === "userMessageAppended" &&
     update.value.userMessage?.messageId === "parent-steer").length, 1);
   assert.ok(output.modelRequests.some(request => JSON.stringify(request.messages).includes("Stop adding parallel work")));
-  assert.equal(parent.terminal.status, "completed", parent.stderr);
+  assert.equal(parent.terminal.outcome, "completed", parent.stderr);
   assert.equal(parent.checkpoint.subagentRunsByParentToolCallId["call-1"].status, runtime.SubagentRunStatus.SUCCESS);
   const notifications = parent.injectionUpdates.filter(update => update.case === "userMessageAppended" &&
     update.value.userMessage?.simulatedMessageMetadata?.taskId === "conversation-tools");
@@ -1393,7 +1395,7 @@ test("an overdue user message does not carry a queued parent steer into a new tu
     ],
   });
   assert.equal(output.steerDeadlineAdvanced, true);
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   const states = id => output.injectionUpdates.filter(update => update.case === "contextInjectionState" && update.value.injectionId === id)
     .map(update => Object.keys(update.value.state)[0]);
   assert.deepEqual(states("parent-steer"), ["queued", "delivered"]);
@@ -1412,7 +1414,7 @@ test("subagent Stop terminates a foreground Shell that steering moved to the bac
       cancelShellAfterBackground: true,
       backgroundPid: shell.pid,
     });
-    assert.equal(output.terminal.status, "cancelled");
+    assert.equal(output.terminal.outcome, "cancelled");
     assert.equal(output.forceBackgroundShells, 1, "steer keeps the native foreground-to-background handoff");
     for (let attempt = 0; attempt < 50; attempt += 1) {
       let running = true;
@@ -1427,10 +1429,10 @@ test("subagent Stop terminates a foreground Shell that steering moved to the bac
       responses: [{ text: "Parent waiting" }, { text: "Parent received Stop" }],
       continuations: [completionRun("child-stopped", {
         taskId: "conversation-tools", toolCallId: "call-child", kind: 2, reason: 1,
-        status: output.terminal.status === "cancelled" ? 3 : 1, title: "Child stopped",
+        status: output.terminal.outcome === "cancelled" ? 3 : 1, title: "Child stopped",
       })],
     });
-    assert.equal(parent.terminal.status, "completed", parent.stderr);
+    assert.equal(parent.terminal.outcome, "completed", parent.stderr);
     assert.equal(parent.checkpoint.subagentRunsByParentToolCallId["call-child"].status, runtime.SubagentRunStatus.ABORTED);
     const notifications = parent.injectionUpdates.filter(update => update.case === "userMessageAppended" &&
       update.value.userMessage?.simulatedMessageMetadata?.taskId === "conversation-tools");
@@ -1449,7 +1451,7 @@ test("WebFetch error result returns to the model without a fabricated page", asy
       assert.ok(request.messages.length > 0, "the second model turn carries the fetch error");
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
   assert.deepEqual(output.seenTools, ["web_fetch"]);
@@ -1467,7 +1469,7 @@ test("a rejected WebFetch approval never reaches the agent tool transport", asyn
       assert.ok(request.messages.length > 0, "the rejection returns to the model");
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
   assert.deepEqual(output.seenTools, []);
@@ -1492,7 +1494,7 @@ test("a rejected AskQuestion returns to the model", async () => {
       assert.ok(request.messages.length > 0, "the rejection returns to the model");
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
 });
@@ -1509,7 +1511,7 @@ test("read exec heartbeat is a non-terminal client control and the read still co
       assert.ok(request.messages.length > 0);
     },
   });
-  assert.equal(output.terminal.status, "completed");
+  assert.equal(output.terminal.outcome, "completed");
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
   assert.equal(output.readExecs, 1);
@@ -1528,7 +1530,7 @@ test("read exec streamClose and throw are terminal client controls", async () =>
         assert.ok(request.messages.length > 0);
       },
     });
-    assert.equal(output.terminal.status, "completed", control);
+    assert.equal(output.terminal.outcome, "completed", control);
     assert.equal(output.terminal.error, null, control);
     assert.equal(output.invocation, 2, control);
     assert.equal(output.readExecs, 1, control);
@@ -1558,7 +1560,7 @@ test("SwitchMode to Debug refreshes the client debug config before the next mode
       assert.ok(serialized.includes("test-debug"));
     },
   });
-  assert.equal(output.terminal.status, "completed", JSON.stringify(output.terminal));
+  assert.equal(output.terminal.outcome, "completed", JSON.stringify(output.terminal));
   assert.equal(output.terminal.error, null);
   assert.equal(output.invocation, 2);
   assert.equal(output.contextExecs, 1);
@@ -1589,7 +1591,7 @@ test("native Task keeps its toolCallId and returns subagentArgs to Cursor", { ti
       throw new Error("native Task must use the Cursor subagent executor, not service tools");
     },
   });
-  assert.equal(output.terminal.status, "completed", JSON.stringify({ terminal: output.terminal, taskUpdates: output.taskUpdates, stderr: output.stderr }));
+  assert.equal(output.terminal.outcome, "completed", JSON.stringify({ terminal: output.terminal, taskUpdates: output.taskUpdates, stderr: output.stderr }));
   assert.equal(output.invocation, 2);
   assert.equal(output.subagentExecs, 1);
   assert.equal(output.readExecs, 0, "the child is a separate Cursor-created Run");
@@ -1617,7 +1619,7 @@ test("a backgrounded Task records its own run state in the checkpoint", { timeou
     subagentArgs: () => ({ agentId: "child-native", backgroundReason: BACKGROUND_AGENT_REQUEST }),
     toolResult: () => { throw new Error("native Task must use the Cursor subagent executor"); },
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   const runs = output.checkpoint.subagentRunsByParentToolCallId;
   assert.equal(runs["call-1"].status, runtime.SubagentRunStatus.BACKGROUNDED, JSON.stringify(runs));
   assert.equal(runs["call-1"].subagentId, "child-native");
@@ -1633,7 +1635,7 @@ test("a foreground Task records a terminal run state in the checkpoint", { timeo
     subagentArgs: () => ({ agentId: "child-native", finalMessage: "Native child completed" }),
     toolResult: () => { throw new Error("native Task must use the Cursor subagent executor"); },
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   const runs = output.checkpoint.subagentRunsByParentToolCallId;
   assert.equal(runs["call-1"].status, runtime.SubagentRunStatus.SUCCESS, JSON.stringify(runs));
 });
@@ -1653,7 +1655,7 @@ test("Await polls a background child with a bounded wait and exposes its output 
       : { case: "complete", value: { agentId: args.agentId, transcriptPath: "/tmp/child-transcript.txt", toolCallCount: 3, finalMessage: "Child done" } },
     toolResult: () => { throw new Error("native Task must use the Cursor subagent executor"); },
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.subagentAwaits.length, 2);
   assert.ok(output.subagentAwaits.every(args => args.timeoutMs === 60_000));
   assert.match(JSON.stringify(output.modelRequests[2].messages), /child-transcript\.txt/);
@@ -1677,7 +1679,7 @@ test("an idle wakeup preserves the prefix and a mixed replay only delivers the f
     responses: [{ text: "Initial response" }, { text: "Shell handled" }, { text: "Child handled" }],
     toolResult: () => { throw new Error("unexpected tool call"); },
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.invocation, 3);
   const [initial, shell, child] = output.modelRequests;
   assert.deepEqual(shell.messages.slice(0, initial.messages.length), initial.messages);
@@ -1703,7 +1705,7 @@ test("a Shell action arriving during a Read waits for the active response to fin
     ],
     toolResult: () => { throw new Error("unexpected tool call"); },
   });
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.invocation, 3);
   assert.deepEqual(output.readRequests.map(request => request.path), ["/tmp/client-tools.txt"]);
 });
@@ -1724,7 +1726,7 @@ test("a watch match reaches the active Run before native dispatch", { timeout: 6
     toolResult: () => { throw new Error("unexpected tool call"); },
   });
 
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.invocation, 2);
   const messages = output.injectionUpdates.filter(update => update.case === "userMessageAppended")
     .map(update => update.value.userMessage)
@@ -1815,7 +1817,7 @@ test("steer backgrounds a foreground shell and preserves four-request completion
     toolResult: () => { throw new Error("unexpected tool call"); },
   });
 
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   assert.equal(output.forceBackgroundShells, 1, "A2 must trigger the native foreground-to-background handoff");
   assert.deepEqual(output.shellBackgroundEvents, [41]);
   assert.equal(output.invocation, 4, "the post-turn native replay must not create a fifth model request");
@@ -1852,7 +1854,7 @@ test("steer backgrounds a foreground shell and preserves four-request completion
     responses: [shellResponse, { text: "Foreground finished" }],
     toolResult: () => { throw new Error("unexpected tool call"); },
   });
-  assert.equal(control.terminal.status, "completed", control.stderr);
+  assert.equal(control.terminal.outcome, "completed", control.stderr);
   assert.equal(control.forceBackgroundShells, 0, "without A2 the same foreground Shell must not background itself");
   assert.deepEqual(control.shellBackgroundEvents, []);
   assert.equal(control.invocation, 2);
@@ -1882,7 +1884,7 @@ test("a shell that finishes only after a user-steered turn keeps turn-end delive
     toolResult: () => { throw new Error("unexpected tool call"); },
   });
 
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   const a2Request = output.modelRequests.findIndex(request => JSON.stringify(request.messages).includes("A2"));
   assert.equal(a2Request, 2, "the turn-end control must use the same current-run A2 steer");
   const firstTurnEnd = output.timeline.findIndex(event => event.type === "turn_end");
@@ -1916,7 +1918,7 @@ test("early shell delivery wins a queued-native race and hydrates as record-only
     toolResult: () => { throw new Error("unexpected tool call"); },
   });
 
-  assert.equal(output.terminal.status, "completed", output.stderr);
+  assert.equal(output.terminal.outcome, "completed", output.stderr);
   const serialized = JSON.stringify(output.modelRequests[2].messages);
   assert.equal(serialized.match(/task_id: 41/g)?.length, 1, JSON.stringify({ reads: output.readRequests, stderr: output.stderr }));
   assert.match(serialized, /The following task has finished/);

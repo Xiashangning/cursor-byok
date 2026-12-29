@@ -1,7 +1,7 @@
 # Defines the server crate, binaries, and dependency graph.
 [package]
 name = "cursor-server"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 publish = false
 autotests = false

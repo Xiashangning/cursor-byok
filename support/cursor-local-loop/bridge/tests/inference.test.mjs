@@ -361,7 +361,7 @@ test("finish forwards the official aborted and turn-completed payload", async ()
   const result = await bridge.finishRun(runIdentity, finish);
   assert.equal(result.status, "aborted");
   const encoded = protocol.encodeFrame({
-    protocol_version: 1, type: "inference_finish", lifecycle_id: "lifecycle-1",
+    protocol_version: 2, type: "inference_finish", lifecycle_id: "lifecycle-1",
     correlation_id: 1, ...finishFields,
   }, { direction: "N2R" });
   const decoded = protocol.decodeFrame(encoded.subarray(4), { direction: "N2R" });

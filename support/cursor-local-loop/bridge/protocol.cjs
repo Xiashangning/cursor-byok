@@ -2,7 +2,7 @@
 // bridge. Binary payloads travel only in data_base64.
 "use strict";
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const MAX_BINARY_BYTES = 64 * 1024 * 1024;
 const BASE64_MAX = 4 * Math.ceil(MAX_BINARY_BYTES / 3);
 const ENVELOPE_MAX = 64 * 1024;
@@ -17,7 +17,41 @@ const MAX_EVENT_ID = 9007199254740991n;
 const RETRY_ACTIONS = new Set(["never", "new-request", "explicit-model"]);
 const RETRY_CONTEXTS = new Set(["run", "switch"]);
 const SWITCH_RESULT_STATUSES = new Set(["equal", "error"]);
-const TURN_STATUSES = new Set(["completed", "cancelled", "error"]);
+const TURN_ADMISSION_STATUSES = new Set(["accepted", "rejected"]);
+const TURN_CANCEL_ACK_STATUSES = new Set(["accepted", "already_settled", "stale"]);
+const TURN_OUTCOMES = new Set(["completed", "cancelled", "error"]);
+const TURN_REASONS = new Set([
+  "completed",
+  "user",
+  "client-disconnected",
+  "model-switch",
+  "shutdown",
+  "superseded",
+  "lifecycle-ended",
+  "timeout",
+  "provider-failure",
+  "protocol-failure",
+  "recovery-timeout",
+  "internal-error",
+]);
+const TURN_CANCELLED_REASONS = new Set([
+  "user",
+  "client-disconnected",
+  "model-switch",
+  "shutdown",
+  "superseded",
+  "lifecycle-ended",
+  "timeout",
+]);
+const TURN_ERROR_REASONS = new Set([
+  "provider-failure",
+  "protocol-failure",
+  "recovery-timeout",
+  "internal-error",
+]);
+const TURN_DRAIN_STATUSES = new Set(["drained", "timeout", "disconnected", "not_applicable"]);
+const SHUTDOWN_ACK_STATUSES = new Set(["clean", "forced", "failed"]);
+const SHUTDOWN_SETTLEMENTS = new Set(["settled", "unsettled"]);
 const CANCEL_CODES = new Set(["user", "model-switch", "shutdown", "lifecycle-ended", "timeout", "client-disconnected"]);
 const CANCEL_RESULT_STATUSES = new Set(["cancelled", "already_cancelled"]);
 const FINISH_RESULT_STATUSES = new Set(["finished", "aborted", "already_finished"]);
@@ -103,6 +137,7 @@ function field(type, options = {}) {
 
 const selectText = field(STRING, { min: 1, max: 64 });
 const reason = field(OBJECT, { validate: validateCancelReason });
+const runCancelReason = field(OBJECT, { validate: validateRunCancelReason });
 const switchReason = field(OBJECT, { validate: validateModelSwitchReason });
 const errorObject = field(OBJECT, { validate: validateBridgeError });
 
@@ -137,6 +172,7 @@ const FRAMES = {
   run_request: {
     direction: "R2N",
     required: {
+      correlation_id: field(CORRELATION),
       request_id: field(ID),
       session_id: field(ID),
       turn_id: field(ID),
@@ -147,6 +183,17 @@ const FRAMES = {
       workspace_override: field(NULLABLE_OBJECT, { validate: validateWorkspaceOverride }),
       switch_revision: field(SWITCH_REVISION, { nullable: true }),
       generate_image_enabled: field("bool"),
+    },
+  },
+  turn_admission: {
+    direction: "N2R",
+    required: {
+      response_to: field(RESPONSE_TO),
+      request_id: field(ID),
+      session_id: field(ID),
+      turn_id: field(ID),
+      status: field(ENUM, { values: TURN_ADMISSION_STATUSES }),
+      error: field(OBJECT, { nullable: true, validate: validateBridgeError }),
     },
   },
   client_message: {
@@ -160,7 +207,16 @@ const FRAMES = {
   },
   run_cancel: {
     direction: "R2N",
-    required: { request_id: field(ID), turn_id: field(ID), reason: reason },
+    required: { correlation_id: field(CORRELATION), request_id: field(ID), turn_id: field(ID), reason: runCancelReason },
+  },
+  turn_cancel_ack: {
+    direction: "N2R",
+    required: {
+      response_to: field(RESPONSE_TO),
+      request_id: field(ID),
+      turn_id: field(ID),
+      status: field(ENUM, { values: TURN_CANCEL_ACK_STATUSES }),
+    },
   },
   server_message: {
     direction: "N2R",
@@ -176,9 +232,12 @@ const FRAMES = {
     direction: "N2R",
     required: {
       request_id: field(ID),
+      session_id: field(ID),
       turn_id: field(ID),
       event_id: field(EVENT_ID),
-      status: field(ENUM, { values: TURN_STATUSES }),
+      outcome: field(ENUM, { values: TURN_OUTCOMES }),
+      reason: field(ENUM, { values: TURN_REASONS }),
+      drain: field(OBJECT, { validate: validateTurnDrain }),
       usage: field(USAGE, { nullable: true }),
       error: field(OBJECT, { nullable: true, validate: validateBridgeError }),
     },
@@ -374,11 +433,16 @@ const FRAMES = {
   },
   shutdown: {
     direction: "R2N",
-    required: { reason: reason },
+    required: { correlation_id: field(CORRELATION), reason: reason },
   },
   shutdown_ack: {
     direction: "N2R",
-    required: { status: field("literal", { value: "closed" }) },
+    required: {
+      response_to: field(RESPONSE_TO),
+      status: field(ENUM, { values: SHUTDOWN_ACK_STATUSES }),
+      turns: field("shutdownTurns"),
+      error: field(OBJECT, { nullable: true, validate: validateBridgeError }),
+    },
   },
   error: {
     direction: "both",
@@ -403,6 +467,13 @@ function validateCancelReason(value) {
   assertStringValue(value.message, "reason.message", { min: 0, max: 4096 });
 }
 
+function validateRunCancelReason(value) {
+  validateCancelReason(value);
+  if (value.code === "model-switch") {
+    throw protocolError("frame-decode-error", "run_cancel reason must not be model-switch");
+  }
+}
+
 function validateModelSwitchReason(value) {
   validateCancelReason(value);
   if (value.code !== "model-switch") {
@@ -425,6 +496,51 @@ function validateBridgeError(value) {
         throw protocolError("frame-decode-error", "invalid error detail base64");
       }
     }
+  }
+}
+
+function validateTurnDrain(value) {
+  assertExactObject(value, ["status", "pending_exec_ids"], []);
+  if (!TURN_DRAIN_STATUSES.has(value.status)) {
+    throw protocolError("frame-decode-error", "invalid turn drain status");
+  }
+  if (!Array.isArray(value.pending_exec_ids) || value.pending_exec_ids.length > 256) {
+    throw protocolError("frame-decode-error", "invalid turn drain pending_exec_ids");
+  }
+  const seen = new Set();
+  for (const id of value.pending_exec_ids) {
+    if (!Number.isSafeInteger(id) || id < 0) {
+      throw protocolError("frame-decode-error", "turn drain pending_exec_ids must be non-negative safe integers");
+    }
+    if (seen.has(id)) throw protocolError("frame-decode-error", "duplicate turn drain pending_exec_id");
+    seen.add(id);
+  }
+  if ((value.status === "drained" || value.status === "not_applicable") && seen.size !== 0) {
+    throw protocolError("frame-decode-error", "drained turn drain must not carry pending_exec_ids");
+  }
+  if ((value.status === "timeout" || value.status === "disconnected") && seen.size === 0) {
+    throw protocolError("frame-decode-error", "non-drained turn drain requires pending_exec_ids");
+  }
+}
+
+function validateShutdownTurns(value) {
+  if (!Array.isArray(value) || value.length > 256) {
+    throw protocolError("frame-decode-error", "shutdown_ack turns must be a bounded array");
+  }
+  const seen = new Set();
+  for (const turn of value) {
+    assertExactObject(turn, ["request_id", "turn_id", "settlement", "drain_status"], []);
+    assertIdentifier(turn.request_id, "shutdown turn request_id");
+    assertIdentifier(turn.turn_id, "shutdown turn turn_id");
+    if (!SHUTDOWN_SETTLEMENTS.has(turn.settlement)) {
+      throw protocolError("frame-decode-error", "invalid shutdown turn settlement");
+    }
+    if (!TURN_DRAIN_STATUSES.has(turn.drain_status)) {
+      throw protocolError("frame-decode-error", "invalid shutdown turn drain_status");
+    }
+    const key = `${turn.request_id}\u0000${turn.turn_id}`;
+    if (seen.has(key)) throw protocolError("frame-decode-error", "duplicate shutdown turn identity");
+    seen.add(key);
   }
 }
 
@@ -617,6 +733,9 @@ function validateField(value, spec, label) {
       }
       for (const entry of value) assertStringValue(entry, `${label}[]`, { min: 1, max: 512 });
       return;
+    case "shutdownTurns":
+      validateShutdownTurns(value);
+      return;
     default:
       throw protocolError("protocol-error", `unhandled frame field type: ${spec.type}`);
   }
@@ -707,12 +826,33 @@ function validateFrame(frame, options = {}) {
       throw protocolError("frame-decode-error", "cancelled_invocation_ids must be sorted and unique");
     }
   }
-  if (type === "turn_end") {
-    if (frame.status === "completed" && frame.error !== null) {
-      throw protocolError("frame-decode-error", "completed turn_end must carry a null error");
+  if (type === "turn_admission") {
+    if ((frame.status === "accepted") !== (frame.error === null)) {
+      throw protocolError("frame-decode-error", "turn_admission error must match its status");
     }
-    if (frame.status !== "completed" && frame.error === null) {
-      throw protocolError("frame-decode-error", "failed turn_end must carry a bridge error");
+  }
+  if (type === "turn_end") {
+    const errorNull = frame.error === null;
+    const valid =
+      (frame.outcome === "completed" && frame.reason === "completed" && errorNull) ||
+      (frame.outcome === "cancelled" && TURN_CANCELLED_REASONS.has(frame.reason) && !errorNull) ||
+      (frame.outcome === "error" && TURN_ERROR_REASONS.has(frame.reason) && !errorNull);
+    if (!valid) {
+      throw protocolError("frame-decode-error", "turn_end outcome, reason, and error do not agree");
+    }
+  }
+  if (type === "shutdown_ack") {
+    const errorNull = frame.error === null;
+    const allSettled = frame.turns.every((turn) => turn.settlement === "settled");
+    const allDrained = frame.turns.every(
+      (turn) => turn.drain_status === "drained" || turn.drain_status === "not_applicable",
+    );
+    const valid =
+      (frame.status === "clean" && errorNull && allSettled && allDrained) ||
+      (frame.status === "forced" && !errorNull && allSettled) ||
+      (frame.status === "failed" && !errorNull);
+    if (!valid) {
+      throw protocolError("frame-decode-error", "shutdown_ack status, turns, and error do not agree");
     }
   }
   return frame;
@@ -982,6 +1122,7 @@ class BoundedQueue {
     this.failure = null;
     this.waiters = [];
     this.shifters = [];
+    this.dataWaiters = [];
   }
 
   get length() {
@@ -995,7 +1136,7 @@ class BoundedQueue {
     }
     return new Promise((resolve, reject) => {
       const waiter = { value, size, resolve, reject, timer: null };
-      if (this.#fits(waiter)) {
+      if (this.waiters.length === 0 && this.#fits(waiter)) {
         this.#admit(waiter);
         return;
       }
@@ -1005,9 +1146,19 @@ class BoundedQueue {
         reject(protocolError("ipc-backpressure-timeout", `queue admission waited longer than ${this.timeoutMs}ms`, {
           fatal: true,
         }));
+        if (index >= 0) this.#drainWaiters();
       }, this.timeoutMs);
       this.waiters.push(waiter);
     });
+  }
+
+  waitForData() {
+    if (this.items.length > 0 || !this.accepting || this.failure) return Promise.resolve();
+    return new Promise((resolve) => this.dataWaiters.push(resolve));
+  }
+
+  #wakeDataWaiters() {
+    for (const resolve of this.dataWaiters.splice(0)) resolve();
   }
 
   shift() {
@@ -1034,6 +1185,7 @@ class BoundedQueue {
     } else {
       this.#deliverToShifter();
     }
+    this.#wakeDataWaiters();
   }
 
   fail(error) {
@@ -1047,6 +1199,7 @@ class BoundedQueue {
     this.waiters.length = 0;
     this.items.length = 0;
     this.bytes = 0;
+    this.#wakeDataWaiters();
   }
 
   close() {
@@ -1059,6 +1212,7 @@ class BoundedQueue {
     this.waiters.length = 0;
     this.items.length = 0;
     this.bytes = 0;
+    this.#wakeDataWaiters();
   }
 
   async *[Symbol.asyncIterator]() {
@@ -1079,6 +1233,7 @@ class BoundedQueue {
     this.bytes += waiter.size;
     waiter.resolve();
     this.#deliverToShifter();
+    this.#wakeDataWaiters();
   }
 
   #deliverToShifter() {
@@ -1091,9 +1246,8 @@ class BoundedQueue {
   }
 
   #drainWaiters() {
-    for (const waiter of [...this.waiters]) {
-      if (!this.#fits(waiter)) continue;
-      this.waiters.splice(this.waiters.indexOf(waiter), 1);
+    while (this.waiters.length > 0 && this.#fits(this.waiters[0])) {
+      const waiter = this.waiters.shift();
       this.#admit(waiter);
     }
   }

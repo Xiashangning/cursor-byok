@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import protocol from "../protocol.cjs";
 
 const {
@@ -26,9 +28,10 @@ const raw = Buffer.from("raw-agent-request", "utf8").toString("base64");
 
 function runRequest(overrides = {}) {
   return {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "run_request",
     lifecycle_id: lifecycleId,
+    correlation_id: 1,
     request_id: "request-1",
     session_id: "session-1",
     turn_id: "turn-1",
@@ -49,7 +52,7 @@ function runRequest(overrides = {}) {
 
 function hello(overrides = {}) {
   return {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "hello",
     lifecycle_id: lifecycleId,
     client_version: "3.27.22",
@@ -124,7 +127,7 @@ test("allows response_to only on response frames", () => {
   assert.throws(
     () =>
       validateFrame({
-        protocol_version: 1,
+        protocol_version: 2,
         type: "error",
         lifecycle_id: lifecycleId,
         code: "x",
@@ -141,6 +144,7 @@ test("enforces frame direction and hello field shapes", () => {
   assert.throws(() => decodeFrame(encoded.subarray(4), { direction: "N2R" }), /not valid in direction/);
   validateFrame(hello(), { direction: "R2N" });
   assert.throws(() => validateFrame(hello({ protocol_version: true })), /unsupported value/);
+  assert.throws(() => validateFrame(hello({ protocol_version: 1 })), /unsupported value/);
   assert.throws(() => validateFrame(hello({ runtime_sha256: "A".repeat(64) })), /64 lowercase hex/);
 });
 
@@ -270,7 +274,7 @@ class NeverDrain extends EventEmitter {
 test("bounded write admission times out and enforces direction", async () => {
   const writer = new FrameWriter({ stream: new NeverDrain(), direction: "N2R", maxFrames: 1, timeoutMs: 20 });
   const ready = (manifest) => ({
-    protocol_version: 1,
+    protocol_version: 2,
     type: "hello_ready",
     lifecycle_id: lifecycleId,
     client_version: "3.27.22",
@@ -291,23 +295,100 @@ test("bounded write admission times out and enforces direction", async () => {
 });
 
 test("enforces terminal, blob, tool, and switch result consistency", () => {
+  const drained = { status: "drained", pending_exec_ids: [] };
   const turn = {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "turn_end",
     lifecycle_id: lifecycleId,
     request_id: "r",
+    session_id: "s",
     turn_id: "t",
     event_id: "1",
-    status: "completed",
+    outcome: "completed",
+    reason: "completed",
+    drain: drained,
     usage: null,
     error: null,
   };
   validateFrame(turn);
-  assert.throws(() => validateFrame({ ...turn, error: { code: "x", message: "m", retry: "never" } }), /null error/);
-  assert.throws(() => validateFrame({ ...turn, status: "error" }), /must carry a bridge error/);
+  assert.throws(() => validateFrame({ ...turn, error: { code: "x", message: "m", retry: "never" } }), /do not agree/);
+  assert.throws(() => validateFrame({ ...turn, outcome: "error", reason: "provider-failure" }), /do not agree/);
+  validateFrame({ ...turn, outcome: "cancelled", reason: "user", error: { code: "request-cancelled", message: "x", retry: "never" } });
+  validateFrame({ ...turn, drain: { status: "timeout", pending_exec_ids: [4] } });
+  assert.throws(() => validateFrame({ ...turn, drain: { status: "timeout", pending_exec_ids: [] } }), /requires pending/);
+  assert.throws(() => validateFrame({ ...turn, drain: { status: "drained", pending_exec_ids: [4] } }), /must not carry/);
+  assert.throws(() => validateFrame({ ...turn, drain: { status: "timeout", pending_exec_ids: [4, 4] } }), /duplicate/);
+
+  const admission = {
+    protocol_version: 2,
+    type: "turn_admission",
+    lifecycle_id: lifecycleId,
+    response_to: 1,
+    request_id: "r",
+    session_id: "s",
+    turn_id: "t",
+    status: "accepted",
+    error: null,
+  };
+  validateFrame(admission);
+  const rejected = { ...admission, status: "rejected", error: { code: "protocol-error", message: "bad", retry: "never" } };
+  validateFrame(rejected);
+  assert.throws(() => validateFrame({ ...admission, status: "rejected" }), /match its status/);
+  assert.throws(() => validateFrame({ ...rejected, error: null }), /match its status/);
+
+  const cancelAck = {
+    protocol_version: 2,
+    type: "turn_cancel_ack",
+    lifecycle_id: lifecycleId,
+    response_to: 2,
+    request_id: "r",
+    turn_id: "t",
+    status: "already_settled",
+  };
+  validateFrame(cancelAck);
+  assert.throws(() => validateFrame({ ...cancelAck, status: "later" }), /unsupported value/);
+
+  const ack = {
+    protocol_version: 2,
+    type: "shutdown_ack",
+    lifecycle_id: lifecycleId,
+    response_to: 3,
+    status: "clean",
+    turns: [{ request_id: "r", turn_id: "t", settlement: "settled", drain_status: "drained" }],
+    error: null,
+  };
+  validateFrame(ack);
+  assert.throws(() => validateFrame({ ...ack, status: "closed" }), /unsupported value/);
+  assert.throws(() => validateFrame({ ...ack, error: { code: "x", message: "m", retry: "never" } }), /do not agree/);
+  const forced = { ...ack, status: "forced", error: { code: "x", message: "m", retry: "never" } };
+  validateFrame(forced);
+  assert.throws(() => validateFrame({ ...ack, turns: [{ ...ack.turns[0], drain_status: "timeout" }] }), /do not agree/);
+  const unsettled = { ...ack, status: "failed", error: { code: "x", message: "m", retry: "never" },
+    turns: [{ ...ack.turns[0], settlement: "unsettled", drain_status: "not_applicable" }] };
+  validateFrame(unsettled);
+  assert.throws(() => validateFrame({ ...ack, turns: [ack.turns[0], ack.turns[0]] }), /duplicate/);
+  validateFrame({ ...ack, turns: [] });
+
+  const cancel = {
+    protocol_version: 2,
+    type: "run_cancel",
+    lifecycle_id: lifecycleId,
+    correlation_id: 1,
+    request_id: "r",
+    turn_id: "t",
+    reason: { code: "user", message: "cancel" },
+  };
+  validateFrame(cancel);
+  assert.throws(
+    () => validateFrame({ ...cancel, reason: { code: "model-switch", message: "switch" } }),
+    /model-switch/,
+  );
+  const missingCancelCorrelation = { ...cancel };
+  delete missingCancelCorrelation.correlation_id;
+  assert.throws(() => validateFrame(missingCancelCorrelation), /missing .*field/);
 
   const blob = {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "checkpoint_blob",
     lifecycle_id: lifecycleId,
     hash: fingerprint,
@@ -318,7 +399,7 @@ test("enforces terminal, blob, tool, and switch result consistency", () => {
   assert.throws(() => validateFrame({ ...blob, correlation_id: 1, response_to: 1 }), /exactly one correlation/);
 
   const tool = {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "agent_tool_result",
     lifecycle_id: lifecycleId,
     response_to: 1,
@@ -329,7 +410,7 @@ test("enforces terminal, blob, tool, and switch result consistency", () => {
   assert.throws(() => validateFrame(tool), /exactly one of data or error/);
 
   const finish = {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "inference_finish_result",
     lifecycle_id: lifecycleId,
     response_to: 1,
@@ -341,7 +422,7 @@ test("enforces terminal, blob, tool, and switch result consistency", () => {
   validateFrame({ ...finish, cancelled_invocation_ids: ["a", "b"] });
 
   validateFrame({
-    protocol_version: 1,
+    protocol_version: 2,
     type: "inference_finish",
     lifecycle_id: lifecycleId,
     correlation_id: 2,
@@ -352,7 +433,7 @@ test("enforces terminal, blob, tool, and switch result consistency", () => {
 
 test("maps checkpoint results without a history comparison status", () => {
   const base = {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "checkpoint_result",
     lifecycle_id: lifecycleId,
     response_to: 1,
@@ -376,7 +457,7 @@ test("maps checkpoint results without a history comparison status", () => {
 
 test("requires complete reconcile barrier inputs and export identity", () => {
   const exportFrame = {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "checkpoint_barrier",
     lifecycle_id: lifecycleId,
     correlation_id: 1,
@@ -417,7 +498,7 @@ test("requires complete reconcile barrier inputs and export identity", () => {
 
 test("accepts only model-switch for finish_model_switch reasons", () => {
   const frame = {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "finish_model_switch",
     lifecycle_id: lifecycleId,
     correlation_id: 1,
@@ -457,4 +538,21 @@ test("serialized hosted errors keep their message and protobuf details", () => {
   const error = { code: "permission_denied", message: "access denied", retry: "never",
     details: [{ type: "test.ErrorInfo", value: "CAI=" }] };
   assert.deepEqual(protocol.connectFailure(error), error);
+});
+
+test("cross-side protocol v2 fixture accepts valid frames and rejects invalid frames", () => {
+  const fixturePath = fileURLToPath(new URL("./fixtures/protocol-v2-frames.json", import.meta.url));
+  const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
+  assert.equal(new Set(fixture.valid.map((entry) => entry.frame.type)).size, 31);
+  for (const entry of fixture.valid) {
+    const encoded = encodeFrame(entry.frame, { direction: entry.direction });
+    assert.deepEqual(
+      decodeFrame(encoded.subarray(4), { direction: entry.direction }),
+      entry.frame,
+      entry.name,
+    );
+  }
+  for (const entry of fixture.invalid) {
+    assert.throws(() => validateFrame(entry.frame, { direction: entry.direction }), entry.name);
+  }
 });

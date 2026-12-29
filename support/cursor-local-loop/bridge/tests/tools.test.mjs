@@ -9,7 +9,8 @@ const runtime = require("../../generated/runtime.cjs");
 const { createRunService } = require("../run.cjs");
 const { createTransportApplication } = require("../transport.cjs");
 const { createAgentToolsClient } = require("../agent_tools.cjs");
-const { createSessionHost } = require("../entrypoint.cjs");
+const { createTurnOwner } = require("../turn.cjs");
+const protocol = require("../protocol.cjs");
 
 const LIFECYCLE = "11111111-1111-4111-8111-111111111111";
 
@@ -265,6 +266,7 @@ function richRunMessage() {
 function runFrame(turnId, sessionId = "session-1") {
   return {
     lifecycle_id: LIFECYCLE,
+    correlation_id: 1,
     request_id: `request-${turnId}`,
     session_id: sessionId,
     turn_id: turnId,
@@ -514,7 +516,6 @@ function fakeHost() {
         lease: null,
         drainResult: null,
         settlement: null,
-        finishSwitch: null,
       };
       turns.set(session.sessionId, record);
       return {
@@ -528,10 +529,6 @@ function fakeHost() {
         },
         settle(settlement) {
           record.settlement = settlement;
-        },
-        async finishModelSwitch(input) {
-          record.finishSwitch = input;
-          return { session };
         },
       };
     },
@@ -668,8 +665,8 @@ async function independentRunTree(t) {
 test("independent Run baseline: parent cancellation leaves sibling and descendant tool channels alive", { timeout: 5000 }, async (t) => {
   const { service, nodes } = await independentRunTree(t);
   const parent = nodes.get("parent");
-  await service.cancelRun({ request_id: "request-parent", turn_id: "parent", reason: { code: "user" } }, parent.io);
-  assert.equal((await parent.handle.settled).status, "cancelled");
+  await service.cancelRun({ correlation_id: 11, request_id: "request-parent", turn_id: "parent", reason: { code: "user" } }, parent.io);
+  assert.equal((await parent.handle.settled).outcome, "cancelled");
   for (const node of [...nodes.values()].slice(1)) {
     assert.equal(node.signal.aborted, false, node.id);
     node.inference.resolve();
@@ -681,13 +678,13 @@ test("independent Run baseline: parent cancellation leaves sibling and descendan
     assert.ok(node.frames.every((f) => f.fields.request_id === `request-${node.id}`));
   }
   const child = nodes.get("child-a");
-  await service.cancelRun({ request_id: "request-child-a", turn_id: "child-a", reason: { code: "user" } }, child.io);
-  assert.equal((await child.handle.settled).status, "cancelled");
+  await service.cancelRun({ correlation_id: 12, request_id: "request-child-a", turn_id: "child-a", reason: { code: "user" } }, child.io);
+  assert.equal((await child.handle.settled).outcome, "cancelled");
   // Descendant subtree cancellation belongs to the later host integration.
   for (const id of ["child-b", "grandchild", "great-grandchild"]) {
     const node = nodes.get(id);
     node.finish.resolve();
-    assert.equal((await node.handle.settled).status, "completed", id);
+    assert.equal((await node.handle.settled).outcome, "completed", id);
   }
   for (const node of nodes.values()) {
     assert.equal(node.frames.filter((f) => f.type === "turn_end").length, 1, node.id);
@@ -849,9 +846,9 @@ test("last client disconnect cleans up the detached turn, not its subtree", asyn
   });
   const io = { send: async () => {} };
   const handle = await service.startTurn(runFrame("detached", "root-session"), io);
-  await service.cancelRun({ request_id: "request-detached", turn_id: "detached", reason: { code: "client-disconnected" } }, io);
+  await service.cancelRun({ correlation_id: 13, request_id: "request-detached", turn_id: "detached", reason: { code: "client-disconnected" } }, io);
   const settlement = await handle.settled;
-  assert.equal(settlement.status, "cancelled");
+  assert.equal(settlement.outcome, "cancelled");
   assert.equal(settlement.error.code, "client-disconnected");
   assert.deepEqual(cancelled, [["root-session", "detached"]]);
 });
@@ -867,10 +864,10 @@ test("a continuation cancels and settles the previous session turn before admiss
   const io = { send: async () => {} };
   const first = await service.startTurn(runFrame("before-continuation"), io);
   const second = await service.startTurn(runFrame("after-continuation"), io);
-  assert.equal((await first.settled).status, "cancelled");
+  assert.equal((await first.settled).outcome, "cancelled");
   assert.equal(second.turnId, "after-continuation");
-  await service.cancelRun({ request_id: "request-after-continuation", turn_id: "after-continuation", reason: { code: "user" } }, io);
-  assert.equal((await second.settled).status, "cancelled");
+  await service.cancelRun({ correlation_id: 14, request_id: "request-after-continuation", turn_id: "after-continuation", reason: { code: "user" } }, io);
+  assert.equal((await second.settled).outcome, "cancelled");
   await service.close();
 });
 
@@ -880,16 +877,23 @@ test("run service rejects a first message that is not a runRequest", async () =>
     host: fakeHost().host,
     runner: { run: async () => {} },
   });
+  const sent = [];
   const heartbeat = new runtime.AgentClientMessage({
     message: { case: "clientHeartbeat", value: {} },
   });
-  await assert.rejects(
-    service.startTurn(
-      { ...runFrame("turn-1"), data_base64: Buffer.from(heartbeat.toBinary()).toString("base64") },
-      { send: async () => {} },
-    ),
-    (error) => codeOf(error) === "protocol-error",
-  );
+  const frame = { ...runFrame("turn-1"), data_base64: Buffer.from(heartbeat.toBinary()).toString("base64") };
+  const admission = await service.startTurn(frame, {
+    send: async (type, fields) => {
+      protocol.validateFrame({ protocol_version: 2, type, lifecycle_id: LIFECYCLE, ...fields }, { direction: "N2R" });
+      sent.push({ type, fields });
+    },
+  });
+  assert.equal(admission.admitted, false);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, "turn_admission");
+  assert.equal(sent[0].fields.response_to, 1);
+  assert.equal(sent[0].fields.status, "rejected");
+  assert.equal(sent[0].fields.error.code, "protocol-error");
 });
 
 test("outer ConnectError preserves structured details through the turn_end frame", async () => {
@@ -907,7 +911,7 @@ test("outer ConnectError preserves structured details through the turn_end frame
     send: async (type, fields) => frames.push({ type, ...fields }),
   });
   const settlement = await handle.settled;
-  assert.equal(settlement.status, "error");
+  assert.equal(settlement.outcome, "error");
   assert.deepEqual(settlement.error, {
     code: "unavailable",
     message: "[unavailable] upstream unavailable",
@@ -1076,8 +1080,9 @@ test("manual summary delivers its checkpoint and closes without offering an in-s
       if (type !== "server_message") return type;
       const { message } = runtime.AgentServerMessage.fromBinary(Buffer.from(fields.data_base64, "base64"));
       return message.value.message?.case ?? message.case;
-    }), ["summaryStarted", "summaryCompleted", "conversationCheckpointUpdate", "turn_end"]);
-    assert.equal(sent.at(-1).fields.status, "completed");
+    }), ["turn_admission", "summaryStarted", "summaryCompleted", "conversationCheckpointUpdate", "turn_end"]);
+    assert.equal(sent[0].fields.status, "accepted");
+    assert.equal(sent.at(-1).fields.outcome, "completed");
   } finally {
     await service.close();
   }
@@ -1133,11 +1138,13 @@ test("HostTurn events carry multiple raw server messages and one ordered termina
     assert.deepEqual(observed[index].data, Buffer.from(messages[index].toBinary()));
   }
   assert.deepEqual(sent.map((frame) => frame.type), [
+    "turn_admission",
     "server_message",
     "server_message",
     "turn_end",
   ]);
-  assert.equal(observed.at(-1).settlement.status, "completed");
+  assert.equal(sent[0].fields.status, "accepted");
+  assert.equal(observed.at(-1).settlement.outcome, "completed");
   await service.close();
 });
 
@@ -1162,15 +1169,30 @@ test("HostTurn events close after cancellation with exactly one terminal", async
     runner: { run: async () => {} },
   });
   const sent = [];
-  const io = { send: async (type, fields) => sent.push({ type, fields }) };
+  const io = {
+    send: async (type, fields) => {
+      protocol.validateFrame({ protocol_version: 2, type, lifecycle_id: LIFECYCLE, ...fields }, { direction: "N2R" });
+      sent.push({ type, fields });
+    },
+  };
   const handle = await service.startTurn(runFrame("turn-host-cancel"), io);
   await service.cancelRun(
-    { request_id: "request-turn-host-cancel", turn_id: "turn-host-cancel", reason: { code: "user", message: "cancel" } },
+    {
+      correlation_id: 77,
+      request_id: "request-turn-host-cancel",
+      turn_id: "turn-host-cancel",
+      reason: { code: "user", message: "cancel" },
+    },
     io,
   );
   await handle.settled;
-  assert.deepEqual(sent.map((frame) => frame.type), ["server_message", "turn_end"]);
-  assert.equal(sent.at(-1).fields.status, "cancelled");
+  assert.equal(sent[0].type, "turn_admission");
+  assert.equal(sent[0].fields.response_to, 1);
+  assert.equal(sent[0].fields.status, "accepted");
+  assert.ok(sent.some((frame) => frame.type === "server_message"));
+  assert.ok(sent.some((frame) => frame.type === "turn_cancel_ack" && frame.fields.status === "accepted" && frame.fields.response_to === 77));
+  assert.equal(sent.at(-1).type, "turn_end");
+  assert.equal(sent.at(-1).fields.outcome, "cancelled");
 
   const closing = await service.startTurn(runFrame("turn-host-close"), io);
   await service.close();
@@ -1179,7 +1201,7 @@ test("HostTurn events close after cancellation with exactly one terminal", async
   assert.equal(terminals.length, 2);
   assert.equal(terminals[0].fields.turn_id, "turn-host-cancel");
   assert.equal(terminals[1].fields.turn_id, "turn-host-close");
-  assert.equal(terminals[1].fields.status, "cancelled");
+  assert.equal(terminals[1].fields.outcome, "cancelled");
 });
 
 test("run service acquires and releases one lease per turn", async () => {
@@ -1230,11 +1252,10 @@ test("host binds one accessor per turn and never captures the first one", async 
     },
     closeSession: async () => {},
   };
-  const host = createTransportApplication({
+  const host = createTurnOwner({
+    lifecycleId: LIFECYCLE,
     sessions,
     storage,
-    barrier: { checkpointBarrier: async () => ({}) },
-    switches: { finishModelSwitch: async () => ({}) },
     resourceDrainTimeoutMs: 40,
   });
   let pending = ["2", "1", "2"];
@@ -1277,7 +1298,8 @@ test("host binds one accessor per turn and never captures the first one", async 
 });
 
 test("host keeps concurrent session leases independent", async () => {
-  const host = createTransportApplication({
+  const host = createTurnOwner({
+    lifecycleId: LIFECYCLE,
     sessions: {
       createHostedSession: async () => {
         throw new Error("not used");
@@ -1442,9 +1464,9 @@ test("run service publishes a to_client abort control without adding pending", a
   await service.close();
 });
 
-test("host runTurn keeps the lease and drain result observable for a model switch", async () => {
-  const providerCalls = [];
-  const host = createTransportApplication({
+test("host runTurn keeps the lease and drain result observable until settlement", async () => {
+  const turns = createTurnOwner({
+    lifecycleId: LIFECYCLE,
     sessions: {
       createHostedSession: async ({ context }) => ({
         lifecycleId: context.lifecycleId,
@@ -1463,26 +1485,11 @@ test("host runTurn keeps the lease and drain result observable for a model switc
       exportLatestCheckpoint: async () => ({ sessionId: "session-1", history: new Uint8Array(), blobs: [], lastEventId: null }),
       closeSession: async () => {},
     },
+  });
+  const host = createTransportApplication({
+    turns,
     barrier: { checkpointBarrier: async () => ({}) },
-    switches: {
-      finishModelSwitch: async (input) => {
-        providerCalls.push(input);
-        return {
-          session: input.turn.session,
-          switchId: input.frame.switch_id,
-          checkpoint: { lastEventId: "9" },
-          delivery: null,
-          settlement: {
-            status: "cancelled",
-            requestId: input.frame.request_id,
-            turnId: input.frame.turn_id,
-            usage: null,
-            error: { code: "request-cancelled", message: "switch", retry: "never" },
-          },
-          alreadyRecorded: false,
-        };
-      },
-    },
+    switches: { finishModelSwitch: async () => ({}) },
   });
   const context = { lifecycleId: LIFECYCLE, sessionId: "session-1" };
   const session = await host.openSession({
@@ -1507,20 +1514,12 @@ test("host runTurn keeps the lease and drain result observable for a model switc
     signal: new AbortController().signal,
   });
   assert.equal(host.activeTurn("session-1").turnId, "turn-1");
-  assert.equal(typeof host.activeTurn("session-1").finishModelSwitch, "function");
+  assert.equal(host.activeTurn("session-1").requestId, "request-1");
   assert.equal(host.activeTurnCount(), 1);
+  assert.equal(host.activeTurn("session-1").finishModelSwitch, undefined);
   turn.setLease({ resources: { get: () => "resources" } });
   turn.setDrainResult({ status: "drained", pendingExecIds: [] });
-  const completion = await turn.finishModelSwitch({
-    switchId: "switch-1",
-    switchRevision: 1,
-    sink: { emitCheckpoint: async () => {} },
-    reason: { code: "model-switch", message: "switch" },
-  });
-  assert.equal(providerCalls.length, 1);
-  assert.equal(providerCalls[0].turn.drainResult.status, "drained");
-  assert.equal(providerCalls[0].activeTurns.get("session-1"), providerCalls[0].turn);
-  assert.equal(completion.switchId, "switch-1");
+  assert.deepEqual(host.activeTurn("session-1").drainResult, { status: "drained", pendingExecIds: [] });
   turn.settle({
     status: "cancelled",
     requestId: "request-1",
@@ -1532,17 +1531,15 @@ test("host runTurn keeps the lease and drain result observable for a model switc
 });
 
 test("closing a session releases its lease before reopening the same session", async () => {
-  const sessionHost = createSessionHost({ lifecycleId: LIFECYCLE, adapter: { async run() {} } });
-  const host = createTransportApplication({
-    sessions: sessionHost.sessions,
+  const host = createTurnOwner({
+    lifecycleId: LIFECYCLE,
+    adapter: { async run() {} },
     storage: {
       prepareSession: async (prepare) => ({ sessionId: prepare.sessionId, status: "ready", error: null }),
       consumePreparedSessionStore: async (prepared) => runtime.createAgentSessionStore(prepared.sessionId, new runtime.InMemoryBlobStore(), new runtime.ConversationStateStructure()),
       exportLatestCheckpoint: async () => ({ history: new Uint8Array(), blobs: [] }),
       closeSession: async () => {},
     },
-    barrier: { checkpointBarrier: async () => ({}) },
-    switches: { finishModelSwitch: async () => { throw new Error("not used"); } },
   });
   const context = { lifecycleId: LIFECYCLE, sessionId: "session-lease" };
   const open = () => host.openSession({
@@ -1581,17 +1578,15 @@ test("closing a session releases its lease before reopening the same session", a
 });
 
 test("host settlement releases a pending session turn before its runner starts", async () => {
-  const sessionHost = createSessionHost({ lifecycleId: LIFECYCLE, adapter: { async run() {} } });
-  const host = createTransportApplication({
-    sessions: sessionHost.sessions,
+  const host = createTurnOwner({
+    lifecycleId: LIFECYCLE,
+    adapter: { async run() {} },
     storage: {
       prepareSession: async (prepare) => ({ sessionId: prepare.sessionId, status: "ready", error: null }),
       consumePreparedSessionStore: async (prepared) => runtime.createAgentSessionStore(prepared.sessionId, new runtime.InMemoryBlobStore(), new runtime.ConversationStateStructure()),
       exportLatestCheckpoint: async () => ({ history: new Uint8Array(), blobs: [] }),
       closeSession: async () => {},
     },
-    barrier: { checkpointBarrier: async () => ({}) },
-    switches: { finishModelSwitch: async () => { throw new Error("not used"); } },
   });
   const context = { lifecycleId: LIFECYCLE, sessionId: "session-pending" };
   const session = await host.openSession({
@@ -1635,7 +1630,7 @@ test("host settlement releases a pending session turn before its runner starts",
 
 test("real session host rebinds a fresh accessor for each turn and rejects the released proxy", async () => {
   const changes = [];
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     adapter: {
       async run() {
@@ -1730,7 +1725,7 @@ for (const rejected of [false, true]) test(`hosted blob writes use the native KV
     await clientWrite(...args);
   };
   const checkpoint = new runtime.ConversationStateStructure({ rootPromptMessagesJson: [blobId] });
-  const host = createSessionHost({ lifecycleId: LIFECYCLE, adapter: {
+  const host = createTurnOwner({ lifecycleId: LIFECYCLE, adapter: {
     async run({ ctx, blobStore, checkpointHandler }) {
       await blobStore.setBlob(ctx, blobId, blobData);
       assert.deepEqual(Buffer.from(await clientBlobs.getBlob(ctx, blobId)), blobData);
@@ -1847,7 +1842,7 @@ test("every AgentClientMessage case forwards its exact bytes and side effects", 
   );
   const turnEnd = sent.filter((frame) => frame.type === "turn_end");
   assert.equal(turnEnd.length, 1);
-  assert.equal(turnEnd[0].fields.status, "cancelled");
+  assert.equal(turnEnd[0].fields.outcome, "cancelled");
   assert.equal(turnEnd[0].fields.error.code, "request-cancelled");
 });
 
@@ -1921,14 +1916,14 @@ test("a cancelled wakeup suppresses a completion its checkpoint already carries"
       message: { case: "conversationAction", value: { action: { case: "cancelAction", value: { reason: "user" } } } },
     });
     await service.pushClientMessage({ ...requestFrame("turn-1", {}), data_base64: Buffer.from(cancel.toBinary()).toString("base64") }, io);
-    assert.equal((await first.settled).status, "cancelled");
+    assert.equal((await first.settled).outcome, "cancelled");
 
     const replay = await service.startTurn(requestFrame("turn-2", { recentUserMessageIds: [messageId] }), io);
-    assert.equal((await replay.settled).status, "completed");
+    assert.equal((await replay.settled).outcome, "completed");
     assert.deepEqual(seen[1], [true]);
 
     const rewound = await service.startTurn(requestFrame("turn-3", { recentUserMessageIds: ["another-message"] }), io);
-    assert.equal((await rewound.settled).status, "completed");
+    assert.equal((await rewound.settled).outcome, "completed");
     assert.deepEqual(seen[2], [false]);
   } finally {
     await service.close();
@@ -2173,7 +2168,7 @@ test("the runRequest first frame is queued once with its exact bytes and no exec
   );
   const turnEnd = sent.filter((entry) => entry.type === "turn_end");
   assert.equal(turnEnd.length, 1);
-  assert.equal(turnEnd[0].fields.status, "completed");
+  assert.equal(turnEnd[0].fields.outcome, "completed");
   assert.equal(turnEnd[0].fields.error, null);
   assert.equal(leases[0].lease.released, true);
   assert.equal(leases[0].lease.cancelled, null);
@@ -2197,14 +2192,20 @@ test("missing initial action is rejected without cancelling the current turn", {
   const parent = nodes.get("parent");
   const message = runMessage();
   message.message.value.action = undefined;
-  await assert.rejects(service.startTurn({ ...runFrame("invalid-next-turn", "parent"), data_base64: Buffer.from(message.toBinary()).toString("base64") }, parent.io), /no action/);
+  const invalidFrame = { ...runFrame("invalid-next-turn", "parent"), data_base64: Buffer.from(message.toBinary()).toString("base64") };
+  const rejected = await service.startTurn(invalidFrame, parent.io);
+  assert.equal(rejected.admitted, false);
+  const admission = parent.frames.find((frame) => frame.type === "turn_admission" && frame.fields.turn_id === "invalid-next-turn");
+  assert.equal(admission.fields.status, "rejected");
+  assert.equal(admission.fields.error.code, "protocol-error");
+  assert.match(admission.fields.error.message, /no action/);
   assert.equal(parent.signal.aborted, false);
   parent.inference.resolve();
   await parent.toolSent.promise;
   await service.pushClientMessage(clientFrame("parent", readResult(7), "parent"), parent.io);
   assert.equal((await parent.toolReceived.promise).message.case, "execClientMessage");
   parent.finish.resolve();
-  assert.equal((await parent.handle.settled).status, "completed");
+  assert.equal((await parent.handle.settled).outcome, "completed");
 });
 
 
@@ -2226,12 +2227,6 @@ test("a disconnected lease releases without inventing Exec completion", { timeou
 
 for (const kind of ["root", "child"]) test(`${kind} turns keep the resident official session; Revert replaces its history`, { timeout: 5000 }, async () => {
   const histories = [];
-  const host = createSessionHost({ lifecycleId: LIFECYCLE, adapter: { async run(args) {
-    histories.push(args.conversationState.clone());
-    const state = args.conversationState.clone();
-    state.rootPromptMessagesJson.push(Buffer.from(JSON.stringify({ role: "assistant", content: `reply-${histories.length}` })));
-    await args.checkpointHandler.handleCheckpoint(args.ctx, state);
-  } } });
   const storage = {
     async prepareSession(input) { return { ...input, status: "ready", error: null }; },
     async consumePreparedSessionStore(input) {
@@ -2240,10 +2235,14 @@ for (const kind of ["root", "child"]) test(`${kind} turns keep the resident offi
     async exportLatestCheckpoint() { throw new Error("not used"); },
     async closeSession() {},
   };
-  const app = createTransportApplication({ sessions: host.sessions, storage,
-    barrier: { async checkpointBarrier() {} }, switches: { async finishModelSwitch() {} } });
+  const host = createTurnOwner({ lifecycleId: LIFECYCLE, storage, adapter: { async run(args) {
+    histories.push(args.conversationState.clone());
+    const state = args.conversationState.clone();
+    state.rootPromptMessagesJson.push(Buffer.from(JSON.stringify({ role: "assistant", content: `reply-${histories.length}` })));
+    await args.checkpointHandler.handleCheckpoint(args.ctx, state);
+  } } });
   const service = createRunService({ serveRun: runtime.serveRun, createContext: runtime.createContext,
-    codecs: runtime, host: app, runnerFor: host.runnerFor });
+    codecs: runtime, turns: host });
   const run = async (id, state) => {
     const message = richRunMessage();
     message.message.value.conversationId = "session-1";
@@ -2264,7 +2263,7 @@ for (const kind of ["root", "child"]) test(`${kind} turns keep the resident offi
       await service.pushClientMessage(clientFrame(id, acknowledgement), io);
     } };
     const turn = await service.startTurn(frame, io);
-    assert.equal((await turn.settled).status, "completed");
+    assert.equal((await turn.settled).outcome, "completed");
   };
   try {
     const initial = new runtime.ConversationStateStructure();
@@ -2285,7 +2284,7 @@ for (const kind of ["root", "child"]) test(`${kind} turns keep the resident offi
   }
 });
 
-test("failed session admission rejects once without an unhandled opening promise", async () => {
+test("failed session setup after admission settles through turn_end once", async () => {
   const { host } = fakeHost();
   const open = host.openSession;
   let fail = true;
@@ -2295,10 +2294,16 @@ test("failed session admission rejects once without an unhandled opening promise
   };
   const service = sessionRunService({ host, serveRun: async function* () {}, runner: { async run() {} } });
   try {
-    await assert.rejects(service.startTurn(runFrame("rejected"), { async send() {} }), /admission failed/);
+    const sent = [];
+    const rejected = await service.startTurn(runFrame("rejected"), { async send(type, fields) { sent.push([type, fields]); } });
+    assert.equal(rejected.admitted, true);
+    const settlement = await rejected.settled;
+    assert.equal(settlement.outcome, "error");
+    assert.match(settlement.error.message, /admission failed/);
+    assert.deepEqual(sent.map(([type]) => type), ["turn_admission", "turn_end"]);
     await new Promise(resolve => setImmediate(resolve));
     fail = false;
     const accepted = await service.startTurn(runFrame("accepted"), { async send() {} });
-    assert.equal((await accepted.settled).status, "completed");
+    assert.equal((await accepted.settled).outcome, "completed");
   } finally { await service.close(); }
 });

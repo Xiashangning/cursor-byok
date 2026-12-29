@@ -198,6 +198,42 @@ async fn hidden_shell_rejects_late_and_forced_responses() {
 }
 
 #[tokio::test]
+async fn dropping_a_hidden_shell_request_abandons_the_pending_id() {
+    let handle = TransportHandle::pending("request", "child", "turn");
+    let mut output = handle.subscribe().unwrap();
+    let running = {
+        let handle = Arc::clone(&handle);
+        tokio::spawn(async move {
+            handle
+                .request_hidden_shell(
+                    "git status".into(),
+                    "/remote/repo".into(),
+                    Duration::from_secs(30),
+                )
+                .await
+        })
+    };
+    let frame = output.recv().await.unwrap();
+    let message: pb::AgentServerMessage = connect::decode_unary(&frame).unwrap();
+    let Some(pb::agent_server_message::Message::ExecServerMessage(exec)) = message.message else {
+        panic!("expected hidden Exec");
+    };
+    running.abort();
+    let _ = running.await;
+    handle
+        .send_client_message(shell_result(exec.id, exec.exec_id.clone(), 0, "late", ""))
+        .await
+        .unwrap();
+    let error = handle
+        .send_client_message(shell_result(exec.id, exec.exec_id, 0, "duplicate", ""))
+        .await
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("unknown remote shell response id"));
+}
+
+#[tokio::test]
 async fn from_store_prepares_and_removes_only_through_the_child_bidi() {
     let directory = tempfile::tempdir().unwrap();
     let store = crate::store::Store::connect(&format!(

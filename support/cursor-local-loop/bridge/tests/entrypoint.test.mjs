@@ -12,14 +12,15 @@ import { randomUUID } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 const runtime = require("../../generated/runtime.cjs");
-const { createRunHost, createRuntimeInferenceClient } = require("../entrypoint.cjs");
+const { createRuntimeInferenceClient } = require("../entrypoint.cjs");
+const { createTurnOwner } = require("../turn.cjs");
 
 const ENTRYPOINT = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "entrypoint.cjs");
 const LIFECYCLE = "55555555-5555-4555-8555-555555555555";
 
 function frame(type, fields) {
   const body = Buffer.from(
-    JSON.stringify({ protocol_version: 1, type, lifecycle_id: LIFECYCLE, ...fields }),
+    JSON.stringify({ protocol_version: 2, type, lifecycle_id: LIFECYCLE, ...fields }),
     "utf8",
   );
   const prefix = Buffer.alloc(4);
@@ -210,20 +211,19 @@ async function assertCancelFailureIsObserved(alreadyAborted) {
   }
 }
 
-test("run host forwards Task resume events without a transport turn id", () => {
+test("turn owner forwards Task resume events without a transport turn id", () => {
   const calls = [];
   const context = { sessionId: "child" };
-  const runHost = createRunHost({
-    host: { sessions: {} },
-    hostApp: {
+  const turns = createTurnOwner({
+    lifecycleId: LIFECYCLE,
+    host: {
       recordSubagentStarted(...args) {
         calls.push(args);
         return true;
       },
     },
-    switches: {},
   });
-  assert.equal(runHost.recordSubagentStarted(context, "child"), true);
+  assert.equal(turns.recordSubagentStarted(context, "child"), true);
   assert.deepEqual(calls, [[context, "child"]]);
 });
 
@@ -300,10 +300,11 @@ test("entrypoint runs a real text turn through serveRun and hosted sessions", as
       })(),
     });
     const ready = await harness.next((value) => value.type === "hello_ready");
-    assert.equal(ready.protocol_version, 1);
+    assert.equal(ready.protocol_version, 2);
 
     const turnId = "turn-1";
     harness.send("run_request", {
+      correlation_id: 1,
       request_id: "request-1",
       session_id: "conversation-1",
       turn_id: turnId,
@@ -321,6 +322,11 @@ test("entrypoint runs a real text turn through serveRun and hosted sessions", as
     let contextAnswered = false;
     for (;;) {
       const value = await harness.next(() => true);
+      if (value.type === "turn_admission") {
+        assert.equal(value.status, "accepted");
+        assert.equal(value.error, null);
+        continue;
+      }
       if (value.type === "turn_end") {
         terminal = value;
         break;
@@ -450,9 +456,11 @@ test("entrypoint runs a real text turn through serveRun and hosted sessions", as
       }
     }
     assert.equal(invoked, true, harness.stderr);
-    assert.equal(terminal.status, "completed");
+    assert.equal(terminal.outcome, "completed");
+    assert.equal(terminal.reason, "completed");
     assert.equal(terminal.error, null);
     assert.equal(terminal.usage, null);
+    assert.deepEqual(terminal.drain, { status: "drained", pending_exec_ids: [] });
   } finally {
     await cleanup();
   }
@@ -505,8 +513,11 @@ test("shutdown acknowledgement releases stdin and exits without supervisor EOF",
     });
     await harness.next(frame => frame.type === "hello_ready");
     const exited = new Promise(resolve => harness.child.once("exit", (code, signal) => resolve({ code, signal })));
-    harness.send("shutdown", { reason: { code: "shutdown", message: "test" } });
-    await harness.next(frame => frame.type === "shutdown_ack");
+    harness.send("shutdown", { correlation_id: 1, reason: { code: "shutdown", message: "test" } });
+    const ack = await harness.next(frame => frame.type === "shutdown_ack");
+    assert.equal(ack.status, "clean");
+    assert.deepEqual(ack.turns, []);
+    assert.equal(ack.error, null);
     const result = await Promise.race([exited, new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("Node kept stdin alive after shutdown_ack")), 2000);
     })]);

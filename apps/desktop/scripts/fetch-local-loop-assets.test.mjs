@@ -187,6 +187,7 @@ test("stages and re-verifies the exact generated, bridge, patch and runtime set"
   const assets = join(fixture.resourcesDir, "local-loop");
   assert.ok(existsSync(join(assets, "generated/manifest.json")));
   assert.ok(existsSync(join(assets, "bridge/entrypoint.cjs")));
+  assert.ok(existsSync(join(assets, "bridge/turn.cjs")));
   assert.ok(existsSync(join(assets, "patches/serve_run.mjs")));
   for (const relative of RUNTIME_MODULES) {
     assert.ok(existsSync(join(assets, relative)), `${relative} must be staged`);
@@ -198,6 +199,7 @@ test("stages and re-verifies the exact generated, bridge, patch and runtime set"
   const packaging = JSON.parse(readFileSync(join(assets, "packaging.json"), "utf8"));
   assert.equal(packaging.node.version, "26.14.0");
   assert.equal(packaging.deno.version, "2.9.8");
+  assert.ok(packaging.localLoop.files.some((record) => record.path === "bridge/turn.cjs"));
   assert.equal(
     packaging.localLoop.files.length,
     3 + 1 + BRIDGE_FILES.length + 1 + RUNTIME_MODULES.length + 1,
@@ -255,7 +257,7 @@ test("rejects a manifest without a native .node asset", () => {
   assert.throws(() => stageFixture(fixture), /native \.node/);
 });
 
-test("rejects every missing bridge .cjs", () => {
+test("rejects every missing bridge .cjs, including turn.cjs", () => {
   for (const name of BRIDGE_FILES) {
     const fixture = makeFixture();
     rmSync(join(fixture.supportDir, "bridge", name));
@@ -437,7 +439,7 @@ test("rejects a runtime or native binary built for another architecture", () => 
   assert.throws(() => stageFixture(nativeFixture), /does not match x86_64/);
 });
 
-test("probes an independent wrong-version executable and the real product Node", () => {
+test("probes an independent wrong-version executable and the host Node", () => {
   const root = temporary("version-probe");
   const wrongNode = join(root, "wrong-node");
   write(wrongNode, "#!/bin/sh\necho v0.0.0\n");
@@ -447,8 +449,13 @@ test("probes an independent wrong-version executable and the real product Node",
     /reported "v0\.0\.0", expected 26\.x/,
   );
 
-  // packaging-scripts CI supplies the same pinned major through setup-node.
-  assert.equal(probeVersion(process.execPath, "v26.14.0"), "v26.14.0");
+  // Any patch of the pinned major is accepted by make check and CI.
+  const otherPatch = join(root, "node-26.13.0");
+  write(otherPatch, "#!/bin/sh\necho v26.13.0\n");
+  chmodSync(otherPatch, 0o755);
+  assert.equal(probeVersion(otherPatch, "v26.14.0"), "v26.13.0");
+
+  assert.equal(probeVersion(process.execPath, "v26.14.0"), `v${process.versions.node}`);
 });
 
 test("reads thin, universal Mach-O and ELF architecture headers", () => {

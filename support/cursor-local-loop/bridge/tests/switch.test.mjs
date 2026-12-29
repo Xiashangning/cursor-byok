@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 const runtime = require("../../generated/runtime.cjs");
 const { createSwitchService } = switchesModule;
 const { createTransportApplication } = require("../transport.cjs");
+const { createTurnOwner } = require("../turn.cjs");
 
 function hash(bytes) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -59,16 +60,27 @@ function serviceFixture(overrides = {}) {
     closed: false,
     events: { getLastEventId: () => 5n },
   };
-  let eventId = "5";
-  const sessions = {
-    get: (id) => (id === session.sessionId ? session : null),
-    lastEventId: () => eventId,
-    cancelForModelSwitch: async (sessionId, turnId, switchId) => {
-      calls.push({ kind: "cancel", sessionId, turnId, switchId });
-      eventId = "6";
-      return { status: "cancelled" };
+  const adopted = new Map();
+  const fixture = {};
+  const turns = {
+    lastEventId: () => "5",
+    finishModelSwitchSource: async (frame) => {
+      calls.push({ kind: "source", frame });
+      return { session: fixture.session };
     },
-    ...overrides.sessions,
+    adoptSession: (value) => {
+      calls.push({ kind: "adopt", sessionId: value.sessionId });
+      adopted.set(value.sessionId, value);
+    },
+    closeAdoptedSession: async (sessionId, reason) => {
+      calls.push({ kind: "closeAdopted", sessionId, reason });
+      adopted.delete(sessionId);
+    },
+    closeSession: async (value, reason) => {
+      calls.push({ kind: "close", sessionId: value.sessionId, reason });
+      adopted.delete(value.sessionId);
+    },
+    ...overrides.turns,
   };
   const storage = {
     exportLatestCheckpoint: async (sessionId, options) => {
@@ -77,8 +89,9 @@ function serviceFixture(overrides = {}) {
     },
     ...overrides.storage,
   };
-  const service = createSwitchService({ sessions, storage, runtime });
-  return { service, calls, session, sessions, storage };
+  const service = createSwitchService({ turns, storage, runtime });
+  Object.assign(fixture, { service, calls, session, turns, storage, adopted });
+  return fixture;
 }
 
 test("expected cancellation requires the last canonical turn to be the source request", () => {
@@ -213,10 +226,6 @@ test("expected cancellation rejects a missing or forged inner blob", () => {
 
 test("export_latest passes the session event cursor and closes the Local capability", async () => {
   const fixture = serviceFixture();
-  const closed = [];
-  fixture.service.bindHost({
-    closeSession: async (session, reason) => closed.push({ session, reason }),
-  });
   const result = await fixture.service.checkpointBarrier({
     mode: "export_latest",
     session: fixture.session,
@@ -229,8 +238,11 @@ test("export_latest passes the session event cursor and closes the Local capabil
     sessionId: "session-switch",
     options: { lastEventId: "5" },
   });
-  assert.equal(closed.length, 1);
-  assert.equal(closed[0].reason.code, "shutdown");
+  const closes = fixture.calls.filter((call) => call.kind === "close");
+  assert.equal(closes.length, 1);
+  assert.equal(closes[0].sessionId, "session-switch");
+  assert.equal(closes[0].reason.code, "shutdown");
+  assert.equal(closes[0].reason.message, "model switch to official");
 });
 
 test("reconcile_client validates the checkpoint and records the adopted session", async () => {
@@ -260,96 +272,263 @@ test("reconcile_client validates the checkpoint and records the adopted session"
   });
   assert.equal("status" in result, false);
   assert.equal(result.session, opened);
-  assert.equal(fixture.service.takeAdopted("session-switch"), opened);
-  assert.equal(fixture.service.takeAdopted("session-switch"), null);
+  assert.equal(fixture.adopted.get("session-switch"), opened);
+  assert.equal(fixture.calls.filter((call) => call.kind === "adopt").length, 1);
+  assert.equal(fixture.calls.filter((call) => call.kind === "closeAdopted").length, 0);
 });
 
-test("finish_model_switch reaches HostTurn and requires drained Exec", async () => {
-  const fixture = serviceFixture();
-  const closed = [];
-  fixture.service.bindHost({
-    closeSession: async (session) => closed.push(session),
-  });
-  const session = fixture.session;
-  let cancelledMirror = 0;
-  const record = {
-    session,
-    requestId: "request-old",
-    turnId: "turn-old",
-    drainResult: { status: "drained", pendingExecIds: [] },
-    settled: Promise.resolve({ status: "cancelled" }),
-    onModelSwitchCancel: () => {
-      cancelledMirror += 1;
+test("reconcile_client closes an unclaimed adopted session once before reopening", async () => {
+  const { history, blobs } = stateWithTurn("old-request");
+  const fixture = serviceFixture({
+    storage: {
+      exportLatestCheckpoint: async (sessionId, options) => ({
+        sessionId,
+        history,
+        blobs,
+        lastEventId: options.lastEventId ?? "5",
+      }),
     },
+  });
+  fixture.turns.adoptSession(fixture.session);
+  const opened = { sessionId: "session-switch", lifecycleId: "lifecycle", closed: false };
+  let opens = 0;
+  const result = await fixture.service.checkpointBarrier({
+    mode: "reconcile_client",
+    switchId: "sw",
+    switchRevision: 1,
+    expectedCancellation: {
+      switch_id: "sw",
+      request_id: "old-request",
+      turn_id: "old-turn",
+      reason: "model-switch",
+    },
+    open: { context: { sessionId: "session-switch" }, prepare: { sessionId: "session-switch" } },
+    openSession: async () => {
+      opens += 1;
+      return opened;
+    },
+  });
+  assert.equal(result.session, opened);
+  assert.equal(opens, 1);
+  assert.equal(fixture.calls.filter((call) => call.kind === "closeAdopted").length, 1);
+  assert.equal(fixture.calls.filter((call) => call.kind === "closeAdopted")[0].sessionId, "session-switch");
+  assert.equal(fixture.adopted.get("session-switch"), opened);
+});
+
+test("reconcile_client validation failure closes the opened session once through the turn owner", async () => {
+  const { history, blobs } = stateWithTurn("old-request");
+  const calls = [];
+  const sessions = {
+    createHostedSession: async ({ context }) => ({
+      lifecycleId: context.lifecycleId,
+      sessionId: context.sessionId,
+      closed: false,
+    }),
+    runTurn: async () => ({ events: (async function* () {})(), settled: new Promise(() => {}) }),
+    cancelTurn: async () => ({ status: "cancelled" }),
+    closeSession: async (session) => calls.push(["closeSession", session.sessionId]),
+    lastEventId: () => "5",
+  };
+  const storage = {
+    prepareSession: async ({ sessionId }) => ({ sessionId, status: "ready", error: null }),
+    consumePreparedSessionStore: async ({ sessionId }) => ({ sessionId }),
+    exportLatestCheckpoint: async (sessionId, options) => ({
+      sessionId,
+      history,
+      blobs,
+      lastEventId: options.lastEventId ?? null,
+    }),
+    closeSession: async (sessionId) => calls.push(["storageClose", sessionId]),
+  };
+  const turns = createTurnOwner({ lifecycleId: "lifecycle", sessions, storage });
+  const switches = createSwitchService({ turns, storage, runtime });
+  const host = createTransportApplication({ turns, barrier: switches, switches });
+  const sent = [];
+  await host.checkpointBarrier({
+    lifecycle_id: "lifecycle",
+    correlation_id: 1,
+    request_id: "request-1",
+    switch_id: "sw",
+    switch_revision: 1,
+    session_id: "session-reconcile",
+    turn_id: null,
+    mode: "reconcile_client",
+    expected_cancellation: {
+      switch_id: "sw",
+      request_id: "other-request",
+      turn_id: "old-turn",
+      reason: "model-switch",
+    },
+    retry_context: "switch",
+    allow_create: true,
+    data_base64: "",
+    model_selection: { kind: "local", id: "m", parameters: {} },
+    model_config_fingerprint: "a".repeat(64),
+    conversation_identity: { subagent_kind: null, parent_conversation_id: null, parent_tool_call_id: null },
+    workspace_override: null,
+  }, {
+    send: async (type, fields) => sent.push([type, fields]),
+    request: async () => {
+      throw new Error("not used");
+    },
+  });
+  const result = sent.at(-1);
+  assert.equal(result[0], "checkpoint_result");
+  assert.equal(result[1].error.code, "checkpoint-invalid");
+  assert.deepEqual(calls, [
+    ["closeSession", "session-reconcile"],
+    ["storageClose", "session-reconcile"],
+  ]);
+});
+
+test("finish_model_switch delegates source completion and forwards the checkpoint blobs", async () => {
+  const blobBytes = Buffer.from("checkpoint-blob");
+  const sent = [];
+  const fixture = serviceFixture({
+    storage: {
+      exportLatestCheckpoint: async (sessionId, options) => {
+        fixture.calls.push({ kind: "export", sessionId, options });
+        return {
+          sessionId,
+          history: Buffer.from("history"),
+          blobs: [{ hash: hash(blobBytes), bytes: blobBytes }],
+          lastEventId: options.lastEventId,
+        };
+      },
+    },
+    turns: {
+      lastEventId: () => "6",
+      finishModelSwitchSource: async (frame) => {
+        fixture.calls.push({ kind: "source", frame });
+        return { session: fixture.session };
+      },
+    },
+  });
+  const frame = {
+    switch_id: "sw",
+    switch_revision: 1,
+    request_id: "request-old",
+    turn_id: "turn-old",
+    correlation_id: 7,
+    reason: { code: "model-switch", message: "switch" },
   };
   const result = await fixture.service.finishModelSwitch({
-    frame: {
-      switch_id: "sw",
-      switch_revision: 1,
-      request_id: "request-old",
-      turn_id: "turn-old",
-      reason: { code: "model-switch", message: "switch" },
-    },
-    turn: record,
-  });
-  assert.equal(result.session, session);
-  assert.equal(result.checkpoint.sessionId, "session-switch");
-  assert.equal(fixture.calls[0].kind, "cancel");
-  assert.equal(fixture.calls[0].switchId, "sw");
-  assert.equal(cancelledMirror, 1);
-  // The completion is not the close step: Rust closes the Local capability
-  // with the export_latest barrier before dispatching Official.
-  assert.equal(closed.length, 0);
-
-  for (const [status, code] of [["timeout", "exec-drain-timeout"], ["disconnected", "client-disconnected"]]) {
-  record.drainResult = { status, pendingExecIds: [4] };
-  await assert.rejects(
-    fixture.service.finishModelSwitch({
-      frame: {
-        switch_id: "sw",
-        switch_revision: 2,
-        request_id: "request-old",
-        turn_id: "turn-old",
-        reason: { code: "model-switch", message: "switch" },
-      },
-      turn: record,
-    }),
-    (error) => error.code === code,
-  );
-  }
-});
-
-test("finish_model_switch frame path calls the active HostTurn before the provider", async () => {
-  const fixture = serviceFixture();
-  const seen = [];
-  const activeTurns = new Map([
-    [
-      "session-switch",
-      {
-        requestId: "request-old",
-        turnId: "turn-old",
-        finishModelSwitch: async (input) => {
-          seen.push(input);
-          return { session: fixture.session, checkpoint: { history: new Uint8Array([9]) } };
-        },
-      },
-    ],
-  ]);
-  const result = await fixture.service.finishModelSwitch({
-    frame: {
-      switch_id: "sw",
-      switch_revision: 3,
-      request_id: "request-old",
-      turn_id: "turn-old",
-      reason: { code: "model-switch", message: "switch" },
-    },
-    activeTurns,
+    frame,
+    io: { send: async (type, fields) => sent.push({ type, fields }) },
   });
   assert.equal(result.session, fixture.session);
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0].switchId, "sw");
-  assert.equal(seen[0].switchRevision, 3);
-  assert.equal(typeof seen[0].sink.emitCheckpoint, "function");
+  assert.equal(result.checkpoint.sessionId, "session-switch");
+  assert.deepEqual(fixture.calls.map((call) => call.kind), ["source", "export"]);
+  assert.equal(fixture.calls[0].frame, frame);
+  assert.deepEqual(sent, [{
+    type: "checkpoint_blob",
+    fields: {
+      correlation_id: 7,
+      hash: hash(blobBytes),
+      data_base64: blobBytes.toString("base64"),
+    },
+  }]);
+  const failing = serviceFixture({
+    turns: {
+      finishModelSwitchSource: async () => {
+        throw Object.assign(new Error("cancel failed"), { code: "request-cancelled" });
+      },
+    },
+  });
+  await assert.rejects(
+    failing.service.finishModelSwitch({ frame, io: { send: async () => {} } }),
+    (error) => error.code === "request-cancelled",
+  );
+  assert.equal(failing.calls.length, 0);
+});
+
+test("finish_model_switch frame path cancels the active HostTurn before the provider", async () => {
+  let eventId = "5";
+  let cancelCalls = 0;
+  let hostedDeferred = null;
+  const calls = [];
+  const sessions = {
+    lastEventId: () => eventId,
+    createHostedSession: async ({ context }) => ({
+      lifecycleId: context.lifecycleId,
+      sessionId: context.sessionId,
+      store: { getConversationState: () => ({ toBinary: () => new Uint8Array() }) },
+    }),
+    runTurn: async (input) => {
+      hostedDeferred = Promise.withResolvers();
+      return { events: input.events, settled: hostedDeferred.promise };
+    },
+    cancelForModelSwitch: async (sessionId, turnId, switchId) => {
+      calls.push({ kind: "cancel", sessionId, turnId, switchId });
+      eventId = "6";
+      hostedDeferred.resolve({ status: "cancelled" });
+      return { status: "cancelled" };
+    },
+    cancelTurn: async (identity) => ({
+      status: "cancelled",
+      requestId: identity.requestId,
+      turnId: identity.turnId,
+      error: { code: "request-cancelled", message: "cancelled", retry: "never" },
+    }),
+    closeSession: async () => {},
+  };
+  const storage = {
+    prepareSession: async (input) => ({ ...input, status: "ready", error: null }),
+    consumePreparedSessionStore: async (prepared) => ({
+      ...prepared,
+      store: { getConversationState: () => ({ toBinary: () => new Uint8Array() }) },
+    }),
+    exportLatestCheckpoint: async (sessionId, options) => ({
+      sessionId,
+      history: Buffer.from([1]),
+      blobs: [],
+      lastEventId: options.lastEventId ?? null,
+    }),
+    closeSession: async () => {},
+  };
+  const turnsOwner = createTurnOwner({
+    lifecycleId: "lifecycle",
+    sessions,
+    storage,
+  });
+  const switches = createSwitchService({ turns: turnsOwner, storage, runtime });
+  const transport = createTransportApplication({
+    turns: turnsOwner,
+    barrier: { checkpointBarrier: async () => { throw new Error("not used"); } },
+    switches,
+  });
+  const context = { lifecycleId: "lifecycle", sessionId: "session-switch" };
+  const session = await turnsOwner.openSession({
+    prepare: { sessionId: "session-switch", initialHistory: new Uint8Array() },
+    context,
+  });
+  const turn = await turnsOwner.runTurn({
+    session,
+    context,
+    requestId: "request-old",
+    turnId: "turn-old",
+    rawRunRequest: new Uint8Array(),
+    signal: new AbortController().signal,
+    events: (async function* () {})(),
+    onModelSwitchCancel: () => { cancelCalls += 1; },
+  });
+  turn.setDrainResult({ status: "drained", pendingExecIds: [] });
+  const sent = [];
+  await transport.finishModelSwitch({
+    lifecycle_id: "lifecycle",
+    correlation_id: 1,
+    switch_id: "sw",
+    switch_revision: 3,
+    request_id: "request-old",
+    turn_id: "turn-old",
+    reason: { code: "model-switch", message: "switch" },
+  }, { send: async (type, fields) => sent.push({ type, fields }) });
+  assert.equal(sent[0].type, "switch_model_result");
+  assert.equal(sent[0].fields.status, "equal");
+  assert.equal(sent[0].fields.session_id, "session-switch");
+  assert.equal(sent[0].fields.last_event_id, "6");
+  assert.equal(cancelCalls, 1);
+  assert.deepEqual(calls[0], { kind: "cancel", sessionId: "session-switch", turnId: "turn-old", switchId: "sw" });
 });
 
 test("concurrent finish calls bind every checkpoint blob and result to their own correlation", async () => {
@@ -402,10 +581,10 @@ test("concurrent finish calls bind every checkpoint blob and result to their own
       lastEventId: options.lastEventId,
     }));
   }
-  const switches = createSwitchService({ sessions, storage, runtime });
+  const turnsOwner = createTurnOwner({ lifecycleId: "lifecycle", sessions, storage });
+  const switches = createSwitchService({ turns: turnsOwner, storage, runtime });
   const host = createTransportApplication({
-    sessions,
-    storage,
+    turns: turnsOwner,
     switches,
     barrier: { checkpointBarrier: async () => { throw new Error("not used"); } },
   });
@@ -511,10 +690,10 @@ test("concurrent finish cancellation cannot clear another call's correlation", a
     }),
     closeSession: async () => {},
   };
-  const switches = createSwitchService({ sessions, storage, runtime });
+  const turnsOwner = createTurnOwner({ lifecycleId: "lifecycle", sessions, storage });
+  const switches = createSwitchService({ turns: turnsOwner, storage, runtime });
   const host = createTransportApplication({
-    sessions,
-    storage,
+    turns: turnsOwner,
     switches,
     barrier: { checkpointBarrier: async () => { throw new Error("not used"); } },
   });

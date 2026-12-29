@@ -6,6 +6,7 @@ import storage from "../storage.cjs";
 import inference from "../inference.cjs";
 import agentTools from "../agent_tools.cjs";
 import run from "../run.cjs";
+import turn from "../turn.cjs";
 import protocol from "../protocol.cjs";
 
 const { createTransportApplication } = host;
@@ -13,6 +14,7 @@ const { createHostStorage } = storage;
 const { createInferenceBridge } = inference;
 const { createAgentToolsClient } = agentTools;
 const { createRunService } = run;
+const { createTurnOwner } = turn;
 const { protocolError } = protocol;
 
 const require = createRequire(import.meta.url);
@@ -78,7 +80,7 @@ function prepareInput(overrides = {}) {
 
 function exportBarrier(overrides = {}) {
   return {
-    protocol_version: 1,
+    protocol_version: 2,
     type: "checkpoint_barrier",
     lifecycle_id: lifecycleId,
     correlation_id: 1,
@@ -250,12 +252,8 @@ function hostFixture(failReconcile = false) {
 }
 
 function hostApplication(fixture, storageService = createHostStorage({ backend: storageBackend().backend })) {
-  return createTransportApplication({
-    sessions: fixture.sessionsApi,
-    storage: storageService,
-    barrier: fixture.barrier,
-    switches: fixture.switches,
-  });
+  const turns = createTurnOwner({ lifecycleId, sessions: fixture.sessionsApi, storage: storageService });
+  return createTransportApplication({ turns, barrier: fixture.barrier, switches: fixture.switches });
 }
 
 test("host opens prepare/consume/create once and rejects a duplicate live session", async () => {
@@ -608,6 +606,7 @@ function runMessage() {
 
 function runFrame(turnId, sessionId = "session-1") {
   return {
+    correlation_id: 1,
     request_id: "request-1",
     session_id: sessionId,
     turn_id: turnId,
@@ -642,9 +641,12 @@ test("run service delegates to real serveRun and completes a valid turn", async 
   await handle.settled;
   assert.equal(runner.length, 1);
   assert.ok(runner[0].initialHistory instanceof Uint8Array);
-  assert.equal(sent[0][0], "server_message");
+  assert.equal(sent[0][0], "turn_admission");
+  assert.equal(sent[0][1].status, "accepted");
+  assert.equal(sent[1][0], "server_message");
   assert.equal(sent.at(-1)[0], "turn_end");
-  assert.equal(sent.at(-1)[1].status, "completed");
+  assert.equal(sent.at(-1)[1].outcome, "completed");
+  assert.equal(sent.at(-1)[1].reason, "completed");
   assert.equal(sent.at(-1)[1].error, null);
   await service.close();
 });
@@ -657,7 +659,10 @@ test("run service keeps event ids monotonic across turns in one session", async 
     const handle = await service.startTurn(runFrame(turnId), io);
     await handle.settled;
   }
-  assert.deepEqual(sent.map(([, fields]) => fields.event_id), ["1", "2", "3", "4"]);
+  assert.deepEqual(
+    sent.filter(([, fields]) => fields.event_id !== undefined).map(([, fields]) => fields.event_id),
+    ["1", "2", "3", "4"],
+  );
   await service.close();
 });
 
@@ -704,7 +709,8 @@ test("run service close settles an active turn with a cancelled terminal", async
   await started.promise;
   await service.close({ code: "shutdown", message: "test" });
   const terminal = sent.filter(([type]) => type === "turn_end").at(-1);
-  assert.equal(terminal[1].status, "cancelled");
+  assert.equal(terminal[1].outcome, "cancelled");
+  assert.equal(terminal[1].reason, "shutdown");
   assert.equal(terminal[1].error.code, "request-cancelled");
   assert.equal(sent.filter(([type]) => type === "error").length, 0);
   await handle.settled;
@@ -748,7 +754,7 @@ test("run service reports a non-cancelled failure only through turn_end", async 
   await handle.settled;
   const terminals = sent.filter(([type]) => type === "turn_end");
   assert.equal(terminals.length, 1);
-  assert.equal(terminals[0][1].status, "error");
+  assert.equal(terminals[0][1].outcome, "error");
   assert.equal(terminals[0][1].error.code, "internal");
   assert.equal(sent.some(([type]) => type === "error"), false);
   await service.close();
@@ -765,21 +771,26 @@ test("run service rejects duplicate turn ids and model-switch run_cancel", async
         }),
     },
   });
-  const io = { send: async () => {}, sendError: async () => {} };
+  const sent = [];
+  const io = { send: async (type, fields) => sent.push([type, fields]), sendError: async () => {} };
   const handle = await service.startTurn(runFrame("turn-1", "session-1"), io);
-  await assert.rejects(
-    service.startTurn(runFrame("turn-1", "session-2"), io),
-    (error) => codeOf(error) === "protocol-error",
-  );
+  const duplicate = await service.startTurn(runFrame("turn-1", "session-2"), io);
+  assert.equal(duplicate.admitted, false);
+  assert.equal(sent.filter(([type]) => type === "turn_admission").at(-1)[1].status, "rejected");
   await assert.rejects(
     service.cancelRun(
-      { request_id: "request-1", turn_id: "turn-1", reason: { code: "model-switch", message: "switch" } },
+      { correlation_id: 2, request_id: "request-1", turn_id: "turn-1", reason: { code: "model-switch", message: "switch" } },
       io,
     ),
     /finish_model_switch/,
   );
   await service.close();
-  await handle.settled;
+  const settlement = await handle.settled;
+  const terminals = sent.filter(([type, fields]) => type === "turn_end" && fields.turn_id === "turn-1");
+  assert.equal(terminals.length, 1);
+  assert.equal(settlement.turnId, "turn-1");
+  assert.equal(terminals[0][1].request_id, settlement.requestId);
+  assert.equal(terminals[0][1].outcome, settlement.outcome);
 });
 
 function inferenceTransport(overrides = {}) {
@@ -1287,6 +1298,32 @@ test("host closeLifecycle caches a failed close without repeating backend work",
   assert.equal(backendCloseCalls, 1);
 });
 
+test("turn close and transport close share one host-session lifecycle close", async () => {
+  const fixture = hostFixture();
+  const closes = [];
+  fixture.sessionsApi.closeLifecycle = async () => closes.push("hostedLifecycle");
+  const backend = {
+    ...storageBackend().backend,
+    closeLifecycle: async () => closes.push("storageLifecycle"),
+  };
+  const turns = createTurnOwner({
+    lifecycleId,
+    sessions: fixture.sessionsApi,
+    storage: createHostStorage({ backend }),
+  });
+  const service = createTransportApplication({ turns, barrier: fixture.barrier, switches: fixture.switches });
+  await turns.openSession({ prepare: prepareInput(), context });
+  turns.beginClose();
+  await turns.closeTurns({ code: "shutdown", message: "test" });
+  const closing = service.closeLifecycle({ code: "shutdown", message: "test" });
+  assert.equal(service.closeLifecycle({ code: "shutdown", message: "test" }), closing);
+  assert.equal(turns.closeLifecycle({ code: "shutdown", message: "test" }), closing);
+  await closing;
+  await turns.closeLifecycle({ code: "shutdown", message: "test" });
+  assert.deepEqual(closes, ["hostedLifecycle", "storageLifecycle"]);
+  assert.equal(fixture.calls.filter(([name]) => name === "closeSession").length, 1);
+});
+
 test("host closeSession stops before handles when cancelTurn fails", async () => {
   const fixture = hostFixture();
   fixture.sessionsApi.runTurn = async (input) => ({
@@ -1714,9 +1751,10 @@ test("host keeps one terminal per turn across repeated cancellations", async () 
     const turnId = `turn-${index}`;
     const requestId = `request-${index}`;
     const turn = await service.runTurn(runInput(opened, turnId, requestId));
-    const cancelled = await service.cancelTurn(turnIdentity(turnId), { code: "user", message: "cancel" });
+    const identity = { ...turnIdentity(turnId), requestId };
+    const cancelled = await service.cancelTurn(identity, { code: "user", message: "cancel" });
     assert.equal(await turn.settled, cancelled);
-    assert.equal(await service.cancelTurn(turnIdentity(turnId), { code: "user", message: "cancel" }), cancelled);
+    assert.equal(await service.cancelTurn(identity, { code: "user", message: "cancel" }), cancelled);
     settlements.get(turnId).resolve(completedSettlement(requestId, turnId));
     await Promise.resolve();
     assert.equal(await turn.settled, cancelled);
@@ -1769,7 +1807,7 @@ test("official serveRun ignores an unknown protobuf message while the turn conti
   await service.pushClientMessage({ ...frame, data_base64: Buffer.from([0xfa, 0x07, 0x00]).toString("base64") }, io);
   await new Promise(resolve => setImmediate(resolve));
   release.resolve();
-  assert.equal((await turn.settled).status, "completed");
+  assert.equal((await turn.settled).outcome, "completed");
   await service.close();
 });
 

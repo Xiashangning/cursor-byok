@@ -1,34 +1,31 @@
-//! Owns the single Node lifecycle and routes bridge frames to turns.
+//! Transport and RPC facade over the Local Turn lifecycle owner.
 //!
-//! One dispatcher reads every frame from the lifecycle. Application frames go
-//! to the matching turn, RunInference frames go to the inference service, and
-//! tool frames go to the agent-tool dependency. Control frames that belong to
-//! later projects are answered with their explicit unsupported error.
+//! One dispatcher reads every frame from the lifecycle. Turn lifecycle frames
+//! go to the Local Turn owner, RunInference frames go to the inference service,
+//! agent-tool frames go to the tool dependency, and checkpoint/switch replies
+//! complete pending bridge requests. Frame kinds Node does not send are dropped.
 
 use std::{
     collections::HashMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex as StdMutex,
-    },
+    sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
 
 use serde_json::json;
-use tokio::sync::{mpsc, oneshot, watch, Mutex};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use super::turn::{Process, TurnOwner, TURN_QUEUE};
 use crate::{
     local_loop::{
         agent_tools::{AgentTools, WebTool, TOOL_DEADLINE},
         inference::InferenceService,
         ipc::{self, Direction, Frame, FrameType, OutboundFrame},
-        supervisor::{ExitReason, Lifecycle, LocalLoop},
+        supervisor::{Lifecycle, LocalLoop, ReceivedFrame},
     },
     Error as ServerError, Result as ServerResult,
 };
 
-const TURN_QUEUE: usize = 64;
 const SWITCH_QUEUE: usize = 64;
 const SWITCH_TIMEOUT: Duration = Duration::from_secs(60);
 const GENERATE_IMAGE_TOOL_DEADLINE: Duration = Duration::from_secs(125);
@@ -47,20 +44,6 @@ pub struct BlobRequest {
     pub responder: oneshot::Sender<ServerResult<Vec<u8>>>,
 }
 
-/// Input for one Local run request.
-#[derive(Clone, Debug)]
-pub struct StartTurn {
-    pub request_id: String,
-    pub session_id: String,
-    pub turn_id: String,
-    pub raw_request: Vec<u8>,
-    pub model_selection: serde_json::Value,
-    pub model_config_fingerprint: String,
-    pub conversation_identity: serde_json::Value,
-    pub workspace_override: serde_json::Value,
-    pub switch_revision: Option<u32>,
-}
-
 /// Read-only Exec frame for the worktree observer. It is not an output or
 /// a settlement path.
 #[derive(Clone, Debug)]
@@ -73,91 +56,7 @@ pub struct ExecEvent {
     pub data: Vec<u8>,
 }
 
-pub struct LocalTurn {
-    pub request_id: String,
-    pub session_id: String,
-    pub turn_id: String,
-    pub(crate) model_directory: Arc<tokio::sync::OnceCell<crate::model::ModelDirectory>>,
-    frames: Mutex<mpsc::Receiver<Frame>>,
-    bridge: Bridge,
-    cancelled: CancellationToken,
-    #[cfg(test)]
-    test_client_send: Option<test::ClientSend>,
-}
-
-impl LocalTurn {
-    pub async fn next(&self) -> Option<Frame> {
-        self.frames.lock().await.recv().await
-    }
-
-    pub async fn send_client_message(&self, bytes: Vec<u8>) -> ServerResult<()> {
-        #[cfg(test)]
-        if let Some(send) = &self.test_client_send {
-            return send(bytes).await;
-        }
-        self.bridge
-            .send_client_message(&self.request_id, &self.turn_id, bytes)
-            .await
-    }
-
-    pub async fn cancel(&self, reason: &str) -> ServerResult<()> {
-        if self.cancelled.is_cancelled() {
-            return Ok(());
-        }
-        self.cancelled.cancel();
-        self.bridge
-            .cancel_turn(&self.request_id, &self.turn_id, reason)
-            .await
-    }
-}
-
-#[derive(Clone)]
-struct TurnSink {
-    model_directory: Arc<tokio::sync::OnceCell<crate::model::ModelDirectory>>,
-    session_id: String,
-    turn_id: String,
-    sender: mpsc::Sender<Frame>,
-}
-
-struct Process {
-    lifecycle: Arc<Lifecycle>,
-    turns: Mutex<HashMap<String, TurnSink>>,
-    turns_changed: tokio::sync::Notify,
-    /// Becomes `true` only after the lifecycle's provider/Exec and Calls
-    /// recovery has finished. A new lifecycle may not start before that.
-    recovery: watch::Receiver<bool>,
-}
-
-/// Test seam that holds the old lifecycle's recovery open. Production never
-/// blocks it; the field exists so the overlap test can prove the gate.
-#[derive(Default)]
-struct RecoveryGate {
-    blocked: AtomicBool,
-    notify: tokio::sync::Notify,
-}
-
-impl RecoveryGate {
-    async fn wait(&self) {
-        loop {
-            let notified = self.notify.notified();
-            if !self.blocked.load(Ordering::Acquire) {
-                return;
-            }
-            notified.await;
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn block(&self) {
-        self.blocked.store(true, Ordering::Release);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn release(&self) {
-        self.blocked.store(false, Ordering::Release);
-        self.notify.notify_waiters();
-    }
-}
+pub use super::turn::{LocalTurn, StartTurn};
 
 #[derive(Clone, Debug)]
 pub struct SwitchBlob {
@@ -182,19 +81,13 @@ pub struct SwitchReply {
 
 #[derive(Clone)]
 pub struct Bridge {
-    local_loop: LocalLoop,
-    model_catalog_version: String,
+    owner: TurnOwner,
     inference: Arc<InferenceService>,
     tools: Arc<dyn AgentTools>,
-    process: Arc<Mutex<Option<Arc<Process>>>>,
     exec_subscribers: Arc<StdMutex<Vec<mpsc::Sender<ExecEvent>>>>,
     blob_subscribers: Arc<StdMutex<Vec<mpsc::Sender<BlobRequest>>>>,
     pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Frame>>>>,
     switch_blobs: Arc<StdMutex<HashMap<u64, Vec<SwitchBlob>>>>,
-    shutting_down: Arc<std::sync::atomic::AtomicBool>,
-    shutdown_gate: Arc<Mutex<()>>,
-    recovery_gate: Arc<RecoveryGate>,
-    recovery_timeout: Duration,
 }
 
 impl Bridge {
@@ -204,118 +97,24 @@ impl Bridge {
         inference: Arc<InferenceService>,
         tools: Arc<dyn AgentTools>,
     ) -> Self {
+        let owner = TurnOwner::new(local_loop, model_catalog_version, Arc::clone(&inference));
         Self {
-            local_loop,
-            model_catalog_version,
+            owner,
             inference,
             tools,
-            process: Arc::new(Mutex::new(None)),
             exec_subscribers: Arc::new(StdMutex::new(Vec::new())),
             blob_subscribers: Arc::new(StdMutex::new(Vec::new())),
             pending: Arc::new(StdMutex::new(HashMap::new())),
             switch_blobs: Arc::new(StdMutex::new(HashMap::new())),
-            shutting_down: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            shutdown_gate: Arc::new(Mutex::new(())),
-            recovery_gate: Arc::new(RecoveryGate::default()),
-            recovery_timeout: Duration::from_secs(60),
         }
     }
 
     pub async fn start_turn(&self, request: StartTurn) -> ServerResult<LocalTurn> {
         let process = self.ensure_process().await?;
         let generate_image_enabled = self.tools.image_generation_enabled().await;
-        let (sender, receiver) = mpsc::channel(TURN_QUEUE);
-        let model_directory = Arc::new(tokio::sync::OnceCell::new());
-        {
-            let mut turns = process.turns.lock().await;
-            if self.shutting_down.load(Ordering::Acquire) {
-                return Err(ServerError::Protocol("shutdown-in-progress".into()));
-            }
-            if turns.contains_key(&request.request_id) {
-                return Err(ServerError::Protocol("request-id-in-use".into()));
-            }
-            turns.insert(
-                request.request_id.clone(),
-                TurnSink {
-                    model_directory: Arc::clone(&model_directory),
-                    session_id: request.session_id.clone(),
-                    turn_id: request.turn_id.clone(),
-                    sender,
-                },
-            );
-        }
-        let frame = OutboundFrame::new(FrameType::RunRequest, process.lifecycle.id())
-            .string("request_id", request.request_id.clone())
-            .string("session_id", request.session_id.clone())
-            .string("turn_id", request.turn_id.clone())
-            .binary(request.raw_request)
-            .value("model_selection", request.model_selection)
-            .string("model_config_fingerprint", request.model_config_fingerprint)
-            .value("conversation_identity", request.conversation_identity)
-            .value("workspace_override", request.workspace_override)
-            .value(
-                "switch_revision",
-                request
-                    .switch_revision
-                    .map(|revision| json!(revision))
-                    .unwrap_or(serde_json::Value::Null),
-            )
-            .value("generate_image_enabled", json!(generate_image_enabled));
-        if let Err(error) = process.lifecycle.send(frame).await {
-            process.turns.lock().await.remove(&request.request_id);
-            process.turns_changed.notify_one();
-            return Err(ServerError::Protocol(error.to_string()));
-        }
-        Ok(LocalTurn {
-            model_directory,
-            request_id: request.request_id,
-            session_id: request.session_id,
-            turn_id: request.turn_id,
-            frames: Mutex::new(receiver),
-            bridge: self.clone(),
-            cancelled: CancellationToken::new(),
-            #[cfg(test)]
-            test_client_send: None,
-        })
-    }
-
-    async fn send_client_message(
-        &self,
-        request_id: &str,
-        turn_id: &str,
-        bytes: Vec<u8>,
-    ) -> ServerResult<()> {
-        let process = self.current().await?;
-        let turn = process.turns.lock().await.get(request_id).cloned();
-        let Some(turn) = turn.filter(|turn| turn.turn_id == turn_id) else {
-            return Err(ServerError::Protocol("stale-request".into()));
-        };
-        let frame = OutboundFrame::new(FrameType::ClientMessage, process.lifecycle.id())
-            .string("request_id", request_id)
-            .string("session_id", turn.session_id)
-            .string("turn_id", turn_id)
-            .binary(bytes);
-        process
-            .lifecycle
-            .send(frame)
+        self.owner
+            .start_turn_on(process, request, generate_image_enabled)
             .await
-            .map_err(|error| ServerError::Protocol(error.to_string()))
-    }
-
-    async fn cancel_turn(&self, request_id: &str, turn_id: &str, reason: &str) -> ServerResult<()> {
-        let process = self.current().await?;
-        let frame = OutboundFrame::new(FrameType::RunCancel, process.lifecycle.id())
-            .string("request_id", request_id)
-            .string("turn_id", turn_id)
-            .value(
-                "reason",
-                json!({"code": cancellation_code(reason), "message": reason}),
-            );
-        process
-            .lifecycle
-            .send(frame)
-            .await
-            .map_err(|error| ServerError::Protocol(error.to_string()))
     }
 
     pub fn subscribe_exec(&self) -> mpsc::Receiver<ExecEvent> {
@@ -344,7 +143,7 @@ impl Bridge {
         binary: Option<Vec<u8>>,
     ) -> ServerResult<NodeReply> {
         let process = self.current().await?;
-        let responses = process.lifecycle.responses();
+        let responses = process.lifecycle().responses();
         let correlation = responses
             .allocate(Direction::RustToNode)
             .map_err(|error| ServerError::Protocol(error.to_string()))?;
@@ -353,7 +152,7 @@ impl Bridge {
             .lock()
             .expect("bridge pending map")
             .insert(correlation as u64, sender);
-        let mut frame = OutboundFrame::new(kind, process.lifecycle.id())
+        let mut frame = OutboundFrame::new(kind, process.lifecycle().id())
             .value("correlation_id", json!(correlation));
         for (key, value) in fields {
             frame = frame.value(key, value);
@@ -361,7 +160,7 @@ impl Bridge {
         if let Some(binary) = binary {
             frame = frame.binary(binary);
         }
-        if let Err(error) = process.lifecycle.send(frame).await {
+        if let Err(error) = process.lifecycle().send(frame).await {
             self.pending
                 .lock()
                 .expect("bridge pending map")
@@ -401,15 +200,16 @@ impl Bridge {
         self.inference.clear_private_state(session_id).await;
     }
 
-    /// Cancels one Local turn after a routing publish failed. It is not the
-    /// model-switch terminal path; the switch coordinator uses finish_model_switch.
-    pub async fn cancel_turn_public(
-        &self,
-        request_id: &str,
-        turn_id: &str,
-        reason: &str,
-    ) -> ServerResult<()> {
-        self.cancel_turn(request_id, turn_id, reason).await
+    pub async fn commit_turn(&self, request_id: &str, turn_id: &str) -> ServerResult<()> {
+        self.owner.commit_turn(request_id, turn_id).await
+    }
+
+    pub async fn assert_turn_open(&self, request_id: &str, turn_id: &str) -> ServerResult<()> {
+        self.owner.assert_turn_open(request_id, turn_id).await
+    }
+
+    pub async fn abandon_turn(&self, request_id: &str, turn_id: &str) {
+        self.owner.abandon_turn(request_id, turn_id).await;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -504,199 +304,93 @@ impl Bridge {
     }
 
     async fn current(&self) -> ServerResult<Arc<Process>> {
-        self.process
-            .lock()
-            .await
-            .clone()
-            .ok_or_else(|| ServerError::Protocol("local-loop-unavailable".into()))
+        self.owner.current().await
     }
 
     async fn ensure_process(&self) -> ServerResult<Arc<Process>> {
-        loop {
-            let mut slot = self.process.lock().await;
-            if self
-                .shutting_down
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
-                return Err(ServerError::Protocol("shutdown-in-progress".into()));
-            }
-            if let Some(process) = slot.as_ref() {
-                if process.lifecycle.is_running() {
-                    return Ok(Arc::clone(process));
-                }
-                let process = Arc::clone(process);
-                let mut recovery = process.recovery.clone();
-                drop(slot);
-                // The old lifecycle's Calls recovery must finish before a new
-                // Node process starts new Calls, keeping recovery ordered at the
-                // lifecycle boundary. A timeout is an explicit failure, never
-                // permission to start while the old recovery is still running.
-                if !*recovery.borrow() {
-                    match tokio::time::timeout(self.recovery_timeout, recovery.changed()).await {
-                        Ok(Ok(())) => {}
-                        _ => {
-                            return Err(ServerError::Protocol("local-loop-recovery-timeout".into()))
-                        }
-                    }
-                }
-                let mut slot = self.process.lock().await;
-                if slot
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &process))
-                {
-                    *slot = None;
-                }
-                continue;
-            }
-            let lifecycle = self
-                .local_loop
-                .ensure_running(&self.model_catalog_version)
-                .await
-                .map_err(|error| ServerError::Protocol(error.to_string()))?;
-            let events = lifecycle.take_events().await;
-            let (recovery_tx, recovery_rx) = watch::channel(false);
-            let process = Arc::new(Process {
-                lifecycle: Arc::clone(&lifecycle),
-                turns: Mutex::new(HashMap::new()),
-                turns_changed: tokio::sync::Notify::new(),
-                recovery: recovery_rx,
-            });
-            if let Some(events) = events {
+        let owner = self.owner.clone();
+        let inference = Arc::clone(&self.inference);
+        let tools = Arc::clone(&self.tools);
+        let exec_subscribers = Arc::clone(&self.exec_subscribers);
+        let blob_subscribers = Arc::clone(&self.blob_subscribers);
+        let pending = Arc::clone(&self.pending);
+        let switch_blobs = Arc::clone(&self.switch_blobs);
+        self.owner
+            .ensure_process(move |process, events| {
                 spawn_dispatcher(
-                    Arc::clone(&process),
+                    process,
                     events,
-                    Arc::clone(&self.inference),
-                    Arc::clone(&self.tools),
-                    Arc::clone(&self.exec_subscribers),
-                    Arc::clone(&self.blob_subscribers),
-                    Arc::clone(&self.pending),
-                    Arc::clone(&self.switch_blobs),
-                    Arc::clone(&self.recovery_gate),
-                    recovery_tx,
+                    Arc::clone(&inference),
+                    Arc::clone(&tools),
+                    Arc::clone(&exec_subscribers),
+                    Arc::clone(&blob_subscribers),
+                    Arc::clone(&pending),
+                    Arc::clone(&switch_blobs),
+                    owner.clone(),
                 );
-            } else {
-                let _ = recovery_tx.send(true);
-            }
-            *slot = Some(Arc::clone(&process));
-            return Ok(process);
-        }
+            })
+            .await
     }
 
     /// Test seam: hold the old lifecycle's recovery before it marks calls
     /// interrupted, so a new turn can prove it waits for the gate.
     #[cfg(any(test, feature = "test-support"))]
     pub fn block_recovery_for_test(&self) {
-        self.recovery_gate.block();
+        self.owner.block_recovery_for_test();
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn release_recovery_for_test(&self) {
-        self.recovery_gate.release();
+        self.owner.release_recovery_for_test();
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_recovery_timeout_for_test(&mut self, timeout: Duration) {
-        self.recovery_timeout = timeout;
+        self.owner.set_recovery_timeout_for_test(timeout);
     }
 
     /// Test seam: the running Node process id for crash/EOF injection.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn pid(&self) -> Option<u32> {
-        self.current()
-            .await
-            .ok()
-            .map(|process| process.lifecycle.pid())
+        self.owner.pid().await
     }
 
     /// Test seam: waits until the current Node process has been reaped.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn wait_exit(&self) -> ServerResult<super::Exit> {
-        Ok(self.current().await?.lifecycle.wait_exit().await)
+        self.owner.wait_exit().await
     }
 
     /// Test seam: closes the current Node stdin at a complete frame boundary.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn close_input(&self) -> ServerResult<()> {
-        self.current().await?.lifecycle.close_input().await;
-        Ok(())
+        self.owner.close_input().await
     }
 
     pub async fn shutdown(&self) -> ServerResult<()> {
-        let _shutdown = self.shutdown_gate.lock().await;
-        self.shutting_down.store(true, Ordering::Release);
-        // Keep the current process addressable until client Exec/KV replies
-        // have drained; only admission of new turns is closed at this point.
-        let process = self.process.lock().await.clone();
-        if let Some(process) = process {
-            let drain = tokio::time::timeout(Duration::from_secs(10), async {
-                let active = process
-                    .turns
-                    .lock()
-                    .await
-                    .iter()
-                    .map(|(id, sink)| (id.clone(), sink.turn_id.clone()))
-                    .collect::<Vec<_>>();
-                for (request_id, turn_id) in active {
-                    self.cancel_turn(&request_id, &turn_id, "shutdown").await?;
-                }
-                loop {
-                    let changed = process.turns_changed.notified();
-                    if process.turns.lock().await.is_empty() {
-                        break;
-                    }
-                    changed.await;
-                }
-                Ok::<(), ServerError>(())
-            })
-            .await
-            .unwrap_or_else(|_| {
-                Err(ServerError::Protocol(
-                    "client tool drain timed out during shutdown".into(),
-                ))
-            });
-            self.inference.close_all().await;
-            let mut recovery = process.recovery.clone();
-            let result = process
-                .lifecycle
-                .shutdown("shutdown")
-                .await
-                .map_err(|error| ServerError::Protocol(error.to_string()));
-            if !*recovery.borrow() {
-                let _ = tokio::time::timeout(Duration::from_secs(30), recovery.changed()).await;
-            }
-            self.process.lock().await.take();
-            result?;
-            drain?;
-        } else {
-            self.inference.close_all().await;
-        }
-        Ok(())
+        self.owner.shutdown().await
     }
 }
 
-fn cancellation_code(reason: &str) -> &'static str {
-    match reason {
-        "user" => "user",
-        "model-switch" => "model-switch",
-        "shutdown" => "shutdown",
-        "timeout" => "timeout",
-        "client-disconnected" => "client-disconnected",
-        _ => "lifecycle-ended",
-    }
+pub(crate) fn clear_rpc_state(
+    pending: &StdMutex<HashMap<u64, oneshot::Sender<Frame>>>,
+    switch_blobs: &StdMutex<HashMap<u64, Vec<SwitchBlob>>>,
+) {
+    pending.lock().expect("bridge pending map").clear();
+    switch_blobs.lock().expect("switch blobs").clear();
 }
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_dispatcher(
     process: Arc<Process>,
-    mut events: mpsc::Receiver<super::supervisor::ReceivedFrame>,
+    mut events: mpsc::Receiver<ReceivedFrame>,
     inference: Arc<InferenceService>,
     tools: Arc<dyn AgentTools>,
     exec_subscribers: Arc<StdMutex<Vec<mpsc::Sender<ExecEvent>>>>,
     blob_subscribers: Arc<StdMutex<Vec<mpsc::Sender<BlobRequest>>>>,
     pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Frame>>>>,
     switch_blobs: Arc<StdMutex<HashMap<u64, Vec<SwitchBlob>>>>,
-    recovery_gate: Arc<RecoveryGate>,
-    recovery_tx: watch::Sender<bool>,
+    owner: TurnOwner,
 ) {
     tokio::spawn(async move {
         let mut tool_tasks = tokio::task::JoinSet::new();
@@ -715,57 +409,62 @@ fn spawn_dispatcher(
                 },
             };
             let frame = received.frame;
-            let lifecycle = Arc::clone(&process.lifecycle);
+            let lifecycle = Arc::clone(process.lifecycle());
             match frame.kind() {
-                FrameType::ServerMessage | FrameType::TurnEnd | FrameType::Error => {
-                    let request_id = frame.string("request_id").unwrap_or_default().to_owned();
-                    let terminal = matches!(frame.kind(), FrameType::TurnEnd | FrameType::Error);
-                    let sender = {
-                        let turns = process.turns.lock().await;
-                        turns.get(&request_id).map(|turn| turn.sender.clone())
-                    };
-                    if let Some(sender) = sender {
-                        if sender.send(frame).await.is_err() {
-                            process.turns.lock().await.remove(&request_id);
-                            process.turns_changed.notify_one();
+                FrameType::ServerMessage | FrameType::TurnEnd => {
+                    let _ = process.route_turn_frame(frame).await;
+                }
+                FrameType::TurnAdmission => {
+                    process.route_admission(&frame).await;
+                }
+                FrameType::TurnCancelAck => {
+                    process.route_cancel_ack(&frame).await;
+                }
+                FrameType::Error => {
+                    if process.route_error(&frame).await {
+                        // resolved a pending turn admission waiter
+                    } else if let Some(correlation) = frame.u64("correlation_id") {
+                        let sender = pending
+                            .lock()
+                            .expect("bridge pending map")
+                            .remove(&correlation);
+                        if let Some(sender) = sender {
+                            let _ = sender.send(frame);
+                        } else {
+                            tracing::debug!(
+                                target: "cursor_server::local_loop",
+                                correlation,
+                                "dropping a control error without a pending request"
+                            );
                         }
                     } else {
                         tracing::debug!(
                             target: "cursor_server::local_loop",
-                            request_id,
-                            "dropping a frame for an unknown turn"
+                            code = frame.string("code").unwrap_or_default(),
+                            "dropping an uncorrelated control error"
                         );
-                    }
-                    if terminal {
-                        process.turns.lock().await.remove(&request_id);
-                        process.turns_changed.notify_one();
                     }
                 }
                 FrameType::ExecEvent => {
+                    process.record_event_id(&frame);
                     let event = ExecEvent {
                         session_id: frame.string("session_id").unwrap_or_default().to_owned(),
                         request_id: frame.string("request_id").unwrap_or_default().to_owned(),
                         turn_id: frame.string("turn_id").unwrap_or_default().to_owned(),
-                        event_id: frame.u64("event_id").unwrap_or(0).to_string(),
+                        event_id: frame.string("event_id").unwrap_or_default().to_owned(),
                         direction: frame.string("direction").unwrap_or_default().to_owned(),
                         data: frame.binary().map(Vec::from).unwrap_or_default(),
                     };
                     publish_exec(&exec_subscribers, event).await;
                 }
                 FrameType::InferenceRunRequest => {
-                    let turn = process
-                        .turns
-                        .lock()
-                        .await
-                        .get(frame.string("request_id").unwrap_or_default())
-                        .filter(|turn| Some(turn.session_id.as_str()) == frame.string("session_id"))
-                        .cloned();
+                    let request_id = frame.string("request_id").unwrap_or_default();
+                    let directory = match frame.string("session_id") {
+                        Some(session_id) => process.model_directory(request_id, session_id).await,
+                        None => None,
+                    };
                     if let Err(error) = inference
-                        .handle_run_request(
-                            &frame,
-                            lifecycle.clone(),
-                            turn.as_ref().map(|turn| turn.model_directory.as_ref()),
-                        )
+                        .handle_run_request(&frame, lifecycle.clone(), directory.as_deref())
                         .await
                     {
                         tracing::warn!(
@@ -949,21 +648,13 @@ fn spawn_dispatcher(
             }
         }
         tool_tasks.shutdown().await;
-        let exit = process.lifecycle.wait_exit().await;
-        recovery_gate.wait().await;
-        if exit.reason == ExitReason::Shutdown {
-            inference.close_lifecycle(process.lifecycle.id()).await;
-        } else {
-            inference.recover_interrupted(process.lifecycle.id()).await;
-            inference.close_lifecycle(process.lifecycle.id()).await;
-        }
-        let mut turns = process.turns.lock().await;
-        turns.clear();
-        drop(turns);
-        process.turns_changed.notify_one();
-        pending.lock().expect("bridge pending map").clear();
-        switch_blobs.lock().expect("switch blobs").clear();
-        let _ = recovery_tx.send(true);
+        let pending = Arc::clone(&pending);
+        let switch_blobs = Arc::clone(&switch_blobs);
+        owner
+            .finish_lifecycle(&process, move || {
+                clear_rpc_state(&pending, &switch_blobs);
+            })
+            .await;
     });
 }
 
@@ -1091,11 +782,8 @@ async fn reply_error(
 
 #[cfg(test)]
 pub(crate) mod test {
+    pub(crate) use super::super::turn::ClientSend;
     use super::*;
-
-    pub type ClientSend = Arc<
-        dyn Fn(Vec<u8>) -> futures_util::future::BoxFuture<'static, ServerResult<()>> + Send + Sync,
-    >;
 
     pub fn turn(
         bridge: Bridge,
@@ -1104,20 +792,7 @@ pub(crate) mod test {
         turn_id: &str,
         send: ClientSend,
     ) -> (LocalTurn, mpsc::Sender<Frame>) {
-        let (sender, receiver) = mpsc::channel(1);
-        (
-            LocalTurn {
-                model_directory: Default::default(),
-                request_id: request_id.into(),
-                session_id: session_id.into(),
-                turn_id: turn_id.into(),
-                frames: Mutex::new(receiver),
-                bridge,
-                cancelled: CancellationToken::new(),
-                test_client_send: Some(send),
-            },
-            sender,
-        )
+        LocalTurn::for_test(bridge.owner.clone(), request_id, session_id, turn_id, send)
     }
 }
 

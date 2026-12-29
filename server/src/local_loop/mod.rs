@@ -13,6 +13,7 @@ pub mod lease;
 pub mod metadata;
 pub mod protocol_projection;
 pub mod supervisor;
+pub mod turn;
 
 pub use bridge::{Bridge, ExecEvent, LocalTurn, StartTurn};
 pub use ipc::{Frame, FrameType, OutboundFrame};

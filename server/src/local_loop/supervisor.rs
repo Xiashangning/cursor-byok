@@ -50,7 +50,7 @@ const RUNTIME_MODULES: [&str; 3] = [
     "patches/storage.mjs",
     "patches/switch.mjs",
 ];
-const BRIDGE_FILES: [&str; 17] = [
+const BRIDGE_FILES: [&str; 18] = [
     "background_shells.cjs",
     "client_blobs.cjs",
     "completion_receipts.cjs",
@@ -58,6 +58,7 @@ const BRIDGE_FILES: [&str; 17] = [
     "agent_tools.cjs",
     "entrypoint.cjs",
     "transport.cjs",
+    "turn.cjs",
     "inference.cjs",
     "main.cjs",
     "protocol.cjs",
@@ -255,6 +256,32 @@ pub struct ReceivedFrame {
     _permit: ipc::InboundPermit,
 }
 
+#[derive(Default)]
+struct ReaderDone {
+    done: AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl ReaderDone {
+    fn finish(&self) {
+        self.done.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    async fn wait(&self) {
+        if self.done.load(Ordering::Acquire) {
+            return;
+        }
+        let notified = self.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if self.done.load(Ordering::Acquire) {
+            return;
+        }
+        notified.await;
+    }
+}
+
 enum WriteCommand {
     Frame {
         wire: Vec<u8>,
@@ -277,6 +304,9 @@ pub struct Lifecycle {
     kill: mpsc::Sender<()>,
     shutdown_requested: Arc<AtomicBool>,
     shutdown_sent: AtomicBool,
+    shutdown_correlation: Arc<SyncMutex<Option<u32>>>,
+    shutdown_ack: Arc<SyncMutex<Option<Frame>>>,
+    reader_done: Arc<ReaderDone>,
     shutdown_grace: Duration,
     write_timeout: Duration,
 }
@@ -318,6 +348,10 @@ impl Lifecycle {
 
     pub fn responses(&self) -> Arc<ipc::ResponseMap> {
         Arc::clone(&self.responses)
+    }
+
+    pub fn take_shutdown_ack(&self) -> Option<Frame> {
+        self.shutdown_ack.lock().take()
     }
 
     /// Sends an application frame. Rejected once the lifecycle is closing.
@@ -371,10 +405,14 @@ impl Lifecycle {
     }
 
     async fn send_shutdown(&self, reason: &str) -> Result<(), ipc::Error> {
-        let frame = OutboundFrame::new(FrameType::Shutdown, self.id.as_str()).value(
-            "reason",
-            serde_json::json!({"code": "shutdown", "message": reason}),
-        );
+        let correlation = self.responses.allocate(Direction::RustToNode)?;
+        *self.shutdown_correlation.lock() = Some(correlation);
+        let frame = OutboundFrame::new(FrameType::Shutdown, self.id.as_str())
+            .value("correlation_id", serde_json::json!(correlation))
+            .value(
+                "reason",
+                serde_json::json!({"code": "shutdown", "message": reason}),
+            );
         let wire = frame.encode()?;
         let permit =
             match tokio::time::timeout(self.write_timeout, self.budget.admit(wire.len())).await {
@@ -453,7 +491,7 @@ impl Lifecycle {
         if !self.shutdown_sent.swap(true, Ordering::AcqRel) {
             let _ = self.send_shutdown(reason).await;
         }
-        match tokio::time::timeout(self.shutdown_grace, self.wait_exit()).await {
+        let result = match tokio::time::timeout(self.shutdown_grace, self.wait_exit()).await {
             Ok(exit) => Ok(exit),
             Err(_) => {
                 self.close_input().await;
@@ -468,7 +506,11 @@ impl Lifecycle {
                     }
                 }
             }
+        };
+        if result.is_ok() {
+            let _ = tokio::time::timeout(self.shutdown_grace, self.reader_done.wait()).await;
         }
+        result
     }
 
     fn kill(&self) {
@@ -1047,6 +1089,9 @@ async fn spawn(
     let (failure_tx, failure_rx) = mpsc::channel(1);
     let (writer_tx, writer_rx) = mpsc::channel(ipc::QUEUE_MAX_FRAMES);
     let shutdown_requested = Arc::new(AtomicBool::new(false));
+    let shutdown_correlation = Arc::new(SyncMutex::new(None));
+    let shutdown_ack = Arc::new(SyncMutex::new(None));
+    let reader_done = Arc::new(ReaderDone::default());
     let responses = Arc::new(ipc::ResponseMap::default());
 
     let expected = Hello {
@@ -1079,6 +1124,9 @@ async fn spawn(
             inbound: ipc::InboundBudget::standard(),
             responses: Arc::clone(&responses),
             shutdown_requested: Arc::clone(&shutdown_requested),
+            shutdown_correlation: Arc::clone(&shutdown_correlation),
+            shutdown_ack: Arc::clone(&shutdown_ack),
+            reader_done: Arc::clone(&reader_done),
         },
     ));
     let _stderr = tokio::spawn(read_stderr(stderr));
@@ -1108,6 +1156,9 @@ async fn spawn(
         kill: kill_tx,
         shutdown_requested,
         shutdown_sent: AtomicBool::new(false),
+        shutdown_correlation,
+        shutdown_ack,
+        reader_done,
         shutdown_grace: options.shutdown_grace,
         write_timeout: options.write_timeout,
     });
@@ -1177,9 +1228,18 @@ struct ReaderConfig {
     inbound: ipc::InboundBudget,
     responses: Arc<ipc::ResponseMap>,
     shutdown_requested: Arc<AtomicBool>,
+    shutdown_correlation: Arc<SyncMutex<Option<u32>>>,
+    shutdown_ack: Arc<SyncMutex<Option<Frame>>>,
+    reader_done: Arc<ReaderDone>,
 }
 
 async fn read_stdout(stdout: ChildStdout, config: ReaderConfig) {
+    let done = Arc::clone(&config.reader_done);
+    read_stdout_inner(stdout, config).await;
+    done.finish();
+}
+
+async fn read_stdout_inner(stdout: ChildStdout, config: ReaderConfig) {
     let mut reader = FrameReader::new(stdout);
     let mut handshake = ipc::Handshake::default();
     loop {
@@ -1264,6 +1324,27 @@ async fn read_stdout(stdout: ChildStdout, config: ReaderConfig) {
                     record_failure(&config.phase, &config.failure_tx, "protocol-error");
                     return;
                 }
+                let Some(response_to) = frame.u64("response_to") else {
+                    record_failure(&config.phase, &config.failure_tx, "protocol-error");
+                    return;
+                };
+                let expected = *config.shutdown_correlation.lock();
+                if expected != Some(response_to as u32) {
+                    record_failure(&config.phase, &config.failure_tx, "protocol-error");
+                    return;
+                }
+                match config
+                    .responses
+                    .complete(Direction::RustToNode, response_to as u32)
+                {
+                    Completion::Complete => {
+                        *config.shutdown_ack.lock() = Some(frame);
+                    }
+                    Completion::Stale | Completion::Unknown => {
+                        record_failure(&config.phase, &config.failure_tx, "unknown-response-id");
+                        return;
+                    }
+                }
                 continue;
             }
             _ => {}
@@ -1275,16 +1356,37 @@ async fn read_stdout(stdout: ChildStdout, config: ReaderConfig) {
             {
                 Completion::Complete => {}
                 Completion::Stale => {
-                    tracing::debug!(
-                        target: "cursor_server::local_loop",
-                        response_to,
-                        "dropping a late local-loop response"
-                    );
-                    continue;
+                    if frame.kind() != FrameType::TurnAdmission {
+                        tracing::debug!(
+                            target: "cursor_server::local_loop",
+                            response_to,
+                            "dropping a late local-loop response"
+                        );
+                        continue;
+                    }
                 }
                 Completion::Unknown => {
                     record_failure(&config.phase, &config.failure_tx, "unknown-response-id");
                     return;
+                }
+            }
+        } else if frame.kind() == FrameType::Error {
+            if let Some(correlation) = frame
+                .u64("correlation_id")
+                .and_then(|id| u32::try_from(id).ok())
+            {
+                match config
+                    .responses
+                    .complete(Direction::RustToNode, correlation)
+                {
+                    Completion::Complete | Completion::Stale => {}
+                    Completion::Unknown => {
+                        tracing::debug!(
+                            target: "cursor_server::local_loop",
+                            correlation,
+                            "correlated control error has no live response id"
+                        );
+                    }
                 }
             }
         }

@@ -292,13 +292,18 @@ impl Harness {
     }
 
     async fn append(&self, request_id: &str, seqno: i64, message: pb::AgentClientMessage) {
+        self.append_bytes(request_id, seqno, message.encode_to_vec())
+            .await;
+    }
+
+    async fn append_bytes(&self, request_id: &str, seqno: i64, data_binary: Vec<u8>) {
         let append = ai::BidiAppendRequest {
             request_id: Some(ai::BidiRequestId {
                 request_id: request_id.into(),
             }),
             append_seqno: seqno,
             data: String::new(),
-            data_binary: message.encode_to_vec(),
+            data_binary,
         };
         let body = connect::encode_message(&append).unwrap();
         let response = self
@@ -475,6 +480,7 @@ enum TurnAction {
     Cancel,
     Crash,
     Eof,
+    ControlError,
 }
 
 #[derive(Default)]
@@ -569,6 +575,16 @@ async fn drive_message_with_gate(
                                     }
                                     TurnAction::Eof => {
                                         harness.registry.bridge().close_input().await.unwrap();
+                                    }
+                                    TurnAction::ControlError => {
+                                        // Unknown protobuf field 15: valid Rust Bidi payload,
+                                        // empty AgentClientMessage for the Node dispatcher.
+                                        harness
+                                            .append_bytes(request_id, seqno, vec![0x78, 0x01])
+                                            .await;
+                                        seqno += 1;
+                                        tokio::time::sleep(Duration::from_millis(150)).await;
+                                        harness.release.notify_waiters();
                                     }
                                 }
                             }
@@ -736,6 +752,26 @@ async fn provider_error_ends_the_turn_error() {
     let calls = harness.store.llm_calls(10).await.unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].status, "error");
+}
+
+#[tokio::test]
+async fn generic_control_error_during_a_live_turn_does_not_terminate_it() {
+    let harness = harness(ProviderMode::Hold).await;
+    let output = drive_turn(
+        &harness,
+        "request-control-error",
+        Some(TurnAction::ControlError),
+    )
+    .await;
+    assert_eq!(output.text, "first second", "{:?}", output.terminal);
+    assert!(output
+        .terminal
+        .as_ref()
+        .is_some_and(|value| value.get("error").is_none()));
+    assert_eq!(harness.requests.load(Ordering::SeqCst), 1);
+    let calls = harness.store.llm_calls(10).await.unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].status, "completed");
 }
 
 #[tokio::test]
@@ -1013,6 +1049,25 @@ async fn node_crash_fails_the_old_lifecycle_and_a_new_request_starts_cleanly() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].status, "interrupted");
     let old_invocation = calls[0].invocation_id.clone();
+    let handle = harness
+        .registry
+        .local("request-crash")
+        .await
+        .expect("crash terminal route is retained for replay");
+    let mut replay = handle.subscribe().expect("terminal replay is available");
+    let mut terminals = 0;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(1), replay.recv()).await {
+            Ok(Some(frame)) => {
+                if connect::is_end_stream(&frame) {
+                    terminals += 1;
+                }
+            }
+            Ok(None) => break,
+            Err(_) => panic!("crash replay did not close"),
+        }
+    }
+    assert_eq!(terminals, 1, "process loss publishes exactly one terminal");
 
     let release_second = async {
         tokio::time::timeout(Duration::from_secs(10), async {

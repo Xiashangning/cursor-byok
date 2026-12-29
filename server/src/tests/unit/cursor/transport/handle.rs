@@ -209,7 +209,7 @@ async fn a_late_client_kv_reply_is_dropped_and_not_forwarded() {
 async fn a_terminal_old_turn_marks_the_route_terminal() {
     let handle = TransportHandle::pending("request-terminal", "session", "turn");
     assert!(!handle.is_terminal());
-    handle.fail_terminal("switch-retry-required");
+    handle.fail_terminal("switch-retry-required").await;
     assert!(handle.is_terminal());
     tokio::time::timeout(std::time::Duration::from_secs(1), handle.wait_terminal())
         .await
@@ -439,9 +439,15 @@ fn runtime_connect_errors_retain_category_and_details_on_the_client_stream() {
     ] {
         let wire = OutboundFrame::from_node(FrameType::TurnEnd, "l")
             .string("request_id", "r")
+            .string("session_id", "s")
             .string("turn_id", "t")
             .string("event_id", "1")
-            .string("status", "error")
+            .string("outcome", "error")
+            .string("reason", "provider-failure")
+            .value(
+                "drain",
+                serde_json::json!({"status": "drained", "pending_exec_ids": []}),
+            )
             .value("usage", serde_json::Value::Null)
             .value(
                 "error",
@@ -603,4 +609,446 @@ async fn failed_prelude_flush_releases_delivery_for_new_messages() {
         *attempted.lock().unwrap(),
         [b"old".to_vec(), b"new".to_vec()]
     );
+}
+
+#[tokio::test]
+async fn send_client_message_keeps_cancel_action_bytes_and_skips_a_control_cancel() {
+    let handle = TransportHandle::pending("request-attach", "session-attach", "turn-attach");
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let send = {
+        let sent = Arc::clone(&sent);
+        Arc::new(
+            move |bytes: Vec<u8>| -> futures_util::future::BoxFuture<'static, crate::Result<()>> {
+                let sent = Arc::clone(&sent);
+                Box::pin(async move {
+                    sent.lock().unwrap().push(bytes);
+                    Ok(())
+                })
+            },
+        ) as crate::local_loop::bridge::test::ClientSend
+    };
+    let (turn, _frames) = test_turn(send).await;
+    handle.attach(Arc::new(turn)).await;
+
+    let bytes = pb::AgentClientMessage {
+        message: Some(pb::agent_client_message::Message::ConversationAction(
+            pb::ConversationAction {
+                action: Some(pb::conversation_action::Action::CancelAction(
+                    pb::CancelAction {
+                        reason: "user".into(),
+                        interrupted_pending_tool_call_resolutions: Some(
+                            pb::InterruptedPendingToolCallResolutions {
+                                resolutions: vec![pb::InterruptedPendingToolCallResolution {
+                                    tool_call_id: "task-call-1".into(),
+                                    resolution: Some(
+                                        pb::interrupted_pending_tool_call_resolution::Resolution::TaskResult(
+                                            pb::TaskResult {
+                                                result: Some(pb::task_result::Result::Success(
+                                                    pb::TaskSuccess::default(),
+                                                )),
+                                            },
+                                        ),
+                                    ),
+                                }],
+                            },
+                        ),
+                    },
+                )),
+                ..Default::default()
+            },
+        )),
+    }
+    .encode_to_vec();
+
+    handle.send_client_message(bytes.clone()).await.unwrap();
+
+    assert_eq!(*sent.lock().unwrap(), [bytes]);
+    assert!(
+        handle.cancel_reasons_for_test().is_empty(),
+        "client CancelAction bytes must not enter the control-cancel path"
+    );
+}
+
+fn node_turn_frame(value: serde_json::Value) -> crate::local_loop::Frame {
+    let body = serde_json::to_vec(&value).unwrap();
+    let mut wire = Vec::with_capacity(body.len() + 4);
+    wire.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    wire.extend_from_slice(&body);
+    crate::local_loop::ipc::decode_frame(&wire, crate::local_loop::ipc::Direction::NodeToRust)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_generic_control_error_during_a_live_turn_is_not_terminal() {
+    let handle = TransportHandle::pending("request-live", "session-live", "turn-live");
+    let mut output = handle.subscribe().unwrap();
+    let send = Arc::new(|_| {
+        Box::pin(async { Ok(()) }) as futures_util::future::BoxFuture<'static, crate::Result<()>>
+    }) as crate::local_loop::bridge::test::ClientSend;
+    let (turn, sender) = test_turn(send).await;
+    handle.attach(Arc::new(turn)).await;
+
+    let error = node_turn_frame(serde_json::json!({
+        "protocol_version": 2,
+        "type": "error",
+        "lifecycle_id": "l",
+        "code": "protocol-error",
+        "message": "control only",
+        "retry": "never",
+        "request_id": "request-live",
+        "turn_id": "turn-live"
+    }));
+    sender.send(error).await.unwrap();
+    let message = node_turn_frame(serde_json::json!({
+        "protocol_version": 2,
+        "type": "server_message",
+        "lifecycle_id": "l",
+        "request_id": "request-live",
+        "session_id": "session-live",
+        "turn_id": "turn-live",
+        "event_id": "1",
+        "data_base64": ""
+    }));
+    sender.send(message).await.unwrap();
+    let terminal = node_turn_frame(serde_json::json!({
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "l",
+        "request_id": "request-live",
+        "session_id": "session-live",
+        "turn_id": "turn-live",
+        "event_id": "2",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": {"status": "drained", "pending_exec_ids": []},
+        "usage": null,
+        "error": null
+    }));
+    sender.send(terminal).await.unwrap();
+
+    let mut frames = Vec::new();
+    while let Ok(Some(frame)) =
+        tokio::time::timeout(std::time::Duration::from_secs(1), output.recv()).await
+    {
+        frames.push(frame);
+        if connect::is_end_stream(frames.last().unwrap()) {
+            break;
+        }
+    }
+    assert!(
+        frames.len() >= 2,
+        "the server message must be delivered before the terminal"
+    );
+    let last = frames.last().unwrap();
+    assert!(connect::is_end_stream(last));
+    assert_eq!(handle.terminal().as_deref(), Some(last.as_ref()));
+}
+
+#[tokio::test]
+async fn a_claimed_failure_terminal_ignores_a_late_turn_end() {
+    let handle = TransportHandle::pending("request-claimed", "session-claimed", "turn-claimed");
+    let mut output = handle.subscribe().unwrap();
+    handle.fail_terminal("pre-dispatch failure").await;
+    let terminal = tokio::time::timeout(std::time::Duration::from_secs(1), output.recv())
+        .await
+        .expect("failure terminal is emitted")
+        .expect("output frame");
+    assert_eq!(handle.terminal().as_deref(), Some(terminal.as_ref()));
+
+    let send = Arc::new(|_| {
+        Box::pin(async { Ok(()) }) as futures_util::future::BoxFuture<'static, crate::Result<()>>
+    }) as crate::local_loop::bridge::test::ClientSend;
+    let (turn, sender) = test_turn(send).await;
+    handle.attach(Arc::new(turn)).await;
+    let late = node_turn_frame(serde_json::json!({
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "l",
+        "request_id": "request-claimed",
+        "session_id": "session-claimed",
+        "turn_id": "turn-claimed",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": {"status": "drained", "pending_exec_ids": []},
+        "usage": null,
+        "error": null
+    }));
+    sender.send(late).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        handle.terminal().as_deref(),
+        Some(terminal.as_ref()),
+        "a late turn_end must not replace the claimed failure terminal"
+    );
+    match tokio::time::timeout(std::time::Duration::from_millis(100), output.recv()).await {
+        Err(_) | Ok(None) => {}
+        Ok(Some(_)) => panic!("a second terminal was emitted"),
+    }
+}
+
+#[tokio::test]
+async fn before_terminal_returns_the_worktree_cleanup_outcome() {
+    let handle = TransportHandle::pending("request-outcome", "session-outcome", "turn-outcome");
+    handle.on_before_terminal(|_, _, _| {
+        Box::pin(async { crate::worktree::WorktreeCleanupOutcome::RetainedDirty })
+    });
+    assert_eq!(
+        handle.run_before_terminal(false, false, false).await,
+        Some(crate::worktree::WorktreeCleanupOutcome::RetainedDirty)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hanging_before_terminal_callback_is_bounded_on_the_failure_path() {
+    let handle = TransportHandle::pending("request-cleanup", "session-cleanup", "turn-cleanup");
+    let mut output = handle.subscribe().unwrap();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    handle.on_before_terminal(move |_, _, _| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(std::future::pending::<
+            crate::worktree::WorktreeCleanupOutcome,
+        >())
+    });
+    let started = tokio::time::Instant::now();
+    handle.fail_terminal("pre-dispatch failure").await;
+    assert!(started.elapsed() >= crate::worktree::WORKTREE_CLEANUP_BUDGET);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let terminal = output
+        .recv()
+        .await
+        .expect("terminal is published after the bound");
+    assert!(connect::is_end_stream(&terminal));
+    handle.fail_terminal("second failure").await;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_hanging_before_terminal_callback_is_bounded_on_the_normal_pump() {
+    let handle = TransportHandle::pending("request-pump", "session-pump", "turn-pump");
+    handle.set_before_terminal_budget_for_test(std::time::Duration::from_millis(20));
+    let mut output = handle.subscribe().unwrap();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    handle.on_before_terminal(move |_, _, _| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(std::future::pending::<
+            crate::worktree::WorktreeCleanupOutcome,
+        >())
+    });
+    let send = Arc::new(|_| {
+        Box::pin(async { Ok(()) }) as futures_util::future::BoxFuture<'static, crate::Result<()>>
+    }) as crate::local_loop::bridge::test::ClientSend;
+    let (turn, sender) = test_turn(send).await;
+    handle.attach(Arc::new(turn)).await;
+    let terminal = node_turn_frame(serde_json::json!({
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "l",
+        "request_id": "request-pump",
+        "session_id": "session-pump",
+        "turn_id": "turn-pump",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": {"status": "drained", "pending_exec_ids": []},
+        "usage": null,
+        "error": null
+    }));
+    let started = tokio::time::Instant::now();
+    sender.send(terminal).await.unwrap();
+    let mut last = None;
+    while let Some(frame) = output.recv().await {
+        let ended = connect::is_end_stream(&frame);
+        last = Some(frame);
+        if ended {
+            break;
+        }
+    }
+    assert!(
+        last.is_some(),
+        "a terminal must still be published after the bound"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_millis(20));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn turn_end_drain_controls_cleanup_safety_through_the_real_pump() {
+    for (outcome, reason, error, drain, expected_completed, expected_safe) in [
+        (
+            "cancelled",
+            "user",
+            serde_json::json!({"code": "request-cancelled", "message": "cancelled", "retry": "never"}),
+            serde_json::json!({"status": "drained", "pending_exec_ids": []}),
+            false,
+            true,
+        ),
+        (
+            "cancelled",
+            "lifecycle-ended",
+            serde_json::json!({"code": "request-cancelled", "message": "cancelled", "retry": "never"}),
+            serde_json::json!({"status": "timeout", "pending_exec_ids": [7]}),
+            false,
+            false,
+        ),
+        (
+            "cancelled",
+            "client-disconnected",
+            serde_json::json!({"code": "client-disconnected", "message": "client disconnected", "retry": "never"}),
+            serde_json::json!({"status": "disconnected", "pending_exec_ids": [7]}),
+            false,
+            false,
+        ),
+        (
+            "completed",
+            "completed",
+            serde_json::Value::Null,
+            serde_json::json!({"status": "timeout", "pending_exec_ids": [7]}),
+            true,
+            false,
+        ),
+    ] {
+        let handle = TransportHandle::pending("request-drain", "session-drain", "turn-drain");
+        let mut output = handle.subscribe().unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let observed = Arc::clone(&seen);
+        handle.on_before_terminal(move |completed, process_lost, cleanup_safe| {
+            *observed.lock().unwrap() = Some((completed, process_lost, cleanup_safe));
+            Box::pin(async { crate::worktree::WorktreeCleanupOutcome::Cleaned })
+        });
+        let send = Arc::new(|_| {
+            Box::pin(async { Ok(()) })
+                as futures_util::future::BoxFuture<'static, crate::Result<()>>
+        }) as crate::local_loop::bridge::test::ClientSend;
+        let (turn, sender) = test_turn(send).await;
+        handle.attach(Arc::new(turn)).await;
+        let terminal = node_turn_frame(serde_json::json!({
+            "protocol_version": 2,
+            "type": "turn_end",
+            "lifecycle_id": "l",
+            "request_id": "request-drain",
+            "session_id": "session-drain",
+            "turn_id": "turn-drain",
+            "event_id": "1",
+            "outcome": outcome,
+            "reason": reason,
+            "drain": drain,
+            "usage": null,
+            "error": error
+        }));
+        sender.send(terminal).await.unwrap();
+        let mut framed = false;
+        while let Some(frame) = output.recv().await {
+            if connect::is_end_stream(&frame) {
+                framed = true;
+                break;
+            }
+        }
+        assert!(framed, "terminal was not published for {drain}");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some((expected_completed, false, expected_safe)),
+            "{drain}"
+        );
+        assert_eq!(handle.turn_end_cleanup_safe(), expected_safe, "{drain}");
+    }
+}
+
+fn turn_end_value(
+    outcome: &str,
+    reason: &str,
+    drain: serde_json::Value,
+    error: serde_json::Value,
+) -> crate::local_loop::Frame {
+    node_turn_frame(serde_json::json!({
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "l",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": outcome,
+        "reason": reason,
+        "drain": drain,
+        "usage": null,
+        "error": error
+    }))
+}
+
+#[test]
+fn turn_end_external_mapping_stays_frozen_for_reasons_and_drain() {
+    for drain in [
+        serde_json::json!({"status": "drained", "pending_exec_ids": []}),
+        serde_json::json!({"status": "timeout", "pending_exec_ids": [7]}),
+        serde_json::json!({"status": "disconnected", "pending_exec_ids": [7]}),
+    ] {
+        let frame = turn_end_value("completed", "completed", drain, serde_json::Value::Null);
+        assert_eq!(
+            super::terminal_frame(&frame, false),
+            connect::encode_end_stream()
+        );
+    }
+    for reason in [
+        "user",
+        "client-disconnected",
+        "model-switch",
+        "shutdown",
+        "superseded",
+        "lifecycle-ended",
+        "timeout",
+    ] {
+        let frame = turn_end_value(
+            "cancelled",
+            reason,
+            serde_json::json!({"status": "drained", "pending_exec_ids": []}),
+            serde_json::json!({"code": "request-cancelled", "message": "cancelled", "retry": "never"}),
+        );
+        let terminal = super::terminal_frame(&frame, false);
+        let value: serde_json::Value = serde_json::from_slice(&terminal[5..]).unwrap();
+        assert_eq!(value["error"]["code"], "canceled", "{reason}");
+    }
+    for (reason, code, expected) in [
+        ("provider-failure", "unavailable", "unavailable"),
+        ("protocol-failure", "protocol-error", "internal"),
+        ("recovery-timeout", "unavailable", "unavailable"),
+        ("internal-error", "internal", "internal"),
+    ] {
+        let error = serde_json::json!({
+            "code": code, "message": "failed", "retry": "new-request"
+        });
+        let frame = turn_end_value(
+            "error",
+            reason,
+            serde_json::json!({"status": "drained", "pending_exec_ids": []}),
+            error,
+        );
+        let terminal = super::terminal_frame(&frame, false);
+        let value: serde_json::Value = serde_json::from_slice(&terminal[5..]).unwrap();
+        assert_eq!(value["error"]["code"], expected, "{reason}");
+        assert_eq!(value["error"]["message"], "failed", "{reason}");
+    }
+    let provider = turn_end_value(
+        "error",
+        "provider-failure",
+        serde_json::json!({"status": "drained", "pending_exec_ids": []}),
+        serde_json::json!({"code": "unavailable", "message": "upstream", "retry": "new-request"}),
+    );
+    assert!(!super::is_process_loss_terminal(&provider));
+    let process_loss = turn_end_value(
+        "error",
+        "protocol-failure",
+        serde_json::json!({"status": "not_applicable", "pending_exec_ids": []}),
+        serde_json::json!({"code": "unavailable", "message": "local-loop-unavailable", "retry": "new-request"}),
+    );
+    assert!(super::is_process_loss_terminal(&process_loss));
+    let shutdown_timeout = turn_end_value(
+        "error",
+        "protocol-failure",
+        serde_json::json!({"status": "not_applicable", "pending_exec_ids": []}),
+        serde_json::json!({"code": "unavailable", "message": "local-loop-shutdown-timeout", "retry": "new-request"}),
+    );
+    assert!(super::is_process_loss_terminal(&shutdown_timeout));
 }

@@ -12,6 +12,7 @@ use std::{
 
 pub mod checkpoint;
 mod lifecycle;
+pub mod target;
 pub use lifecycle::{SourceContext, SwitchAcceptance};
 
 use crate::{
@@ -293,7 +294,7 @@ pub async fn cancel_local_source(
         });
     }
     handle.mark_switch_cancel();
-    let reply = registry
+    let reply = match registry
         .bridge()
         .finish_model_switch(
             &source.request_id,
@@ -301,12 +302,32 @@ pub async fn cancel_local_source(
             &ticket.switch_id,
             ticket.revision,
         )
-        .await?;
+        .await
+    {
+        Ok(reply) => reply,
+        Err(error) => {
+            handle.clear_switch_cancel();
+            return Err(error);
+        }
+    };
     if reply.frame.kind() == FrameType::Error {
+        handle.clear_switch_cancel();
         return Err(switch_frame_error(&reply.frame));
     }
-    let result = parse_switch_result(&reply.frame)?;
-    let blobs = validate_bridge_blobs(reply.blobs)?;
+    let result = match parse_switch_result(&reply.frame) {
+        Ok(result) => result,
+        Err(error) => {
+            handle.clear_switch_cancel();
+            return Err(error);
+        }
+    };
+    let blobs = match validate_bridge_blobs(reply.blobs) {
+        Ok(blobs) => blobs,
+        Err(error) => {
+            handle.clear_switch_cancel();
+            return Err(error);
+        }
+    };
     tokio::time::timeout(std::time::Duration::from_secs(30), handle.wait_terminal())
         .await
         .map_err(|_| {
@@ -380,27 +401,6 @@ pub fn parse_switch_result(frame: &crate::local_loop::Frame) -> Result<SwitchRes
     })
 }
 
-pub struct BarrierResult {
-    pub session_id: Option<String>,
-    pub last_event_id: Option<String>,
-    pub history: Option<Vec<u8>>,
-}
-
-pub fn parse_barrier_result(frame: &crate::local_loop::Frame) -> Result<BarrierResult> {
-    if frame.kind() == FrameType::Error {
-        return Err(switch_frame_error(frame));
-    }
-    if let Some(error) = frame.bridge_error() {
-        return Err(result_error(error));
-    }
-    let history = frame.binary().map(Vec::from);
-    Ok(BarrierResult {
-        session_id: frame.string("session_id").map(str::to_owned),
-        last_event_id: frame.string("last_event_id").map(str::to_owned),
-        history,
-    })
-}
-
 fn result_error(error: crate::local_loop::ipc::BridgeError) -> Error {
     if error.code == "stale-request" || error.code == "switch-conflict" {
         return Error::Protocol(format!("{}: {}", error.code, error.message));
@@ -421,24 +421,6 @@ fn switch_frame_error(frame: &crate::local_loop::Frame) -> Error {
             .or_else(|| frame.string("message").map(str::to_owned))
             .unwrap_or_else(|| "model switch failed".into())
     ))
-}
-
-/// A Local target reuses the session identity; the caller decides whether a
-/// barrier opened it. This helper creates the pre-dispatch route used for
-/// client KV GETs during an Official→Local barrier. The first append seqno is
-/// consumed here, before any barrier GET can race it, so a fast client reply
-/// is contiguous instead of waiting for a frame the inbox never sees.
-pub async fn pre_dispatch_handle(
-    registry: &TransportRegistry,
-    request_id: &str,
-    session_id: &str,
-    turn_id: &str,
-    initial_seqno: i64,
-) -> Arc<TransportHandle> {
-    let handle = TransportHandle::pending(request_id, session_id, turn_id);
-    handle.inbox().mark_initial(initial_seqno);
-    registry.insert_local(handle.clone()).await;
-    handle
 }
 
 #[cfg(test)]

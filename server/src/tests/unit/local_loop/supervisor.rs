@@ -44,10 +44,10 @@ function send(frame) {
   process.stdout.write(Buffer.concat([prefix, body]));
 }
 function ready(msg) {
-  send({ protocol_version: 1, type: "hello_ready", lifecycle_id: msg.lifecycle_id, client_version: MODE === "bad-hello" ? "3.22.12" : "3.27.22", target: msg.target, manifest_sha256: msg.manifest_sha256 });
+  send({ protocol_version: MODE === "v1-hello" ? 1 : 2, type: "hello_ready", lifecycle_id: msg.lifecycle_id, client_version: MODE === "bad-hello" ? "3.22.12" : "3.27.22", target: msg.target, manifest_sha256: msg.manifest_sha256 });
 }
 function responseFrame(lifecycleId, responseTo) {
-  return { protocol_version: 1, type: "checkpoint_result", lifecycle_id: lifecycleId, response_to: responseTo, request_id: "r", switch_id: "switch-1", switch_revision: 1, mode: "export_latest", session_id: "session-1", last_event_id: null, error: null };
+  return { protocol_version: 2, type: "checkpoint_result", lifecycle_id: lifecycleId, response_to: responseTo, request_id: "r", switch_id: "switch-1", switch_revision: 1, mode: "export_latest", session_id: "session-1", last_event_id: null, error: null };
 }
 function handle(msg) {
   if (MODE === "record") fs.appendFileSync(FRAME_LOG, msg.type + "\n");
@@ -56,11 +56,11 @@ function handle(msg) {
     if (MODE === "pollute-before-ready") { process.stdout.write("console.log('pollution')"); return; }
     if (MODE === "bad-frame") { const prefix = Buffer.alloc(4); prefix.writeUInt32BE(100000000, 0); process.stdout.write(prefix); return; }
     if (MODE === "half-frame") { ready(msg); return; }
-    if (MODE === "foreign-hello") { send({ protocol_version: 1, type: "hello_ready", lifecycle_id: "33333333-3333-4333-8333-333333333333", client_version: "3.27.22", target: msg.target, manifest_sha256: msg.manifest_sha256 }); return; }
+    if (MODE === "foreign-hello") { send({ protocol_version: 2, type: "hello_ready", lifecycle_id: "33333333-3333-4333-8333-333333333333", client_version: "3.27.22", target: msg.target, manifest_sha256: msg.manifest_sha256 }); return; }
     if (MODE === "queued-half-frame") {
       ready(msg);
       for (let index = 1; index <= 65; index += 1) {
-        send({ protocol_version: 1, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: String(index), data_base64: "" });
+        send({ protocol_version: 2, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: String(index), data_base64: "" });
       }
       const prefix = Buffer.alloc(4);
       prefix.writeUInt32BE(10, 0);
@@ -74,9 +74,9 @@ function handle(msg) {
     ready(msg);
     if (MODE === "crash") setTimeout(() => process.exit(7), 30);
     if (MODE === "unknown-response") setTimeout(() => send(responseFrame(msg.lifecycle_id, 1)), 30);
-    if (MODE === "echo") setTimeout(() => send({ protocol_version: 1, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: "1", data_base64: Buffer.from("payload").toString("base64") }), 30);
-    if (MODE === "unknown-frame") setTimeout(() => { send({ protocol_version: 1, type: "future_frame", lifecycle_id: msg.lifecycle_id }); send({ protocol_version: 1, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: "2", data_base64: "" }); }, 30);
-    if (MODE === "foreign-frame") setTimeout(() => { send({ protocol_version: 1, type: "server_message", lifecycle_id: "33333333-3333-4333-8333-333333333333", request_id: "r", session_id: "s", turn_id: "t", event_id: "1", data_base64: "" }); send({ protocol_version: 1, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: "2", data_base64: "" }); }, 30);
+    if (MODE === "echo") setTimeout(() => send({ protocol_version: 2, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: "1", data_base64: Buffer.from("payload").toString("base64") }), 30);
+    if (MODE === "unknown-frame") setTimeout(() => { send({ protocol_version: 2, type: "future_frame", lifecycle_id: msg.lifecycle_id }); send({ protocol_version: 2, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: "2", data_base64: "" }); }, 30);
+    if (MODE === "foreign-frame") setTimeout(() => { send({ protocol_version: 2, type: "server_message", lifecycle_id: "33333333-3333-4333-8333-333333333333", request_id: "r", session_id: "s", turn_id: "t", event_id: "1", data_base64: "" }); send({ protocol_version: 2, type: "server_message", lifecycle_id: msg.lifecycle_id, request_id: "r", session_id: "s", turn_id: "t", event_id: "2", data_base64: "" }); }, 30);
     return;
   }
   if (msg.type === "client_message" && MODE === "half-frame") {
@@ -93,7 +93,7 @@ function handle(msg) {
   }
   if (msg.type === "shutdown") {
     if (["stubborn", "no-ack", "exit-on-eof", "no-read"].includes(MODE)) return;
-    send({ protocol_version: 1, type: "shutdown_ack", lifecycle_id: msg.lifecycle_id, status: "closed" });
+    send({ protocol_version: 2, type: "shutdown_ack", lifecycle_id: msg.lifecycle_id, response_to: msg.correlation_id, status: "clean", turns: [], error: null });
     setTimeout(() => process.exit(0), 20);
   }
 }
@@ -1062,6 +1062,20 @@ async fn foreign_hello_ready_is_rejected() {
         Err(error) => error.to_string(),
     };
     assert!(error.contains("lifecycle-mismatch"), "{error}");
+    let _lease = acquire_eventually(&fixture.options.data_dir).await;
+}
+
+#[tokio::test]
+async fn v1_hello_ready_is_rejected_fatally_without_v1_fallback() {
+    let fixture = Fixture::new("v1-hello");
+    let error = match fixture.spawn().await {
+        Ok(lifecycle) => {
+            let _ = lifecycle.shutdown("test").await;
+            "unexpected success".to_owned()
+        }
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("stdout-protocol-error"), "{error}");
     let _lease = acquire_eventually(&fixture.options.data_dir).await;
 }
 

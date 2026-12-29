@@ -21,12 +21,13 @@ support/cursor-local-loop/
 ├── bridge/
 │   ├── entrypoint.cjs             # process assembly; creates the bridge
 │   ├── main.cjs                   # frames, dispatch, EOF, inherited lock fd
-│   ├── protocol.cjs               # 29 frame schemas, bounds, correlation, queues
+│   ├── protocol.cjs               # 31 frame v2 schemas, bounds, correlation, queues
 │   ├── sessions.cjs               # official sessions, turns, cancel, steer
-│   ├── run.cjs                    # one Run: AgentClientMessage ↔ serveRun
-│   ├── transport.cjs              # storage admission, turn resources, HostTurn
+│   ├── run.cjs                    # AgentClientMessage ↔ serveRun adapter
+│   ├── transport.cjs              # host RPC and barrier facade
+│   ├── turn.cjs                   # HostTurn owner: hosted sessions, storage, admission, lease, cancel/drain, turn_end, close
 │   ├── storage.cjs                # input validation and single consume
-│   ├── switch.cjs                 # switch barrier, cancellation, blob forwarding
+│   ├── switch.cjs                 # switch barrier, checkpoint export, blob forwarding
 │   ├── inference.cjs              # RunInference proxy and finish dedupe
 │   ├── agent_tools.cjs            # WebSearch/WebFetch IPC
 │   ├── client_blobs.cjs           # checkpoint blob mirroring
@@ -55,12 +56,10 @@ reconstructs the output and compares it byte for byte.
 Rust supervisor
   → length-prefixed JSON/base64 frames on Node stdin
   → bridge/main.cjs (assembled by bridge/entrypoint.cjs)
+     ├─ turn.cjs → HostTurn admission, resource lease, cancel/drain, turn_end, close
      ├─ sessions.cjs → official createSession/sendAction/interruptTurn
-     │    └─ transport.cjs → storage admission, resource lease, HostTurn
-     ├─ run.cjs → one independent Run → extracted serveRun
-     │    ├─ services.agentClient.run wrapper → hosted session → AgentHostStorage
-     │    ├─ background_shells.cjs → Exec shell identity and cleanup
-     │    └─ subscribeExecEvents → Rust (read-only observer)
+     │    └─ run.cjs → AgentClientMessage ↔ serveRun adapter
+     ├─ transport.cjs → host session/barrier RPC facade
      ├─ switch.cjs + patches → checkpoint barrier and model-switch validation
      ├─ inference.cjs → RunInference frames
      └─ agent_tools.cjs → WebSearch/WebFetch IPC

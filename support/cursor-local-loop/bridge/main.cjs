@@ -11,12 +11,14 @@ const {
   BoundedQueue,
   BridgeProtocolError,
   protocolError,
+  bridgeError,
   truncateUtf8,
 } = require("./protocol.cjs");
 
 const CLIENT_VERSION = "3.27.22";
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DEFAULT_CLOSE_TIMEOUT_MS = 30_000;
+const SHUTDOWN_CLOSE_TIMEOUT_MS = 7_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 const APPLICATION_METHODS = {
@@ -157,6 +159,8 @@ class Bridge {
     this.switchTasks = new Set();
     this.maxSwitchTasks = options.maxQueueFrames ?? MAX_QUEUE_FRAMES;
     this.fatalError = null;
+    this.readWaiter = null;
+    this.inputIterator = null;
     this.restoreConsole = null;
   }
 
@@ -313,6 +317,10 @@ class Bridge {
   #fail(error) {
     this.fatalError = normalizeError(error);
     this.tasks.close();
+    const waiter = this.readWaiter;
+    this.readWaiter = null;
+    waiter?.resolve({ fatal: true });
+    this.inputIterator?.return?.().catch(() => {});
     this.input.destroy?.();
   }
 
@@ -436,46 +444,173 @@ class Bridge {
     this.logger(`bridge: peer error ${frame.code}: ${frame.message}`);
   }
 
-  async close(reason = { code: "lifecycle-ended", message: "bridge closing" }, options = {}) {
-    if (this.closePromise) return this.closePromise;
-    this.phase = "closing";
-    this.tasks.finish();
-    this.responses.rejectAll(protocolError("shutdown-in-progress", "bridge closed"));
-    const closeWriter = options.closeWriter !== false;
-    this.closePromise = (async () => {
-      const timeout = new Promise((_resolve, reject) => {
-        const timer = setTimeout(
+  async #closeAll(reason, timeoutMs = this.closeTimeoutMs) {
+    let closeError = null;
+    const capture = (error) => {
+      if (!closeError) closeError = normalizeError(error);
+    };
+    const bounded = timeoutMs < this.closeTimeoutMs;
+    const started = Date.now();
+    const remaining = () => Math.max(1, timeoutMs - (Date.now() - started));
+    const withDeadline = async (ms, start) => {
+      let timer = null;
+      const deadline = new Promise((_resolve, reject) => {
+        timer = setTimeout(
           () => reject(protocolError("protocol-error", "bridge dispatch did not settle during close", {
             fatal: true,
           })),
-          this.closeTimeoutMs,
+          Math.max(1, ms),
         );
         timer.unref?.();
       });
-      await Promise.race([this.dispatchPromise || Promise.resolve(), timeout]);
-      await this.application.run.close(reason);
-      await Promise.race([Promise.all(this.switchTasks), timeout]);
-      await this.application.host.closeLifecycle(reason);
-      await this.application.inference?.closeLifecycle(reason);
-      await this.application.close(reason);
-      if (closeWriter) this.writer.close();
+      try {
+        return await Promise.race([Promise.resolve().then(start), deadline]);
+      } catch (error) {
+        capture(error);
+        return undefined;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    let initialTurns = [];
+    if (typeof this.application.run.activeTurnSummary === "function") {
+      try {
+        initialTurns = this.application.run.activeTurnSummary();
+      } catch {
+        initialTurns = [];
+      }
+    }
+    let turns = [];
+    const dispatchPromise = this.dispatchPromise || Promise.resolve();
+    const settleQuietly = async (ms, promise) => {
+      let timer = null;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), Math.max(1, ms));
+        timer.unref?.();
+      });
+      try {
+        return await Promise.race([promise.then(() => true), timeout]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+    const earlyDispatch = await settleQuietly(
+      Math.min(bounded ? 100 : 250, remaining()),
+      dispatchPromise,
+    );
+    const cleanupReserve = bounded ? Math.min(750, Math.max(1, remaining())) : 0;
+    const runBudget = bounded
+      ? Math.min(5_500, Math.max(1, remaining() - cleanupReserve))
+      : Math.max(1, remaining());
+    const runTimeout = Math.max(1, runBudget - (bounded ? 200 : 0));
+    const runResult = await withDeadline(runBudget, () =>
+      this.application.run.close(reason, { timeoutMs: runTimeout }));
+    if (initialTurns.length > 0) turns = initialTurns;
+    else if (runResult && Array.isArray(runResult.turns)) turns = runResult.turns;
+    if (!earlyDispatch) {
+      const dispatchWait = bounded
+        ? Math.min(500, Math.max(1, remaining() - cleanupReserve))
+        : Math.max(1, remaining());
+      await withDeadline(dispatchWait, () => dispatchPromise);
+    }
+    const switchBudget = Math.max(1, remaining() - cleanupReserve);
+    await withDeadline(switchBudget, () => Promise.all(this.switchTasks));
+    const cleanupBudget = Math.max(1, remaining());
+    const cleanupStarted = Date.now();
+    const cleanupRemaining = () => Math.max(1, cleanupBudget - (Date.now() - cleanupStarted));
+    await withDeadline(cleanupRemaining(), () => this.application.host.closeLifecycle(reason));
+    await withDeadline(cleanupRemaining(), () => this.application.inference?.closeLifecycle(reason));
+    await withDeadline(cleanupRemaining(), () => this.application.close(reason));
+    const unsettled = turns.some((turn) => turn.settlement !== "settled");
+    const nonDrained = turns.some((turn) =>
+      turn.drain_status === "timeout" || turn.drain_status === "disconnected");
+    if (closeError || unsettled) {
+      const source = closeError || protocolError("protocol-error", "one or more turns did not settle during shutdown");
+      return {
+        status: "failed",
+        turns,
+        error: bridgeError(source.code || "shutdown-failed", source.message || "shutdown failed", source.retry || "never"),
+      };
+    }
+    if (nonDrained) {
+      const code = turns.some((turn) => turn.drain_status === "timeout")
+        ? "exec-drain-timeout" : "client-disconnected";
+      return {
+        status: "forced",
+        turns,
+        error: bridgeError(code, "shutdown finished with non-drained turns", "never"),
+      };
+    }
+    return { status: "clean", turns, error: null };
+  }
+
+  #startClose(reason, closeWriter, options = {}) {
+    if (this.closePromise) return this.closePromise;
+    this.phase = "closing";
+    this.tasks.finish();
+    this.application.run.beginClose?.();
+    this.responses.rejectAll(protocolError("shutdown-in-progress", "bridge closed"));
+    const timeoutMs = Math.min(this.closeTimeoutMs, options.timeoutMs ?? this.closeTimeoutMs);
+    this.closePromise = (async () => {
+      const outcome = await this.#closeAll(reason, timeoutMs);
+      this.closeOutcome = outcome;
+      if (closeWriter && outcome.status !== "failed") this.writer.close();
       this.phase = "closed";
+      return outcome;
     })();
     return this.closePromise;
   }
 
-  async shutdown(reason) {
-    await this.close(reason, { closeWriter: false });
-    await this.send("shutdown_ack", { status: "closed" });
+  async close(reason = { code: "lifecycle-ended", message: "bridge closing" }, options = {}) {
+    const outcome = await this.#startClose(reason, options.closeWriter !== false, options);
+    if (outcome.status === "failed") {
+      throw protocolError(outcome.error?.code || "shutdown-failed", outcome.error?.message || "bridge close failed", {
+        retry: outcome.error?.retry || "never",
+      });
+    }
+    return outcome;
+  }
+
+  async shutdown(reason, responseTo) {
+    const outcome = await this.#startClose(reason, false, { timeoutMs: SHUTDOWN_CLOSE_TIMEOUT_MS });
+    await this.send("shutdown_ack", {
+      response_to: responseTo,
+      status: outcome.status,
+      turns: outcome.turns,
+      error: outcome.error,
+    });
     this.writer.close();
+  }
+
+  // A single read slot: fatal settles only the read that is currently
+  // blocking, never reactions left behind by earlier reads.
+  #readInput() {
+    const waiter = Promise.withResolvers();
+    this.readWaiter = waiter;
+    this.inputIterator.next().then(
+      (value) => {
+        if (this.readWaiter === waiter) this.readWaiter = null;
+        waiter.resolve(value);
+      },
+      (error) => {
+        if (this.readWaiter === waiter) this.readWaiter = null;
+        waiter.reject(error);
+      },
+    );
+    return waiter.promise;
   }
 
   async run() {
     this.restoreConsole = redirectConsoleToStderr();
     this.dispatchPromise = this.#dispatchLoop();
+    this.inputIterator = this.input[Symbol.asyncIterator]();
     try {
-      for await (const chunk of this.input) {
+      for (;;) {
         if (this.fatalError) break;
+        const next = await this.#readInput();
+        if (next.fatal || this.fatalError) break;
+        if (next.done) break;
+        const chunk = next.value;
         this.reader.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
         for (;;) {
           let frame;
@@ -505,8 +640,8 @@ class Bridge {
             continue;
           }
           if (frame.type === "shutdown") {
-            await this.shutdown(frame.reason);
-            return this.fatalError ? 1 : 0;
+            await this.shutdown(frame.reason, frame.correlation_id);
+            return this.fatalError || this.closeOutcome?.status === "failed" ? 1 : 0;
           }
           if (frame.response_to !== undefined) {
             this.#deliverResponse(frame);
@@ -537,7 +672,14 @@ class Bridge {
       return 1;
     } finally {
       this.tasks.close();
-      await this.dispatchPromise?.catch(() => {});
+      try {
+        this.inputIterator?.return?.().catch(() => {});
+      } catch {}
+      if (this.closeOutcome?.status === "failed") {
+        this.dispatchPromise?.catch(() => {});
+      } else {
+        await this.dispatchPromise?.catch(() => {});
+      }
       this.writer.close();
       this.restoreConsole?.();
       this.restoreConsole = null;

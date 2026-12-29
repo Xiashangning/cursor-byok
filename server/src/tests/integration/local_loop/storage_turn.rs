@@ -396,8 +396,8 @@ impl Harness {
                 cursor_server::local_loop::FrameType::TurnEnd => {
                     let mut value = serde_json::Map::new();
                     value.insert(
-                        "status".into(),
-                        Value::String(frame.string("status").unwrap_or_default().to_owned()),
+                        "outcome".into(),
+                        Value::String(frame.string("outcome").unwrap_or_default().to_owned()),
                     );
                     if let Some(error) = frame.field("error").filter(|error| !error.is_null()) {
                         value.insert("error".into(), error.clone());

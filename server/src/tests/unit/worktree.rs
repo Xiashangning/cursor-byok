@@ -15,6 +15,57 @@ use crate::{
     store::{NewWorktree, Store},
 };
 
+struct NoProvider;
+
+impl crate::provider::Provider for NoProvider {
+    fn stream(
+        &self,
+        _: crate::model::ModelInvocation,
+        _: tokio_util::sync::CancellationToken,
+    ) -> crate::provider::ProviderStream {
+        panic!("the worktree callback test uses an isolated client-message sender")
+    }
+}
+
+fn turn_end_frame(
+    request_id: &str,
+    session_id: &str,
+    turn_id: &str,
+    outcome: &str,
+    reason: &str,
+    drain: serde_json::Value,
+) -> Frame {
+    let error = if outcome == "completed" {
+        serde_json::Value::Null
+    } else {
+        serde_json::json!({
+            "code": "request-cancelled",
+            "message": "cancelled",
+            "retry": "never"
+        })
+    };
+    let value = serde_json::json!({
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "l",
+        "request_id": request_id,
+        "session_id": session_id,
+        "turn_id": turn_id,
+        "event_id": "1",
+        "outcome": outcome,
+        "reason": reason,
+        "drain": drain,
+        "usage": null,
+        "error": error
+    });
+    let body = serde_json::to_vec(&value).unwrap();
+    let mut wire = Vec::with_capacity(body.len() + 4);
+    wire.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    wire.extend_from_slice(&body);
+    crate::local_loop::ipc::decode_frame(&wire, crate::local_loop::ipc::Direction::NodeToRust)
+        .unwrap()
+}
+
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
@@ -334,7 +385,10 @@ async fn ordinary_failure_removes_a_clean_worktree_and_preserves_a_dirty_one() {
         .prepare_child(prepare(&repo, "clean", "r1", "tool-1"))
         .await
         .unwrap();
-    manager.child_turn_ended("clean", "r1", false).await;
+    assert_eq!(
+        manager.child_turn_ended("clean", "r1", false).await,
+        WorktreeCleanupOutcome::Cleaned
+    );
     assert!(!Path::new(&clean.worktree_path).exists());
     assert!(store.worktree("clean").await.unwrap().is_none());
 
@@ -343,9 +397,329 @@ async fn ordinary_failure_removes_a_clean_worktree_and_preserves_a_dirty_one() {
         .await
         .unwrap();
     std::fs::write(Path::new(&dirty.worktree_path).join("dirty.txt"), "x").unwrap();
-    manager.child_turn_ended("dirty", "r2", false).await;
+    assert_eq!(
+        manager.child_turn_ended("dirty", "r2", false).await,
+        WorktreeCleanupOutcome::RetainedDirty
+    );
     assert!(Path::new(&dirty.worktree_path).join("dirty.txt").exists());
     assert!(store.worktree("dirty").await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn remote_cleanup_failure_classifies_failed_and_retains_ownership() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory).await;
+    let remote = FakeRemote::failing("remote-head", "worktree remove");
+    let manager = WorktreeManager::new(
+        store.clone(),
+        directory.path().to_path_buf(),
+        Some(remote.clone()),
+    );
+    let prepared = manager
+        .prepare_child(PrepareChild {
+            remote_handle: None,
+            conversation_id: "remote-child".into(),
+            request_id: "r1".into(),
+            identity: identity("tool-1"),
+            workspace: WorkspaceKind::Remote(remote_target(PathBuf::from("/remote/repo"))),
+        })
+        .await
+        .unwrap();
+    let (sender, committed) = tokio::sync::watch::channel(1_u8);
+    drop(sender);
+    let outcome = manager
+        .settle_local_child_before_terminal(
+            &prepared.record.conversation_id,
+            "r1",
+            false,
+            false,
+            true,
+            committed,
+        )
+        .await;
+    assert!(
+        matches!(
+            &outcome,
+            WorktreeCleanupOutcome::RetainedFailed(reason)
+                if reason.contains("remote git refused: worktree remove")
+        ),
+        "{outcome}"
+    );
+    assert_eq!(remote.unbinds(), vec!["remote-child".to_owned()]);
+    assert!(store.worktree("remote-child").await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn worktree_cleanup_budget_is_total_for_settle_and_remote_release() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory).await;
+    let remote = FakeRemote::new("remote-head");
+    let manager = WorktreeManager::new(
+        store.clone(),
+        directory.path().to_path_buf(),
+        Some(remote.clone()),
+    );
+    manager
+        .prepare_child(PrepareChild {
+            remote_handle: None,
+            conversation_id: "remote-child".into(),
+            request_id: "r1".into(),
+            identity: identity("tool-1"),
+            workspace: WorkspaceKind::Remote(remote_target(PathBuf::from("/remote/repo"))),
+        })
+        .await
+        .unwrap();
+    manager.set_cleanup_budget_for_test(Duration::from_millis(100));
+    for needle in [
+        "worktree list",
+        "status --porcelain",
+        "worktree remove",
+        "for-each-ref",
+        "branch",
+    ] {
+        remote.delay(needle, Duration::from_millis(60));
+    }
+    let (sender, committed) = tokio::sync::watch::channel(1_u8);
+    drop(sender);
+    let started = std::time::Instant::now();
+    let outcome = manager
+        .settle_local_child_before_terminal("remote-child", "r1", false, false, true, committed)
+        .await;
+    let elapsed = started.elapsed();
+    assert_eq!(outcome, WorktreeCleanupOutcome::RetainedTimeout);
+    assert!(
+        elapsed < Duration::from_millis(300),
+        "cleanup exceeded the single total budget: {elapsed:?}"
+    );
+    assert_eq!(remote.unbinds(), vec!["remote-child".to_owned()]);
+    let row = store
+        .worktree("remote-child")
+        .await
+        .unwrap()
+        .expect("ownership row is retained after timeout");
+    assert!(matches!(
+        row.state(),
+        WorktreeState::Incomplete | WorktreeState::Active
+    ));
+    let calls = remote.calls.lock().unwrap().len();
+    tokio::task::yield_now().await;
+    assert_eq!(
+        remote.calls.lock().unwrap().len(),
+        calls,
+        "no detached cleanup work may continue after the timeout"
+    );
+    assert!(
+        manager.inner.operation.try_lock().is_ok(),
+        "the operation lock must not remain held after timeout"
+    );
+}
+
+#[tokio::test]
+async fn cleanup_budget_bounds_the_commit_wait_and_releases_the_remote_channel() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory).await;
+    let remote = FakeRemote::new("remote-head");
+    let manager = WorktreeManager::new(
+        store.clone(),
+        directory.path().to_path_buf(),
+        Some(remote.clone()),
+    );
+    let prepared = manager
+        .prepare_child(PrepareChild {
+            remote_handle: None,
+            conversation_id: "remote-child".into(),
+            request_id: "r1".into(),
+            identity: identity("tool-1"),
+            workspace: WorkspaceKind::Remote(remote_target(PathBuf::from("/remote/repo"))),
+        })
+        .await
+        .unwrap();
+    manager.set_cleanup_budget_for_test(Duration::from_millis(50));
+    let (_sender, committed) = tokio::sync::watch::channel(0_u8);
+    let outcome = manager
+        .settle_local_child_before_terminal("remote-child", "r1", false, false, true, committed)
+        .await;
+    assert_eq!(outcome, WorktreeCleanupOutcome::RetainedTimeout);
+    assert_eq!(remote.unbinds(), vec!["remote-child".to_owned()]);
+    let row = store.worktree("remote-child").await.unwrap().unwrap();
+    assert_eq!(row.active_request_id.as_deref(), Some("r1"));
+    assert_eq!(row.state(), WorktreeState::Active);
+    assert_eq!(
+        prepared.record.worktree_path, row.worktree_path,
+        "the unconverted row keeps its ownership for reconciliation"
+    );
+}
+
+#[tokio::test]
+async fn closed_commit_watch_retains_ownership_without_destructive_cleanup() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = repository(&directory);
+    let (store, manager) = manager(&directory).await;
+    let prepared = manager
+        .prepare_child(prepare(&repo, "child", "r1", "tool-1"))
+        .await
+        .unwrap();
+    let path = PathBuf::from(&prepared.worktree_path);
+    let (sender, committed) = tokio::sync::watch::channel(0_u8);
+    drop(sender);
+    let outcome = manager
+        .settle_local_child_before_terminal("child", "r1", false, false, true, committed)
+        .await;
+    assert!(
+        matches!(
+            &outcome,
+            WorktreeCleanupOutcome::RetainedFailed(reason)
+                if reason == "turn was not committed"
+        ),
+        "{outcome}"
+    );
+    let row = store
+        .worktree("child")
+        .await
+        .unwrap()
+        .expect("closed commit watch must retain ownership");
+    assert_eq!(row.state(), WorktreeState::Active);
+    assert_eq!(row.active_request_id.as_deref(), Some("r1"));
+    assert!(path.is_dir(), "closed commit watch must retain the tree");
+    assert_eq!(
+        manager.settle_count(),
+        0,
+        "closed commit watch must not run destructive cleanup"
+    );
+}
+
+#[tokio::test]
+async fn non_drained_settlement_releases_the_remote_channel_and_retains_active_ownership() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory).await;
+    let remote = FakeRemote::new("remote-head");
+    let manager = WorktreeManager::new(
+        store.clone(),
+        directory.path().to_path_buf(),
+        Some(remote.clone()),
+    );
+    manager
+        .prepare_child(PrepareChild {
+            remote_handle: None,
+            conversation_id: "remote-child".into(),
+            request_id: "r1".into(),
+            identity: identity("tool-1"),
+            workspace: WorkspaceKind::Remote(remote_target(PathBuf::from("/remote/repo"))),
+        })
+        .await
+        .unwrap();
+    let calls_before = remote.calls.lock().unwrap().len();
+    let (sender, committed) = tokio::sync::watch::channel(1_u8);
+    drop(sender);
+    let outcome = manager
+        .settle_local_child_before_terminal("remote-child", "r1", false, false, false, committed)
+        .await;
+    assert!(
+        matches!(
+            &outcome,
+            WorktreeCleanupOutcome::RetainedFailed(reason) if reason == "turn did not drain"
+        ),
+        "{outcome}"
+    );
+    assert_eq!(remote.unbinds(), vec!["remote-child".to_owned()]);
+    assert_eq!(
+        remote.calls.lock().unwrap().len(),
+        calls_before,
+        "non-drained cleanup must not run Git commands against the worktree"
+    );
+    let row = store.worktree("remote-child").await.unwrap().unwrap();
+    assert_eq!(row.state(), WorktreeState::Active);
+    assert_eq!(row.active_request_id.as_deref(), Some("r1"));
+}
+
+#[tokio::test]
+async fn non_drained_turn_end_callback_retains_the_worktree_without_deleting() {
+    for status in ["timeout", "disconnected"] {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = repository(&directory);
+        let (store, manager) = manager(&directory).await;
+        let prepared = manager
+            .prepare_child(prepare(&repo, "child", "r1", "tool-1"))
+            .await
+            .unwrap();
+        let path = PathBuf::from(&prepared.worktree_path);
+        let registry = crate::cursor::transport::TransportRegistry::test_new(
+            store.clone(),
+            Arc::new(NoProvider),
+        );
+        let send = Arc::new(|_| {
+            Box::pin(async { Ok(()) })
+                as futures_util::future::BoxFuture<'static, crate::Result<()>>
+        }) as crate::local_loop::bridge::test::ClientSend;
+        let (turn, sender) = crate::local_loop::bridge::test::turn(
+            registry.bridge().clone(),
+            "r1",
+            "child",
+            "turn-1",
+            send,
+        );
+        let handle = TransportHandle::pending("r1", "child", "turn-1");
+        let mut output = handle.subscribe().unwrap();
+        let (_committed_sender, committed) = tokio::sync::watch::channel(1_u8);
+        manager.watch_local_turn(handle.clone(), "child".into(), "r1".into(), committed);
+        handle.attach(Arc::new(turn)).await;
+        let frame = turn_end_frame(
+            "r1",
+            "child",
+            "turn-1",
+            "cancelled",
+            "lifecycle-ended",
+            serde_json::json!({"status": status, "pending_exec_ids": [7]}),
+        );
+        sender.send(frame).await.unwrap();
+        let mut framed = false;
+        while let Some(frame) = output.recv().await {
+            if crate::cursor::protocol::connect::is_end_stream(&frame) {
+                framed = true;
+                break;
+            }
+        }
+        assert!(framed, "terminal was not published for {status}");
+        let row = store
+            .worktree("child")
+            .await
+            .unwrap()
+            .expect("non-drained settlement must retain ownership");
+        assert_eq!(row.state(), WorktreeState::Active, "{status}");
+        assert_eq!(row.active_request_id.as_deref(), Some("r1"), "{status}");
+        assert!(path.is_dir(), "{status}: worktree tree must be retained");
+    }
+}
+
+#[tokio::test]
+async fn abandon_child_is_bounded_and_releases_the_remote_channel() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = store(&directory).await;
+    let remote = FakeRemote::new("remote-head");
+    let manager = WorktreeManager::new(
+        store.clone(),
+        directory.path().to_path_buf(),
+        Some(remote.clone()),
+    );
+    let prepared = manager
+        .prepare_child(PrepareChild {
+            remote_handle: None,
+            conversation_id: "remote-child".into(),
+            request_id: "r1".into(),
+            identity: identity("tool-1"),
+            workspace: WorkspaceKind::Remote(remote_target(PathBuf::from("/remote/repo"))),
+        })
+        .await
+        .unwrap();
+    manager.set_cleanup_budget_for_test(Duration::from_millis(100));
+    for needle in ["worktree list", "status --porcelain", "worktree remove"] {
+        remote.delay(needle, Duration::from_millis(60));
+    }
+    let outcome = manager.abandon_child(&prepared, "r1").await;
+    assert_eq!(outcome, WorktreeCleanupOutcome::RetainedTimeout);
+    assert_eq!(remote.unbinds(), vec!["remote-child".to_owned()]);
+    assert!(store.worktree("remote-child").await.unwrap().is_some());
+    assert!(manager.inner.operation.try_lock().is_ok());
 }
 
 #[tokio::test]
@@ -514,28 +888,42 @@ async fn preflight_reset_blocks_remote_and_active_rows() {
 
 struct FakeRemote {
     calls: Mutex<Vec<Vec<String>>>,
+    unbinds: Mutex<Vec<String>>,
     head: String,
     dirty: bool,
     fail_on: Option<String>,
+    delays: Mutex<Vec<(String, Duration)>>,
 }
 
 impl FakeRemote {
     fn new(head: &str) -> Arc<Self> {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
+            unbinds: Mutex::new(Vec::new()),
             head: head.into(),
             dirty: false,
             fail_on: None,
+            delays: Mutex::new(Vec::new()),
         })
     }
 
     fn failing(head: &str, needle: &str) -> Arc<Self> {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
+            unbinds: Mutex::new(Vec::new()),
             head: head.into(),
             dirty: false,
             fail_on: Some(needle.into()),
+            delays: Mutex::new(Vec::new()),
         })
+    }
+
+    fn delay(&self, needle: &str, duration: Duration) {
+        self.delays.lock().unwrap().push((needle.into(), duration));
+    }
+
+    fn unbinds(&self) -> Vec<String> {
+        self.unbinds.lock().unwrap().clone()
     }
 }
 
@@ -549,7 +937,12 @@ impl RemoteGit for FakeRemote {
         Ok(())
     }
 
-    fn unbind(&self, _conversation_id: &str) {}
+    fn unbind(&self, conversation_id: &str) {
+        self.unbinds
+            .lock()
+            .unwrap()
+            .push(conversation_id.to_owned());
+    }
 
     fn run<'a>(
         &'a self,
@@ -561,6 +954,16 @@ impl RemoteGit for FakeRemote {
             let stdout: String = async {
                 self.calls.lock().unwrap().push(args.to_vec());
                 let joined = args.join(" ");
+                let delay = self
+                    .delays
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(needle, _)| joined.contains(needle))
+                    .map(|(_, duration)| *duration);
+                if let Some(delay) = delay {
+                    tokio::time::sleep(delay).await;
+                }
                 if self
                     .fail_on
                     .as_deref()
@@ -854,7 +1257,7 @@ async fn pause_cancel_pressure_never_deletes_a_paused_worktree() {
         let pause_request = request.clone();
         let settle_child = child.clone();
         let settle_request = request.clone();
-        let (paused, ()) = tokio::join!(
+        let (paused, _) = tokio::join!(
             async move {
                 pauser
                     .pause_for_model_switch(&pause_child, &pause_request)
@@ -914,7 +1317,10 @@ async fn pause_landing_between_the_child_read_and_clear_keeps_paused_ownership()
             gate.pause_worktree("child", "r1").await.unwrap();
         })
     }));
-    manager.child_turn_ended("child", "r1", false).await;
+    assert_eq!(
+        manager.child_turn_ended("child", "r1", false).await,
+        WorktreeCleanupOutcome::RetainedPaused
+    );
     let row = store.worktree("child").await.unwrap().unwrap();
     assert_eq!(row.state(), WorktreeState::Paused);
     assert!(row.active_request_id.is_none());
@@ -933,7 +1339,10 @@ async fn pause_before_the_child_turn_ends_keeps_the_paused_worktree() {
         .unwrap();
     let path = PathBuf::from(&prepared.worktree_path);
     manager.pause_for_model_switch("child", "r1").await.unwrap();
-    manager.child_turn_ended("child", "r1", false).await;
+    assert_eq!(
+        manager.child_turn_ended("child", "r1", false).await,
+        WorktreeCleanupOutcome::RetainedPaused
+    );
     let row = store.worktree("child").await.unwrap().unwrap();
     assert_eq!(row.state(), WorktreeState::Paused);
     assert!(row.active_request_id.is_none());
@@ -988,7 +1397,10 @@ async fn paused_resume_failure_restores_pause_and_keeps_the_directory() {
         .await
         .unwrap();
     assert_eq!(resumed.origin, PreparedOrigin::Existing { paused: true });
-    manager.abandon_child(&resumed, "r2").await;
+    assert_eq!(
+        manager.abandon_child(&resumed, "r2").await,
+        WorktreeCleanupOutcome::RetainedPaused
+    );
     let row = store.worktree("child").await.unwrap().unwrap();
     assert_eq!(row.state(), WorktreeState::Paused);
     assert_eq!(row.pause_reason.as_deref(), Some("model-switch"));
@@ -1002,7 +1414,10 @@ async fn paused_resume_failure_restores_pause_and_keeps_the_directory() {
         .activate_prepared_child(&resumed, "r3", "tool-3")
         .await
         .unwrap();
-    manager.abandon_child(&resumed, "r3").await;
+    assert_eq!(
+        manager.abandon_child(&resumed, "r3").await,
+        WorktreeCleanupOutcome::RetainedPaused
+    );
     let row = store.worktree("child").await.unwrap().unwrap();
     assert_eq!(row.state(), WorktreeState::Paused);
     assert!(path.join("partial.txt").exists());
@@ -1012,7 +1427,10 @@ async fn paused_resume_failure_restores_pause_and_keeps_the_directory() {
         .await
         .unwrap();
     let fresh_path = PathBuf::from(&fresh.worktree_path);
-    manager.abandon_child(&fresh, "r4").await;
+    assert_eq!(
+        manager.abandon_child(&fresh, "r4").await,
+        WorktreeCleanupOutcome::Cleaned
+    );
     assert!(store.worktree("fresh").await.unwrap().is_none());
     assert!(!fresh_path.exists());
 }
@@ -1667,7 +2085,7 @@ async fn late_task_error_and_pause_never_double_settle() {
         let observer = manager.clone();
         let pause_child = child.clone();
         let pause_request = request.clone();
-        let (paused, ()) = tokio::join!(
+        let (paused, _) = tokio::join!(
             async move {
                 pauser
                     .pause_for_model_switch(&pause_child, &pause_request)

@@ -10,7 +10,7 @@ use super::*;
 
 fn common(kind: &str) -> Map<String, Value> {
     let mut map = Map::new();
-    map.insert("protocol_version".into(), json!(1));
+    map.insert("protocol_version".into(), json!(2));
     map.insert("type".into(), json!(kind));
     map.insert(
         "lifecycle_id".into(),
@@ -48,6 +48,7 @@ fn hello_ready_payload() -> Value {
 
 fn run_request_payload() -> Value {
     let mut map = common("run_request");
+    map.insert("correlation_id".into(), json!(1));
     map.insert("request_id".into(), json!("request-1"));
     map.insert("session_id".into(), json!("session-1"));
     map.insert("turn_id".into(), json!("turn-1"));
@@ -67,15 +68,22 @@ fn run_request_payload() -> Value {
     Value::Object(map)
 }
 
-fn turn_end_payload(status: &str, error: Value) -> Value {
+fn turn_end_payload(outcome: &str, reason: &str, drain: Value, error: Value) -> Value {
     let mut map = common("turn_end");
     map.insert("request_id".into(), json!("request-1"));
+    map.insert("session_id".into(), json!("session-1"));
     map.insert("turn_id".into(), json!("turn-1"));
     map.insert("event_id".into(), json!("1"));
-    map.insert("status".into(), json!(status));
+    map.insert("outcome".into(), json!(outcome));
+    map.insert("reason".into(), json!(reason));
+    map.insert("drain".into(), drain);
     map.insert("usage".into(), Value::Null);
     map.insert("error".into(), error);
     Value::Object(map)
+}
+
+fn drained() -> Value {
+    json!({"status": "drained", "pending_exec_ids": []})
 }
 
 fn error_payload() -> Value {
@@ -125,6 +133,7 @@ fn binary_round_trip_preserves_bytes_and_unicode() {
     assert_eq!(frame.wire_bytes(), wire.len());
 
     let text = OutboundFrame::new(FrameType::Shutdown, "l")
+        .value("correlation_id", json!(1))
         .value("reason", json!({"code": "shutdown", "message": "模型"}));
     let frame = decode_frame(&text.encode().unwrap(), Direction::RustToNode).unwrap();
     assert_eq!(frame.field("reason").unwrap()["message"], json!("模型"));
@@ -132,6 +141,7 @@ fn binary_round_trip_preserves_bytes_and_unicode() {
 
 fn padding_frame(padding: usize, bytes: &[u8]) -> OutboundFrame {
     OutboundFrame::new(FrameType::RunRequest, "l")
+        .value("correlation_id", json!(1))
         .string("request_id", "r")
         .string("session_id", "s")
         .string("turn_id", "t")
@@ -222,6 +232,7 @@ async fn declared_oversize_is_rejected_before_body_allocation() {
 #[tokio::test]
 async fn half_frame_eof_and_trailing_bytes_are_distinct() {
     let wire = OutboundFrame::new(FrameType::Shutdown, "l")
+        .value("correlation_id", json!(1))
         .value("reason", json!({"code": "shutdown", "message": "done"}))
         .encode()
         .unwrap();
@@ -329,7 +340,7 @@ fn envelope_rejects_unknown_missing_extra_and_wrong_direction() {
         validate_envelope(&extra, Direction::RustToNode).unwrap_err(),
         Error::FrameDecode
     );
-    for version in [json!(true), json!(2), json!("1")] {
+    for version in [json!(true), json!(1), json!("2")] {
         let mut value = hello_payload();
         value["protocol_version"] = version;
         assert_eq!(
@@ -423,22 +434,63 @@ fn nested_objects_and_frame_cross_checks_are_exact() {
         Error::Protocol("local-loop frames require a local model selection")
     );
 
-    let mut completed_with_error = turn_end_payload(
-        "completed",
-        json!({"code": "protocol-error", "message": "x", "retry": "never"}),
-    );
+    let bridge_error = json!({"code": "protocol-error", "message": "x", "retry": "never"});
+    let mut completed_with_error =
+        turn_end_payload("completed", "completed", drained(), bridge_error.clone());
     assert_eq!(
         validate_envelope(&completed_with_error, Direction::NodeToRust).unwrap_err(),
         Error::FrameDecode
     );
-    let cancelled_without_error = turn_end_payload("cancelled", Value::Null);
+    let cancelled_without_error = turn_end_payload("cancelled", "user", drained(), Value::Null);
     assert_eq!(
         validate_envelope(&cancelled_without_error, Direction::NodeToRust).unwrap_err(),
         Error::FrameDecode
     );
-    completed_with_error["status"] = json!("completed");
-    completed_with_error["error"] = Value::Null;
+    let bad_reason = turn_end_payload("completed", "user", drained(), Value::Null);
+    assert_eq!(
+        validate_envelope(&bad_reason, Direction::NodeToRust).unwrap_err(),
+        Error::FrameDecode
+    );
+    let bad_drain = turn_end_payload(
+        "completed",
+        "completed",
+        json!({"status": "timeout", "pending_exec_ids": []}),
+        Value::Null,
+    );
+    assert_eq!(
+        validate_envelope(&bad_drain, Direction::NodeToRust).unwrap_err(),
+        Error::FrameDecode
+    );
+    completed_with_error = turn_end_payload("completed", "completed", drained(), Value::Null);
     assert!(validate_envelope(&completed_with_error, Direction::NodeToRust).is_ok());
+    let completed_timeout = turn_end_payload(
+        "completed",
+        "completed",
+        json!({"status": "timeout", "pending_exec_ids": [4]}),
+        Value::Null,
+    );
+    assert!(validate_envelope(&completed_timeout, Direction::NodeToRust).is_ok());
+
+    let admission = |status: &str, error: Value| {
+        let mut map = common("turn_admission");
+        map.insert("response_to".into(), json!(1));
+        map.insert("request_id".into(), json!("r"));
+        map.insert("session_id".into(), json!("s"));
+        map.insert("turn_id".into(), json!("t"));
+        map.insert("status".into(), json!(status));
+        map.insert("error".into(), error);
+        Value::Object(map)
+    };
+    assert!(validate_envelope(&admission("accepted", Value::Null), Direction::NodeToRust).is_ok());
+    assert!(validate_envelope(
+        &admission("rejected", bridge_error.clone()),
+        Direction::NodeToRust
+    )
+    .is_ok());
+    assert_eq!(
+        validate_envelope(&admission("accepted", bridge_error), Direction::NodeToRust).unwrap_err(),
+        Error::FrameDecode
+    );
 
     let mut tool_result = common("agent_tool_result");
     tool_result.insert("response_to".into(), json!(1));
@@ -450,15 +502,44 @@ fn nested_objects_and_frame_cross_checks_are_exact() {
         Error::FrameDecode
     );
 
-    let mut ack = common("shutdown_ack");
-    ack.insert("status".into(), json!("open"));
+    let ack = |status: &str, turns: Value, error: Value| {
+        let mut map = common("shutdown_ack");
+        map.insert("response_to".into(), json!(1));
+        map.insert("status".into(), json!(status));
+        map.insert("turns".into(), turns);
+        map.insert("error".into(), error);
+        Value::Object(map)
+    };
+    let bridge_error = json!({"code": "protocol-error", "message": "x", "retry": "never"});
+    assert!(
+        validate_envelope(&ack("clean", json!([]), Value::Null), Direction::NodeToRust).is_ok()
+    );
+    let settled = json!([{
+        "request_id": "r", "turn_id": "t", "settlement": "settled", "drain_status": "drained"
+    }]);
+    assert!(validate_envelope(
+        &ack("clean", settled.clone(), Value::Null),
+        Direction::NodeToRust
+    )
+    .is_ok());
     assert_eq!(
-        validate_envelope(&Value::Object(ack), Direction::NodeToRust).unwrap_err(),
+        validate_envelope(&ack("clean", json!([{
+            "request_id": "r", "turn_id": "t", "settlement": "unsettled", "drain_status": "not_applicable"
+        }]), Value::Null), Direction::NodeToRust).unwrap_err(),
         Error::FrameDecode
     );
-    let mut ack = common("shutdown_ack");
-    ack.insert("status".into(), json!("closed"));
-    assert!(validate_envelope(&Value::Object(ack), Direction::NodeToRust).is_ok());
+    assert_eq!(
+        validate_envelope(&ack("open", json!([]), Value::Null), Direction::NodeToRust).unwrap_err(),
+        Error::FrameDecode
+    );
+    let unsettled = json!([{
+        "request_id": "r", "turn_id": "t", "settlement": "unsettled", "drain_status": "not_applicable"
+    }]);
+    assert!(validate_envelope(
+        &ack("failed", unsettled, bridge_error),
+        Direction::NodeToRust
+    )
+    .is_ok());
 }
 
 #[test]
@@ -651,11 +732,20 @@ async fn inbound_budget_blocks_the_reader_until_the_consumer_releases() {
 #[test]
 fn utf8_byte_limits_reject_wide_characters() {
     let mut cancel = common("run_cancel");
+    cancel.insert("correlation_id".into(), json!(1));
     cancel.insert("request_id".into(), json!("r"));
     cancel.insert("turn_id".into(), json!("t"));
     cancel.insert(
         "reason".into(),
         json!({"code": "user", "message": "模".repeat(1400)}),
+    );
+    assert_eq!(
+        validate_envelope(&Value::Object(cancel.clone()), Direction::RustToNode).unwrap_err(),
+        Error::FrameDecode
+    );
+    cancel.insert(
+        "reason".into(),
+        json!({"code": "model-switch", "message": "switch"}),
     );
     assert_eq!(
         validate_envelope(&Value::Object(cancel), Direction::RustToNode).unwrap_err(),
@@ -725,6 +815,7 @@ fn every_frame_family_has_a_positive_round_trip() {
             .string("target", "darwin-arm64")
             .string("manifest_sha256", SHA),
         OutboundFrame::new(FrameType::RunRequest, "l")
+            .value("correlation_id", json!(1))
             .string("request_id", "r")
             .string("session_id", "s")
             .string("turn_id", "t")
@@ -747,6 +838,7 @@ fn every_frame_family_has_a_positive_round_trip() {
             .string("turn_id", "t")
             .binary(b"x".to_vec()),
         OutboundFrame::new(FrameType::RunCancel, "l")
+            .value("correlation_id", json!(1))
             .string("request_id", "r")
             .string("turn_id", "t")
             .value("reason", json!({"code": "user", "message": "cancel"})),
@@ -756,11 +848,26 @@ fn every_frame_family_has_a_positive_round_trip() {
             .string("turn_id", "t")
             .string("event_id", "1")
             .binary(b"x".to_vec()),
-        OutboundFrame::from_node(FrameType::TurnEnd, "l")
+        OutboundFrame::from_node(FrameType::TurnAdmission, "l")
+            .value("response_to", json!(1))
+            .string("request_id", "r")
+            .string("session_id", "s")
+            .string("turn_id", "t")
+            .string("status", "accepted")
+            .value("error", Value::Null),
+        OutboundFrame::from_node(FrameType::TurnCancelAck, "l")
+            .value("response_to", json!(1))
             .string("request_id", "r")
             .string("turn_id", "t")
+            .string("status", "accepted"),
+        OutboundFrame::from_node(FrameType::TurnEnd, "l")
+            .string("request_id", "r")
+            .string("session_id", "s")
+            .string("turn_id", "t")
             .string("event_id", "1")
-            .string("status", "completed")
+            .string("outcome", "completed")
+            .string("reason", "completed")
+            .value("drain", drained())
             .value("usage", Value::Null)
             .value("error", Value::Null),
         OutboundFrame::new(FrameType::CheckpointBarrier, "l")
@@ -865,8 +972,13 @@ fn every_frame_family_has_a_positive_round_trip() {
             .binary(b"x".to_vec())
             .value("error", Value::Null),
         OutboundFrame::new(FrameType::Shutdown, "l")
+            .value("correlation_id", json!(1))
             .value("reason", json!({"code": "shutdown", "message": "bye"})),
-        OutboundFrame::from_node(FrameType::ShutdownAck, "l").string("status", "closed"),
+        OutboundFrame::from_node(FrameType::ShutdownAck, "l")
+            .value("response_to", json!(1))
+            .string("status", "clean")
+            .value("turns", json!([]))
+            .value("error", Value::Null),
         OutboundFrame::new(FrameType::Error, "l")
             .string("code", "protocol-error")
             .string("message", "bad")
@@ -1065,6 +1177,45 @@ fn checkpoint_barrier_and_result_require_the_frozen_mode_shape() {
     );
     assert_eq!(
         validate_switch(&switch("error", Value::Null, Value::Null)).unwrap_err(),
+        Error::FrameDecode
+    );
+}
+
+#[test]
+fn cross_side_protocol_v2_fixture_matches_rust_validation() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../support/cursor-local-loop/bridge/tests/fixtures/protocol-v2-frames.json"
+    );
+    let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let direction = |entry: &Value| match entry["direction"].as_str().unwrap() {
+        "R2N" => Direction::RustToNode,
+        "N2R" => Direction::NodeToRust,
+        other => panic!("unsupported fixture direction {other}"),
+    };
+    let valid = fixture["valid"].as_array().unwrap();
+    let types: BTreeSet<&str> = valid
+        .iter()
+        .map(|entry| entry["frame"]["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types.len(), 31);
+    for entry in valid {
+        let wire = raw_wire(entry["frame"].clone());
+        decode_frame(&wire, direction(entry))
+            .unwrap_or_else(|error| panic!("{}: {error}", entry["name"]));
+    }
+    for entry in fixture["invalid"].as_array().unwrap() {
+        let wire = raw_wire(entry["frame"].clone());
+        assert!(
+            decode_frame(&wire, direction(entry)).is_err(),
+            "{} decoded unexpectedly",
+            entry["name"]
+        );
+    }
+    let mut v1 = hello_payload();
+    v1["protocol_version"] = json!(1);
+    assert_eq!(
+        decode_frame(&raw_wire(v1), Direction::RustToNode).unwrap_err(),
         Error::FrameDecode
     );
 }

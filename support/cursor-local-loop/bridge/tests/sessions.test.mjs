@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const runtime = require("../../generated/runtime.cjs");
-const { createSessionHost } = require("../entrypoint.cjs");
+const { createTurnOwner } = require("../turn.cjs");
 
 const LIFECYCLE = "lifecycle-sessions";
 
@@ -74,7 +74,7 @@ async function runTurn(host, record, overrides = {}) {
 
 test("official host registers a root session and executes sendAction turns", async () => {
   const runs = [];
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     adapter: {
       async run(args) {
@@ -117,7 +117,7 @@ test("a parent steers its active child once using the actual generation id", asy
   const receivers = new Map();
   const desktopMessages = [];
   let desktopFailure = false;
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     desktopBridge: {
       async sendMessage(input) {
@@ -212,7 +212,7 @@ test("a parent steers its active child once using the actual generation id", asy
 });
 
 test("official host receives complete parent lineage and derives the root", async () => {
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     adapter: { async run() {} },
   });
@@ -246,7 +246,7 @@ test("official host receives complete parent lineage and derives the root", asyn
 });
 
 test("incomplete child identity is rejected before a session is registered", async () => {
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     adapter: { async run() {} },
   });
@@ -282,7 +282,7 @@ test("official turn interruption settles the serveRun turn as cancelled", async 
   const runStarted = new Promise((resolve) => {
     started = resolve;
   });
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     backgroundShells: {
       async cancelSubtree(sessionIds) {
@@ -326,7 +326,7 @@ test("client-side child toolCall target interrupts its official session without 
   const runStarted = new Promise((resolve) => {
     started = resolve;
   });
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     backgroundShells: {
       async cancelSubtree(sessionIds) {
@@ -376,7 +376,7 @@ test("client-side child toolCall target interrupts its official session without 
 });
 
 test("resume registers new Task aliases without changing the child's owning parent", async () => {
-  const host = createSessionHost({ lifecycleId: LIFECYCLE, adapter: { async run() {} } });
+  const host = createTurnOwner({ lifecycleId: LIFECYCLE, adapter: { async run() {} } });
   try {
     const child = await host.sessions.createHostedSession({
       context: childContext("child", "root", "spawn-call", "root"), store: storeFor("child"),
@@ -411,7 +411,7 @@ test("resume appends subagentStarted with the parent's active hosted turn id", a
   let parentRun;
   let recordedEvent;
   let recorded = false;
-  host = createSessionHost({
+  host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     adapter: { async run(args) {
       if (args.runOptions.conversationId !== "parent") return;
@@ -449,7 +449,7 @@ test("resume appends subagentStarted with the parent's active hosted turn id", a
 
 test("lifecycle close asks the background shell registry to clean every live session", async () => {
   const calls = [];
-  const host = createSessionHost({
+  const host = createTurnOwner({
     lifecycleId: LIFECYCLE,
     backgroundShells: { async cancelSubtree(sessionIds) { calls.push([...sessionIds].sort()); } },
     adapter: { async run() {} },

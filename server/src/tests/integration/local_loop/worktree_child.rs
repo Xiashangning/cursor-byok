@@ -429,7 +429,46 @@ async fn invalid_child_workspace_fails_before_model_dispatch() {
 }
 
 #[tokio::test]
-async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox() {
+async fn admission_rejection_removes_the_prepared_child_and_never_publishes_a_route() {
+    let harness = harness().await;
+    let repo = repository(harness._directory.path());
+    let workspace = format!("file://{}", repo.display());
+    let mut message = child_message(
+        &harness.model_hash,
+        "child-rejected",
+        &workspace,
+        "tool-rejected",
+    );
+    if let Some(pb::agent_client_message::Message::RunRequest(request)) = message.message.as_mut() {
+        request.action = None;
+    }
+    let client = harness.client();
+    let status = harness
+        .append_status_with(&client, "child-rejected", 0, message)
+        .await;
+    assert_eq!(status, reqwest::StatusCode::BAD_REQUEST);
+    assert_eq!(harness.requests.load(Ordering::SeqCst), 0);
+    assert!(
+        harness
+            .store
+            .worktree("child-rejected")
+            .await
+            .unwrap()
+            .is_none(),
+        "a rejected admission must abandon the prepared worktree"
+    );
+    assert!(harness
+        .store
+        .conversation_route("child-rejected")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(harness.registry.local("child-rejected").await.is_none());
+}
+
+async fn run_remote_child_cancel(
+    fail_cleanup: bool,
+) -> (Harness, String, Vec<String>, Option<serde_json::Value>) {
     let harness = harness().await;
     // Reuse one client: per-append client setup blocks the current-thread test
     // runtime long enough for the child turn to finish before cancel arrives.
@@ -477,25 +516,33 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
                                     .unwrap()
                                     .to_owned();
                                 commands.lock().unwrap().push(command.clone());
-                                let stdout = match command.as_str() {
-                                    "rev-parse HEAD" => format!("{head}\n"),
-                                    "worktree list --porcelain" => format!(
-                                        "worktree {}\nHEAD {}\nbranch refs/heads/{}\n\n",
-                                        plan.path.display(),
-                                        head,
-                                        plan.branch
+                                let (code, stdout) = match command.as_str() {
+                                    "rev-parse HEAD" => (0, format!("{head}\n")),
+                                    "worktree list --porcelain" => (
+                                        0,
+                                        format!(
+                                            "worktree {}\nHEAD {}\nbranch refs/heads/{}\n\n",
+                                            plan.path.display(),
+                                            head,
+                                            plan.branch
+                                        ),
                                     ),
-                                    value if value.starts_with("for-each-ref ") => {
-                                        format!("{head}\n")
+                                    value
+                                        if fail_cleanup && value.starts_with("worktree remove") =>
+                                    {
+                                        (1, String::new())
                                     }
-                                    _ => String::new(),
+                                    value if value.starts_with("for-each-ref ") => {
+                                        (0, format!("{head}\n"))
+                                    }
+                                    _ => (0, String::new()),
                                 };
                                 let status = harness
                                     .append_status_with(
                                         &client,
                                         request_id,
                                         seqno,
-                                        remote_shell_result(exec.id, exec.exec_id, 0, stdout),
+                                        remote_shell_result(exec.id, exec.exec_id, code, stdout),
                                     )
                                     .await;
                                 assert_eq!(status, reqwest::StatusCode::OK);
@@ -595,13 +642,21 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
                 .and_then(serde_json::Value::as_str),
             Some("canceled")
         );
+        terminal
     };
-    let (status, ()) = tokio::join!(append, drive);
+    let (status, terminal) = tokio::join!(append, drive);
     assert_eq!(status, reqwest::StatusCode::OK);
+    let commands = commands.lock().unwrap().clone();
+    (harness, conversation_id.to_owned(), commands, terminal)
+}
+
+#[tokio::test]
+async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox() {
+    let (harness, conversation_id, commands, _terminal) = run_remote_child_cancel(false).await;
     let cleanup = tokio::time::timeout(Duration::from_secs(5), async {
         while harness
             .store
-            .worktree(conversation_id)
+            .worktree(&conversation_id)
             .await
             .unwrap()
             .is_some()
@@ -613,9 +668,8 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
     assert!(
         cleanup.is_ok(),
         "remote cleanup must settle; row={:?}, commands={commands:?}",
-        harness.store.worktree(conversation_id).await.unwrap()
+        harness.store.worktree(&conversation_id).await.unwrap()
     );
-    let commands = commands.lock().unwrap();
     for expected in [
         "worktree add",
         "worktree list --porcelain",
@@ -629,6 +683,55 @@ async fn remote_child_prepares_and_cleans_up_through_http_bidi_and_ordered_inbox
             "missing {expected}: {commands:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn remote_child_cleanup_failure_retains_ownership_for_reconciliation() {
+    let (harness, conversation_id, commands, terminal) = run_remote_child_cancel(true).await;
+    assert_eq!(
+        terminal
+            .as_ref()
+            .and_then(|value| value.get("error"))
+            .and_then(|error| error.get("code"))
+            .and_then(serde_json::Value::as_str),
+        Some("canceled"),
+        "cleanup failure must not change the client execution terminal"
+    );
+    assert!(commands
+        .iter()
+        .any(|command| command.starts_with("worktree remove")));
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command.starts_with("branch -D")),
+        "failed cleanup must stop before branch removal: {commands:?}"
+    );
+    let row = harness
+        .store
+        .worktree(&conversation_id)
+        .await
+        .unwrap()
+        .expect("failed cleanup must retain the ownership row");
+    assert_eq!(row.state(), WorktreeState::Incomplete);
+    assert!(row.active_request_id.is_none());
+
+    let manager = WorktreeManager::from_store(harness.store.clone()).unwrap();
+    let report = manager.reconcile_startup().await.unwrap();
+    assert_eq!(report.kept, 1);
+    assert!(
+        report
+            .unverified
+            .iter()
+            .any(|entry| entry.starts_with(&conversation_id)),
+        "{report:?}"
+    );
+    let retained = harness
+        .store
+        .worktree(&conversation_id)
+        .await
+        .unwrap()
+        .expect("startup reconciliation retains the row for manual resolution");
+    assert_eq!(retained.state(), WorktreeState::Incomplete);
 }
 
 #[tokio::test]
@@ -825,7 +928,6 @@ async fn node_crash_retains_worktree_ownership_until_startup_reconciles_it() {
         .unwrap()
         .unwrap();
     assert_eq!(row.active_request_id.as_deref(), Some("child-crash"));
-    std::fs::write(Path::new(&row.worktree_path).join("crash-dirty.txt"), "x").unwrap();
 
     let pid = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -854,10 +956,12 @@ async fn node_crash_retains_worktree_ownership_until_startup_reconciles_it() {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        retained.active_request_id.as_deref(),
+        Some("child-crash"),
+        "process loss must retain ownership for startup reconciliation"
+    );
     assert!(Path::new(&retained.worktree_path).is_dir());
-    assert!(Path::new(&retained.worktree_path)
-        .join("crash-dirty.txt")
-        .exists());
 
     let manager = WorktreeManager::from_store(harness.store.clone()).unwrap();
     let report = manager.reconcile_startup().await.unwrap();

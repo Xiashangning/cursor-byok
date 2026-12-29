@@ -27,6 +27,7 @@ use crate::{
         },
     },
     local_loop::{Frame, FrameType, LocalTurn},
+    worktree::{turn_end_drain_safe, WorktreeCleanupOutcome, WORKTREE_CLEANUP_BUDGET},
     Error, Result,
 };
 
@@ -103,7 +104,34 @@ enum HiddenShellReply {
     NotShell,
 }
 
-type BeforeTerminal = Arc<dyn Fn(bool) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+type BeforeTerminal = Arc<
+    dyn Fn(bool, bool, bool) -> Pin<Box<dyn Future<Output = WorktreeCleanupOutcome> + Send>>
+        + Send
+        + Sync,
+>;
+
+struct HiddenShellGuard<'a> {
+    handle: &'a TransportHandle,
+    id: u32,
+    armed: bool,
+}
+
+impl HiddenShellGuard<'_> {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for HiddenShellGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if self.handle.hidden_shells.lock().remove(&self.id).is_some() {
+            self.handle.expired_hidden_shells.lock().insert(self.id);
+        }
+    }
+}
 
 #[derive(Default)]
 struct ClientInput {
@@ -120,6 +148,7 @@ pub struct TransportHandle {
     client_send: Arc<tokio::sync::Mutex<()>>,
     inbox: Arc<OrderedInbox>,
     terminal: AtomicBool,
+    terminal_claimed: AtomicBool,
     terminal_notify: tokio::sync::Notify,
     first_output: AtomicBool,
     checkpoint_activity: AtomicU64,
@@ -134,6 +163,10 @@ pub struct TransportHandle {
     hidden_shells: parking_lot::Mutex<HashMap<u32, HiddenShellPending>>,
     expired_hidden_shells: parking_lot::Mutex<ExpiredIds>,
     blob_timeout_ms: std::sync::atomic::AtomicU64,
+    before_terminal_timeout_ms: std::sync::atomic::AtomicU64,
+    turn_end_cleanup_safe: AtomicBool,
+    #[cfg(test)]
+    cancel_reasons: parking_lot::Mutex<Vec<String>>,
 }
 
 impl TransportHandle {
@@ -176,7 +209,8 @@ impl TransportHandle {
             ..Default::default()
         };
         handle.emit(connect::encode_message(&ended).expect("turn ended encodes"));
-        handle.finish_terminal(connect::encode_end_stream());
+        let _ = handle.claim_terminal();
+        handle.publish_terminal(connect::encode_end_stream());
         handle
     }
 
@@ -197,6 +231,7 @@ impl TransportHandle {
                 budget.map_or_else(OrderedInbox::default, OrderedInbox::with_process_budget),
             ),
             terminal: AtomicBool::new(false),
+            terminal_claimed: AtomicBool::new(false),
             terminal_notify: tokio::sync::Notify::new(),
             first_output: AtomicBool::new(false),
             checkpoint_activity: AtomicU64::new(0),
@@ -213,6 +248,12 @@ impl TransportHandle {
             blob_timeout_ms: std::sync::atomic::AtomicU64::new(
                 CLIENT_BLOB_TIMEOUT.as_millis() as u64
             ),
+            before_terminal_timeout_ms: std::sync::atomic::AtomicU64::new(
+                WORKTREE_CLEANUP_BUDGET.as_millis() as u64,
+            ),
+            turn_end_cleanup_safe: AtomicBool::new(false),
+            #[cfg(test)]
+            cancel_reasons: parking_lot::Mutex::new(Vec::new()),
         })
     }
 
@@ -262,6 +303,13 @@ impl TransportHandle {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_blob_timeout_for_test(&self, timeout: Duration) {
         self.blob_timeout_ms
+            .store(timeout.as_millis() as u64, Ordering::Release);
+    }
+
+    /// Test seam: exercise the bounded pre-terminal cleanup without waiting 10s.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_before_terminal_budget_for_test(&self, timeout: Duration) {
+        self.before_terminal_timeout_ms
             .store(timeout.as_millis() as u64, Ordering::Release);
     }
 
@@ -361,6 +409,8 @@ impl TransportHandle {
     pub async fn wait_terminal(&self) {
         loop {
             let notified = self.terminal_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if self.is_terminal() {
                 return;
             }
@@ -422,43 +472,90 @@ impl TransportHandle {
         self.switch_cancel.store(true, Ordering::Release);
     }
 
+    pub fn clear_switch_cancel(&self) {
+        self.switch_cancel.store(false, Ordering::Release);
+    }
+
     /// Registers the child owner that must settle before the transport closes
-    /// its Bidi inbox and publishes the terminal output frame.
+    /// its Bidi inbox and publishes the terminal output frame. The second flag
+    /// marks a Rust-synthesized process-loss terminal: ownership must be
+    /// retained for startup reconciliation, not settled destructively. The
+    /// third flag is true only for a real Node `turn_end` whose Exec drain is
+    /// `drained` or `not_applicable`; every other terminal retains ownership.
+    /// The returned internal outcome is traced only; it never changes the
+    /// terminal.
     pub fn on_before_terminal<F>(&self, callback: F)
     where
-        F: Fn(bool) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static,
+        F: Fn(bool, bool, bool) -> Pin<Box<dyn Future<Output = WorktreeCleanupOutcome> + Send>>
+            + Send
+            + Sync
+            + 'static,
     {
         *self.before_terminal.lock() = Some(Arc::new(callback));
     }
 
-    async fn run_before_terminal(&self, completed: bool) {
-        let callback = self.before_terminal.lock().clone();
-        if let Some(callback) = callback {
-            callback(completed).await;
+    pub(crate) fn turn_end_cleanup_safe(&self) -> bool {
+        self.turn_end_cleanup_safe.load(Ordering::Acquire)
+    }
+
+    async fn run_before_terminal(
+        &self,
+        completed: bool,
+        process_lost: bool,
+        cleanup_safe: bool,
+    ) -> Option<WorktreeCleanupOutcome> {
+        let callback = self.before_terminal.lock().clone()?;
+        let timeout =
+            Duration::from_millis(self.before_terminal_timeout_ms.load(Ordering::Acquire));
+        let outcome =
+            match tokio::time::timeout(timeout, callback(completed, process_lost, cleanup_safe))
+                .await
+            {
+                Ok(outcome) => outcome,
+                Err(_) => WorktreeCleanupOutcome::RetainedTimeout,
+            };
+        match &outcome {
+            WorktreeCleanupOutcome::RetainedTimeout
+            | WorktreeCleanupOutcome::RetainedDirty
+            | WorktreeCleanupOutcome::RetainedFailed(_) => tracing::warn!(
+                target: "cursor_server::worktree",
+                request_id = %self.request_id,
+                completed,
+                process_lost,
+                cleanup_safe,
+                outcome = %outcome,
+                "worktree pre-terminal cleanup retained ownership"
+            ),
+            WorktreeCleanupOutcome::Cleaned | WorktreeCleanupOutcome::RetainedPaused => {
+                tracing::debug!(
+                    target: "cursor_server::worktree",
+                    request_id = %self.request_id,
+                    completed,
+                    process_lost,
+                    cleanup_safe,
+                    outcome = %outcome,
+                    "worktree pre-terminal cleanup finished"
+                );
+            }
         }
+        Some(outcome)
     }
 
     /// Fails a pre-dispatch route before a Local turn exists. No run, provider
     /// request or checkpoint is created.
-    pub fn fail_terminal(self: &Arc<Self>, message: &str) {
+    pub async fn fail_terminal(self: &Arc<Self>, message: &str) {
+        if !self.claim_terminal() {
+            return;
+        }
         let terminal = connect::encode_error_end_stream(&ConnectStreamError {
             code: ConnectCode::Unavailable,
             message: message.into(),
             details: Vec::new(),
         })
         .expect("static failure terminal encodes");
-        let callback = self.before_terminal.lock().clone();
-        if let Some(callback) = callback {
-            let handle = Arc::clone(self);
-            tokio::spawn(async move {
-                callback(false).await;
-                handle.inbox.close();
-                handle.finish_terminal(terminal);
-            });
-        } else {
-            self.inbox.close();
-            self.finish_terminal(terminal);
-        }
+        self.run_before_terminal(false, false, false).await;
+        self.inbox.close();
+        self.publish_terminal(terminal);
     }
 
     /// One client KV GET over this request's RunSSE/RunPoll output. The client
@@ -559,6 +656,11 @@ impl TransportHandle {
                 },
             );
         }
+        let mut guard = HiddenShellGuard {
+            handle: self,
+            id,
+            armed: true,
+        };
         let timeout_seconds = i32::try_from(timeout.as_secs()).unwrap_or(i32::MAX);
         let message = pb::AgentServerMessage {
             ttft_breakdown: None,
@@ -584,25 +686,22 @@ impl TransportHandle {
         };
         let frame = connect::encode_message(&message)?;
         if !self.emit(frame) {
-            self.hidden_shells.lock().remove(&id);
-            self.expired_hidden_shells.lock().insert(id);
             return Err(Error::Config(
                 "remote shell output is unavailable for this child".into(),
             ));
         }
         match tokio::time::timeout(timeout, receiver).await {
-            Ok(Ok(result)) => result,
+            Ok(Ok(result)) => {
+                guard.disarm();
+                result
+            }
             Ok(Err(_)) => Err(Error::Config(
                 "remote shell response channel closed without a result".into(),
             )),
-            Err(_) => {
-                self.hidden_shells.lock().remove(&id);
-                self.expired_hidden_shells.lock().insert(id);
-                Err(Error::Config(format!(
-                    "remote shell timed out after {}s",
-                    timeout.as_secs()
-                )))
-            }
+            Err(_) => Err(Error::Config(format!(
+                "remote shell timed out after {}s",
+                timeout.as_secs()
+            ))),
         }
     }
 
@@ -617,10 +716,17 @@ impl TransportHandle {
     }
 
     pub async fn cancel(&self, reason: &str) {
+        #[cfg(test)]
+        self.cancel_reasons.lock().push(reason.to_owned());
         let turn = self.client_input.lock().turn.clone();
         if let Some(turn) = turn {
             let _ = turn.cancel(reason).await;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cancel_reasons_for_test(&self) -> Vec<String> {
+        self.cancel_reasons.lock().clone()
     }
 
     pub async fn send_client_message(&self, bytes: Vec<u8>) -> Result<()> {
@@ -840,6 +946,12 @@ fn spawn_pump(handle: Arc<TransportHandle>) {
             return;
         };
         while let Some(frame) = turn.next().await {
+            if handle.terminal_claimed.load(Ordering::Acquire) {
+                if frame.kind() == FrameType::TurnEnd {
+                    return;
+                }
+                continue;
+            }
             match frame.kind() {
                 FrameType::ServerMessage => {
                     handle.mark_first_output();
@@ -857,7 +969,10 @@ fn spawn_pump(handle: Arc<TransportHandle>) {
                                     %error,
                                     "cannot encode a server message"
                                 );
-                                handle.run_before_terminal(false).await;
+                                if !handle.claim_terminal() {
+                                    return;
+                                }
+                                handle.run_before_terminal(false, false, false).await;
                                 handle.inbox.close();
                                 let terminal =
                                     connect::encode_error_end_stream(&ConnectStreamError {
@@ -866,7 +981,7 @@ fn spawn_pump(handle: Arc<TransportHandle>) {
                                         details: Vec::new(),
                                     })
                                     .expect("static terminal encodes");
-                                handle.finish_terminal(terminal);
+                                handle.publish_terminal(terminal);
                                 return;
                             }
                         },
@@ -876,7 +991,10 @@ fn spawn_pump(handle: Arc<TransportHandle>) {
                                 %error,
                                 "cannot decode a server message"
                             );
-                            handle.run_before_terminal(false).await;
+                            if !handle.claim_terminal() {
+                                return;
+                            }
+                            handle.run_before_terminal(false, false, false).await;
                             handle.inbox.close();
                             let terminal = connect::encode_error_end_stream(&ConnectStreamError {
                                 code: ConnectCode::Unavailable,
@@ -884,26 +1002,37 @@ fn spawn_pump(handle: Arc<TransportHandle>) {
                                 details: Vec::new(),
                             })
                             .expect("static terminal encodes");
-                            handle.finish_terminal(terminal);
+                            handle.publish_terminal(terminal);
                             return;
                         }
                     }
                 }
-                FrameType::TurnEnd | FrameType::Error => {
+                FrameType::TurnEnd => {
                     handle.mark_first_output();
+                    if !handle.claim_terminal() {
+                        return;
+                    }
                     let switch_cancel = handle.switch_cancel.load(Ordering::Acquire);
-                    let completed = frame.string("status") == Some("completed") && !switch_cancel;
-                    handle.run_before_terminal(completed).await;
+                    let completed = frame.string("outcome") == Some("completed") && !switch_cancel;
+                    let process_lost = is_process_loss_terminal(&frame);
+                    let cleanup_safe = !process_lost && turn_end_drain_safe(&frame);
+                    handle
+                        .turn_end_cleanup_safe
+                        .store(cleanup_safe, Ordering::Release);
+                    handle
+                        .run_before_terminal(completed, process_lost, cleanup_safe)
+                        .await;
                     handle.inbox.close();
                     let terminal = terminal_frame(&frame, switch_cancel);
-                    handle.finish_terminal(terminal);
+                    handle.publish_terminal(terminal);
                     return;
                 }
+                FrameType::Error => {}
                 _ => {}
             }
         }
-        if !handle.is_terminal() {
-            handle.run_before_terminal(false).await;
+        if handle.claim_terminal() {
+            handle.run_before_terminal(false, false, false).await;
             handle.inbox.close();
             let terminal = connect::encode_error_end_stream(&ConnectStreamError {
                 code: ConnectCode::Unavailable,
@@ -911,14 +1040,20 @@ fn spawn_pump(handle: Arc<TransportHandle>) {
                 details: Vec::new(),
             })
             .expect("static terminal encodes");
-            handle.finish_terminal(terminal);
+            handle.publish_terminal(terminal);
         }
-        handle.close_output();
+        if handle.is_terminal() {
+            handle.close_output();
+        }
     });
 }
 
 impl TransportHandle {
-    fn finish_terminal(&self, terminal: Bytes) {
+    fn claim_terminal(&self) -> bool {
+        !self.terminal_claimed.swap(true, Ordering::AcqRel)
+    }
+
+    fn publish_terminal(&self, terminal: Bytes) {
         self.terminal.store(true, Ordering::Release);
         self.hidden_shells.lock().clear();
         self.emit(terminal);
@@ -927,13 +1062,24 @@ impl TransportHandle {
     }
 }
 
+fn is_process_loss_terminal(frame: &Frame) -> bool {
+    frame.string("reason") == Some("protocol-failure")
+        && frame.bridge_error().is_some_and(|error| {
+            error.code == "unavailable"
+                && matches!(
+                    error.message.as_str(),
+                    "local-loop-unavailable" | "local-loop-shutdown-timeout"
+                )
+        })
+}
+
 fn terminal_frame(frame: &Frame, switch_cancel: bool) -> Bytes {
-    let status = frame.string("status").unwrap_or("error");
-    if status == "completed" {
+    let outcome = frame.string("outcome").unwrap_or("error");
+    if outcome == "completed" {
         return connect::encode_end_stream();
     }
     let error = frame.bridge_error();
-    let code = if status == "cancelled" || switch_cancel {
+    let code = if switch_cancel || outcome == "cancelled" {
         ConnectCode::Canceled
     } else {
         error

@@ -8,6 +8,7 @@
 
 use std::{
     collections::HashMap,
+    fmt,
     future::Future,
     path::{Component, Path, PathBuf},
     pin::Pin,
@@ -27,13 +28,15 @@ use crate::{
         protocol::proto::agent::v1 as agent,
         transport::{BidiRemoteGit, TransportHandle},
     },
-    local_loop::ExecEvent,
+    local_loop::{ExecEvent, Frame},
     store::{now_ms, ActiveClear, NewWorktree, Store, WorktreeRecord, WorktreeState},
     Error, Result,
 };
 
 pub const BEST_OF_N_SUBAGENT: &str = "best-of-n-runner";
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Total pre-terminal budget for worktree settle plus remote channel release.
+pub const WORKTREE_CLEANUP_BUDGET: Duration = Duration::from_secs(10);
 const WORKTREE_DIR: &str = ".cursor-worktrees";
 const BRANCH_PREFIX: &str = "cursor/best-of-n/";
 const BRANCH_LIMIT: usize = 200;
@@ -264,6 +267,59 @@ impl std::ops::Deref for PreparedWorktree {
     }
 }
 
+/// Internal result of one bounded pre-terminal worktree cleanup attempt. It is
+/// only traced; it is never persisted and never changes the execution terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorktreeCleanupOutcome {
+    Cleaned,
+    RetainedPaused,
+    RetainedDirty,
+    RetainedTimeout,
+    RetainedFailed(String),
+}
+
+impl fmt::Display for WorktreeCleanupOutcome {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cleaned => formatter.write_str("cleaned"),
+            Self::RetainedPaused => formatter.write_str("retained-paused"),
+            Self::RetainedDirty => formatter.write_str("retained-dirty"),
+            Self::RetainedTimeout => formatter.write_str("retained-timeout"),
+            Self::RetainedFailed(reason) => write!(formatter, "retained-failed: {reason}"),
+        }
+    }
+}
+
+/// Synchronously unbinds the remote channel on every exit path, including a
+/// dropped cleanup future. `unbind` is idempotent.
+struct RemoteChannelRelease<'a> {
+    manager: &'a WorktreeManager,
+    conversation_id: &'a str,
+    armed: bool,
+}
+
+impl<'a> RemoteChannelRelease<'a> {
+    fn new(manager: &'a WorktreeManager, conversation_id: &'a str) -> Self {
+        Self {
+            manager,
+            conversation_id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RemoteChannelRelease<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.manager.release_remote_channel(self.conversation_id);
+        }
+    }
+}
+
 /// A remote Git command channel. Online children bind Bidi channels; offline
 /// reset constructs direct SSH channels from persisted Remote rows.
 /// Implementations preserve process status and never substitute local Git.
@@ -316,6 +372,7 @@ type TestHook = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + S
 struct TestHooks {
     after_child_turn_read: Option<TestHook>,
     settles: usize,
+    cleanup_budget: Option<Duration>,
 }
 
 #[derive(Clone, Debug)]
@@ -377,6 +434,14 @@ impl WorktreeManager {
         if let Some(remote) = self.inner.remote.as_ref() {
             remote.unbind(conversation_id);
         }
+    }
+
+    fn cleanup_budget(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(budget) = self.inner.hooks.lock().unwrap().cleanup_budget {
+            return budget;
+        }
+        WORKTREE_CLEANUP_BUDGET
     }
 
     /// Read-only Exec frames feed dispatch/result evidence. The task ends when
@@ -874,53 +939,166 @@ impl WorktreeManager {
 
     /// Cleans a prepared child that failed before dispatch. A newly created
     /// clean worktree is removed; an adopted or resumed worktree is never
-    /// deleted, and a resumed paused row gets its pause marker back.
-    pub async fn abandon_child(&self, prepared: &PreparedWorktree, request_id: &str) {
-        let _operation = self.inner.operation.lock().await;
-        let result: Result<()> = async {
-            let conversation_id = &prepared.record.conversation_id;
-            match prepared.origin {
-                PreparedOrigin::New => {
-                    if let ActiveClear::Cleared(_) = self
-                        .inner
-                        .store
-                        .clear_worktree_active(conversation_id, request_id)
-                        .await?
-                    {
-                        self.settle_ordinary_failure(conversation_id).await;
-                    }
-                }
-                PreparedOrigin::Adopted => {
-                    let _ = self
-                        .inner
-                        .store
-                        .clear_worktree_active(conversation_id, request_id)
-                        .await?;
-                }
-                PreparedOrigin::Existing { paused } => {
-                    if paused {
-                        self.inner
-                            .store
-                            .restore_paused_worktree(conversation_id, request_id)
-                            .await?;
-                    } else {
-                        let _ = self
+    /// deleted, and a resumed paused row gets its pause marker back. The one
+    /// cleanup budget bounds both worktree work and remote channel release.
+    pub async fn abandon_child(
+        &self,
+        prepared: &PreparedWorktree,
+        request_id: &str,
+    ) -> WorktreeCleanupOutcome {
+        let conversation_id = prepared.record.conversation_id.as_str();
+        let release = RemoteChannelRelease::new(self, conversation_id);
+        let budget = self.cleanup_budget();
+        let attempt = async {
+            let _operation = self.inner.operation.lock().await;
+            let result: Result<WorktreeCleanupOutcome> = async {
+                match prepared.origin {
+                    PreparedOrigin::New => {
+                        match self
                             .inner
                             .store
                             .clear_worktree_active(conversation_id, request_id)
-                            .await?;
+                            .await?
+                        {
+                            ActiveClear::Cleared(_) => {
+                                Ok(self.settle_ordinary_failure(conversation_id).await)
+                            }
+                            ActiveClear::Paused(_) => Ok(WorktreeCleanupOutcome::RetainedPaused),
+                            ActiveClear::Completed(_) | ActiveClear::Missing => {
+                                Ok(WorktreeCleanupOutcome::Cleaned)
+                            }
+                            ActiveClear::NotOwner(row) => Ok(not_owner_outcome(&row)),
+                        }
+                    }
+                    PreparedOrigin::Adopted => {
+                        match self
+                            .inner
+                            .store
+                            .clear_worktree_active(conversation_id, request_id)
+                            .await?
+                        {
+                            ActiveClear::Paused(_) => Ok(WorktreeCleanupOutcome::RetainedPaused),
+                            ActiveClear::NotOwner(row) => Ok(not_owner_outcome(&row)),
+                            _ => Ok(WorktreeCleanupOutcome::Cleaned),
+                        }
+                    }
+                    PreparedOrigin::Existing { paused } => {
+                        if paused {
+                            self.inner
+                                .store
+                                .restore_paused_worktree(conversation_id, request_id)
+                                .await?;
+                            Ok(WorktreeCleanupOutcome::RetainedPaused)
+                        } else {
+                            match self
+                                .inner
+                                .store
+                                .clear_worktree_active(conversation_id, request_id)
+                                .await?
+                            {
+                                ActiveClear::Paused(_) => {
+                                    Ok(WorktreeCleanupOutcome::RetainedPaused)
+                                }
+                                ActiveClear::NotOwner(row) => Ok(not_owner_outcome(&row)),
+                                _ => Ok(WorktreeCleanupOutcome::Cleaned),
+                            }
+                        }
                     }
                 }
             }
-            Ok(())
+            .await;
+            match result {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        conversation_id,
+                        "failed to abandon a best-of-n child"
+                    );
+                    WorktreeCleanupOutcome::RetainedFailed(error.to_string())
+                }
+            }
+        };
+        let outcome = tokio::time::timeout(budget, attempt)
+            .await
+            .unwrap_or(WorktreeCleanupOutcome::RetainedTimeout);
+        drop(release);
+        if !matches!(
+            outcome,
+            WorktreeCleanupOutcome::Cleaned | WorktreeCleanupOutcome::RetainedPaused
+        ) {
+            tracing::warn!(
+                conversation_id,
+                outcome = %outcome,
+                "worktree abandonment retained ownership"
+            );
         }
-        .await;
-        if prepared.record.remote {
-            self.release_remote_channel(&prepared.record.conversation_id);
+        outcome
+    }
+
+    /// Settles the child at the transport's pre-terminal boundary with one
+    /// total budget covering worktree settle and remote channel release.
+    /// `cleanup_safe` is true only for a real Node `turn_end` whose Exec drain
+    /// finished as `drained` or `not_applicable`; every other terminal retains
+    /// ownership and the tree while releasing the remote channel.
+    /// A closed commit watch without a published commit or compensation keeps
+    /// ownership and the tree.
+    /// Timeout/failure retains ownership for startup/manual reconciliation.
+    pub async fn settle_local_child_before_terminal(
+        &self,
+        conversation_id: &str,
+        request_id: &str,
+        completed: bool,
+        process_lost: bool,
+        cleanup_safe: bool,
+        mut committed: tokio::sync::watch::Receiver<u8>,
+    ) -> WorktreeCleanupOutcome {
+        let mut release = RemoteChannelRelease::new(self, conversation_id);
+        let budget = self.cleanup_budget();
+        let mut committed_live = true;
+        let attempt = async {
+            loop {
+                match *committed.borrow_and_update() {
+                    2 => {
+                        committed_live = false;
+                        return WorktreeCleanupOutcome::RetainedFailed(
+                            "turn was not committed".into(),
+                        );
+                    }
+                    1 => break,
+                    _ => {}
+                }
+                if committed.changed().await.is_err() {
+                    return WorktreeCleanupOutcome::RetainedFailed("turn was not committed".into());
+                }
+            }
+            if process_lost {
+                return WorktreeCleanupOutcome::RetainedFailed("process-lost".into());
+            }
+            if !cleanup_safe {
+                return WorktreeCleanupOutcome::RetainedFailed("turn did not drain".into());
+            }
+            self.child_turn_ended(conversation_id, request_id, completed)
+                .await
+        };
+        let outcome = tokio::time::timeout(budget, attempt)
+            .await
+            .unwrap_or(WorktreeCleanupOutcome::RetainedTimeout);
+        if !committed_live {
+            release.disarm();
         }
-        if let Err(error) = result {
-            tracing::warn!(%error, conversation_id = %prepared.record.conversation_id, "failed to abandon a best-of-n child");
+        drop(release);
+        if !matches!(
+            outcome,
+            WorktreeCleanupOutcome::Cleaned | WorktreeCleanupOutcome::RetainedPaused
+        ) {
+            tracing::warn!(
+                conversation_id,
+                outcome = %outcome,
+                "worktree pre-terminal cleanup retained ownership"
+            );
         }
+        outcome
     }
 
     /// Settles the child at the transport's pre-terminal boundary. Remote
@@ -931,17 +1109,25 @@ impl WorktreeManager {
         handle: Arc<TransportHandle>,
         conversation_id: String,
         request_id: String,
+        committed: tokio::sync::watch::Receiver<u8>,
     ) {
         let manager = self.clone();
-        handle.on_before_terminal(move |completed| {
+        handle.on_before_terminal(move |completed, process_lost, cleanup_safe| {
             let manager = manager.clone();
             let conversation_id = conversation_id.clone();
             let request_id = request_id.clone();
+            let committed = committed.clone();
             Box::pin(async move {
                 manager
-                    .child_turn_ended(&conversation_id, &request_id, completed)
-                    .await;
-                manager.release_remote_channel(&conversation_id);
+                    .settle_local_child_before_terminal(
+                        &conversation_id,
+                        &request_id,
+                        completed,
+                        process_lost,
+                        cleanup_safe,
+                        committed,
+                    )
+                    .await
             })
         });
     }
@@ -950,16 +1136,21 @@ impl WorktreeManager {
     /// success marker; cancellation and error use the same safe cleanup path.
     /// The operation lock and conditional store transition prevent a stale row
     /// snapshot from clearing a concurrent model-switch pause.
-    pub async fn child_turn_ended(&self, conversation_id: &str, request_id: &str, completed: bool) {
+    pub async fn child_turn_ended(
+        &self,
+        conversation_id: &str,
+        request_id: &str,
+        completed: bool,
+    ) -> WorktreeCleanupOutcome {
         let _operation = self.inner.operation.lock().await;
-        let result: Result<()> = async {
+        let result: Result<WorktreeCleanupOutcome> = async {
             let Some(row) = self.inner.store.worktree(conversation_id).await? else {
-                return Ok(());
+                return Ok(WorktreeCleanupOutcome::Cleaned);
             };
             #[cfg(test)]
             self.run_after_child_turn_read_hook().await;
             if row.active_request_id.as_deref() != Some(request_id) {
-                return Ok(());
+                return Ok(not_owner_outcome(&row));
             }
             let outcome = self.dispatch_result(
                 &row.parent_conversation_id,
@@ -971,6 +1162,7 @@ impl WorktreeManager {
                         .store
                         .complete_worktree(conversation_id, request_id, now_ms())
                         .await?;
+                    Ok(WorktreeCleanupOutcome::Cleaned)
                 }
                 (true, None) => {
                     let _ = self
@@ -978,41 +1170,58 @@ impl WorktreeManager {
                         .store
                         .clear_worktree_active(conversation_id, request_id)
                         .await?;
+                    Ok(WorktreeCleanupOutcome::Cleaned)
                 }
-                _ => {
-                    if let ActiveClear::Cleared(_) = self
-                        .inner
-                        .store
-                        .clear_worktree_active(conversation_id, request_id)
-                        .await?
-                    {
-                        self.settle_ordinary_failure(conversation_id).await;
+                _ => match self
+                    .inner
+                    .store
+                    .clear_worktree_active(conversation_id, request_id)
+                    .await?
+                {
+                    ActiveClear::Cleared(_) => {
+                        Ok(self.settle_ordinary_failure(conversation_id).await)
                     }
-                }
+                    ActiveClear::Paused(_) => Ok(WorktreeCleanupOutcome::RetainedPaused),
+                    ActiveClear::Completed(_) | ActiveClear::Missing => {
+                        Ok(WorktreeCleanupOutcome::Cleaned)
+                    }
+                    ActiveClear::NotOwner(row) => Ok(not_owner_outcome(&row)),
+                },
             }
-            Ok(())
         }
         .await;
-        if let Err(error) = result {
-            tracing::warn!(%error, conversation_id, "failed to settle a best-of-n child turn");
+        match result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                tracing::warn!(%error, conversation_id, "failed to settle a best-of-n child turn");
+                WorktreeCleanupOutcome::RetainedFailed(error.to_string())
+            }
         }
     }
 
     /// Ordinary failure/cancel: remove only a clean, proven worktree. A failed
     /// cleanup leaves the ownership row for reset/manual resolution. The row is
     /// re-read so a paused/completed or newly owned row is never deleted.
-    async fn settle_ordinary_failure(&self, conversation_id: &str) {
-        let Some(row) = self
-            .inner
-            .store
-            .worktree(conversation_id)
-            .await
-            .unwrap_or(None)
-        else {
-            return;
+    async fn settle_ordinary_failure(&self, conversation_id: &str) -> WorktreeCleanupOutcome {
+        let row = match self.inner.store.worktree(conversation_id).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return WorktreeCleanupOutcome::Cleaned,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    conversation_id,
+                    "failed to read worktree ownership before cleanup"
+                );
+                return WorktreeCleanupOutcome::RetainedFailed(error.to_string());
+            }
         };
-        if row.state() != WorktreeState::Incomplete {
-            return;
+        let state = row.state();
+        if state != WorktreeState::Incomplete {
+            return match state {
+                WorktreeState::Paused => WorktreeCleanupOutcome::RetainedPaused,
+                WorktreeState::Completed => WorktreeCleanupOutcome::Cleaned,
+                _ => WorktreeCleanupOutcome::RetainedFailed("worktree acquired a new owner".into()),
+            };
         }
         #[cfg(test)]
         self.record_settle();
@@ -1020,6 +1229,9 @@ impl WorktreeManager {
             Ok(()) => {
                 if let Err(error) = self.inner.store.delete_worktree(&row.conversation_id).await {
                     tracing::warn!(%error, "failed to delete settled worktree ownership");
+                    WorktreeCleanupOutcome::RetainedFailed(error.to_string())
+                } else {
+                    WorktreeCleanupOutcome::Cleaned
                 }
             }
             Err(error) => {
@@ -1028,6 +1240,7 @@ impl WorktreeManager {
                     conversation_id = %row.conversation_id,
                     "worktree cleanup failed; ownership retained"
                 );
+                removal_failure_outcome(error)
             }
         }
     }
@@ -1843,6 +2056,22 @@ impl WorktreeManager {
     fn record_settle(&self) {
         self.inner.hooks.lock().unwrap().settles += 1;
     }
+
+    fn set_cleanup_budget_for_test(&self, budget: Duration) {
+        self.inner.hooks.lock().unwrap().cleanup_budget = Some(budget);
+    }
+}
+
+/// True only when Node settled the turn with a drained Exec set. Any pending
+/// Exec (timeout/disconnected) means a Shell may still be using the worktree.
+pub fn turn_end_drain_safe(frame: &Frame) -> bool {
+    matches!(
+        frame
+            .field("drain")
+            .and_then(|drain| drain.get("status"))
+            .and_then(serde_json::Value::as_str),
+        Some("drained" | "not_applicable")
+    )
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1859,6 +2088,26 @@ fn dispatch_key(parent_conversation_id: &str, tool_call_id: &str) -> String {
 
 fn lock_error<T>(error: std::sync::PoisonError<T>) -> Error {
     Error::Store(format!("worktree dispatch state poisoned: {error}"))
+}
+
+fn not_owner_outcome(row: &WorktreeRecord) -> WorktreeCleanupOutcome {
+    match row.state() {
+        WorktreeState::Paused => WorktreeCleanupOutcome::RetainedPaused,
+        WorktreeState::Active => WorktreeCleanupOutcome::RetainedFailed(format!(
+            "worktree is owned by active request {}",
+            row.active_request_id.as_deref().unwrap_or("unknown")
+        )),
+        WorktreeState::Completed | WorktreeState::Incomplete => WorktreeCleanupOutcome::Cleaned,
+    }
+}
+
+fn removal_failure_outcome(error: Error) -> WorktreeCleanupOutcome {
+    let message = error.to_string();
+    if message.contains("has uncommitted changes") {
+        WorktreeCleanupOutcome::RetainedDirty
+    } else {
+        WorktreeCleanupOutcome::RetainedFailed(message)
+    }
 }
 
 fn validate_identity(identity: &ChildIdentity) -> Result<()> {

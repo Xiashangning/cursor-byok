@@ -25,12 +25,13 @@ use crate::{
         transport::{BidiRemoteGit, TransportHandle, TransportRegistry, TransportRoute},
     },
     local_app::{self, CursorIdentity},
-    local_loop::StartTurn,
+    local_loop::{Frame, FrameType, LocalTurn, StartTurn},
     worktree::{self, PrepareChild, WorktreeManager},
     Result,
 };
 
 const INITIAL_APPEND_WAIT: Duration = Duration::from_secs(30);
+const TURN_COMPENSATION_TIMEOUT: Duration = Duration::from_secs(10);
 const BIDI_REQUEST_LIMIT: usize = 64 * 1024 * 1024;
 const DEFAULT_REQUEST_LIMIT: usize = 4 * 1024 * 1024;
 const COMPRESSED_REQUEST_LIMIT: usize = 64 * 1024 * 1024;
@@ -531,7 +532,6 @@ async fn begin(
                 None,
                 None,
                 None,
-                None,
                 Some(claim),
             )
             .await
@@ -558,6 +558,44 @@ fn explicit_local_request(
     crate::api::cursor::upstream::inject_local_model(&decoded.payload, selection.id())
 }
 
+async fn fail_local_setup(
+    registry: &TransportRegistry,
+    request_id: &str,
+    handle: &Arc<TransportHandle>,
+    route_staged: bool,
+    message: &str,
+) {
+    if route_staged {
+        crate::cursor::switch::target::discard_pre_dispatch(registry, request_id, handle, message)
+            .await;
+    } else {
+        handle.fail_terminal(message).await;
+    }
+}
+
+/// Destructive cleanup after a commit failure needs both an authoritative Node
+/// settlement (`route_turn_frame`) and a drained Exec set.
+fn cleanup_allowed_after_cancellation(settled: bool, turn_end: &Frame) -> bool {
+    settled && worktree::turn_end_drain_safe(turn_end)
+}
+
+/// Cancels an unattached turn and waits for an authoritative Node settlement
+/// whose Exec drain permits destructive cleanup. A cancellation frame whose
+/// Exec set did not drain only returns false so the caller retains ownership.
+async fn cancel_and_check_cleanup(turn: &LocalTurn) -> bool {
+    if turn.cancel("lifecycle-ended").await.is_err() {
+        return false;
+    }
+    let turn_end = loop {
+        match turn.next().await {
+            Some(frame) if frame.kind() == FrameType::TurnEnd => break frame,
+            Some(_) => continue,
+            None => return false,
+        }
+    };
+    cleanup_allowed_after_cancellation(turn.wait_settled().await.unwrap_or(false), &turn_end)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn local_turn(
     registry: &TransportRegistry,
@@ -566,22 +604,30 @@ async fn local_turn(
     session_id: String,
     selection: crate::model::ModelSelection,
     child: Option<worktree::BestOfNChild>,
-    pre_dispatch: Option<Arc<TransportHandle>>,
+    prepared_target: Option<crate::cursor::switch::target::LocalTarget>,
     switch: Option<&crate::cursor::switch::SwitchTicket>,
     acceptance: Option<crate::cursor::switch::SwitchAcceptance>,
-    blob_guard: Option<crate::cursor::switch::BlobRouteGuard>,
     claim: Option<crate::cursor::switch::DispatchClaim>,
 ) -> Result<Response<Body>> {
-    use crate::cursor::switch::BlobRoute;
+    use crate::cursor::switch::{target, BlobRoute};
 
     let request_id = decoded.request_id.clone();
+    let (pre_dispatch, mut blob_guard, prepared_identity, prepared_selection) =
+        match prepared_target {
+            Some(target) => (
+                target.pre_dispatch,
+                target.blob_guard,
+                Some(target.conversation_identity),
+                Some((target.selection, target.fingerprint)),
+            ),
+            None => (None, None, None, None),
+        };
+    let switch_pre_dispatch = pre_dispatch.is_some();
     let turn_id = pre_dispatch.as_ref().map_or_else(
         || uuid::Uuid::new_v4().to_string(),
         |handle| handle.turn_id().to_owned(),
     );
     let route_selection = selection.clone();
-    let raw_request = explicit_local_request(decoded, &route_selection)?;
-    let (selection_value, fingerprint) = resolved_local(registry, selection).await?;
     let handle = pre_dispatch.unwrap_or_else(|| {
         TransportHandle::pending_with_process_budget(
             &request_id,
@@ -590,15 +636,46 @@ async fn local_turn(
             registry.inbox_budget(),
         )
     });
-    // The first RunRequest was consumed by `begin`; register it before any
-    // hidden Shell response can enter this request's OrderedInbox.
     handle.inbox().mark_initial(decoded.seqno);
+    let mut route_staged = switch_pre_dispatch;
+    let raw_request = match explicit_local_request(decoded, &route_selection) {
+        Ok(raw_request) => raw_request,
+        Err(error) => {
+            fail_local_setup(
+                registry,
+                &request_id,
+                &handle,
+                route_staged,
+                &error.to_string(),
+            )
+            .await;
+            return Err(error);
+        }
+    };
+    let (selection_value, fingerprint) = match prepared_selection {
+        Some(resolved) => resolved,
+        None => match target::resolve_local(registry, selection).await {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                fail_local_setup(
+                    registry,
+                    &request_id,
+                    &handle,
+                    route_staged,
+                    &error.to_string(),
+                )
+                .await;
+                return Err(error);
+            }
+        },
+    };
     let remote_child = matches!(
         child.as_ref().map(|child| &child.workspace),
         Some(worktree::WorkspaceKind::Remote(_))
     );
     if remote_child && registry.local(&request_id).await.is_none() {
         registry.insert_local(Arc::clone(&handle)).await;
+        route_staged = true;
     }
     let prepared = match prepare_child(
         worktrees,
@@ -611,14 +688,17 @@ async fn local_turn(
     {
         Ok(prepared) => prepared,
         Err(error) => {
-            handle.fail_terminal(&error.to_string());
+            fail_local_setup(
+                registry,
+                &request_id,
+                &handle,
+                route_staged,
+                &error.to_string(),
+            )
+            .await;
             return Err(error);
         }
     };
-    if !remote_child && registry.local(&request_id).await.is_none() {
-        registry.insert_local(Arc::clone(&handle)).await;
-    }
-    let mut blob_guard = blob_guard;
     if blob_guard.is_none() {
         blob_guard = Some(
             registry
@@ -629,144 +709,211 @@ async fn local_turn(
                 .await,
         );
     }
+    let mut claim = claim;
+    let (child_committed, _) = tokio::sync::watch::channel(0_u8);
+    let mut live_published = false;
+    let mut turn_accepted = false;
+    let mut compensation_clean = false;
     let outcome: Result<Response<Body>> = async {
-        let route = crate::store::ConversationRoute {
-            conversation_id: session_id.clone(),
-            route: crate::store::RouteKind::Local,
-            model_selection: route_selection,
-            subagent_kind: child
-                .as_ref()
-                .map(|child| child.identity.subagent_kind.clone()),
+        let conversation_identity = match prepared_identity {
+            Some(identity) => identity,
+            None => conversation_identity(child.as_ref(), decoded, registry, &session_id).await?,
         };
-        if switch.is_none() {
-            let existing = registry.store().claim_conversation_route(&route).await?;
-            if existing.route != crate::store::RouteKind::Local
-                || existing.model_selection.id() != route.model_selection.id()
-            {
-                return Err(crate::Error::Protocol(
-                    "switch-conflict: the conversation route changed during dispatch".into(),
-                ));
-            }
-        }
-        if let Some(prepared) = &prepared {
-            worktrees
-                .activate_prepared_child(
-                    prepared,
-                    &request_id,
-                    child
-                        .as_ref()
-                        .map(|child| child.identity.parent_tool_call_id.as_str())
-                        .unwrap_or_default(),
-                )
-                .await?;
-        }
-        let conversation_identity =
-            conversation_identity(child.as_ref(), decoded, registry, &session_id).await?;
         let workspace_override = match prepared.as_ref() {
             Some(prepared) => WorktreeManager::workspace_override(&prepared.record)?,
             None => serde_json::Value::Null,
         };
-        let turn = match registry
-            .bridge()
-            .start_turn(StartTurn {
-                request_id: request_id.clone(),
-                session_id: session_id.clone(),
-                turn_id,
-                raw_request: raw_request.clone(),
-                model_selection: selection_value.clone(),
-                model_config_fingerprint: fingerprint,
-                conversation_identity,
-                workspace_override,
-                switch_revision: switch.map(|ticket| ticket.revision),
-            })
-            .await
-        {
-            Ok(turn) => turn,
-            Err(error) => {
-                handle.fail_terminal(&error.to_string());
-                return Err(error);
-            }
-        };
+        let turn = Arc::new(
+            registry
+                .bridge()
+                .start_turn(StartTurn {
+                    request_id: request_id.clone(),
+                    session_id: session_id.clone(),
+                    turn_id: turn_id.clone(),
+                    raw_request,
+                    model_selection: selection_value,
+                    model_config_fingerprint: fingerprint,
+                    conversation_identity,
+                    workspace_override,
+                    switch_revision: switch.map(|ticket| ticket.revision),
+                })
+                .await?,
+        );
+        turn_accepted = true;
         let source = crate::cursor::switch::SourceTurn {
             request_id: request_id.clone(),
-            turn_id: handle.turn_id().to_owned(),
+            turn_id: turn_id.clone(),
             route: crate::store::RouteKind::Local,
         };
-        if let Some(acceptance) = acceptance {
-            acceptance.publish(route.clone(), source.clone()).await?;
-        }
-        handle.attach(Arc::new(turn)).await;
-        if child.is_some() {
-            let watched_handle = registry
-                .local(&request_id)
-                .await
-                .unwrap_or_else(|| Arc::clone(&handle));
-            let settle_handle = Arc::clone(&watched_handle);
-            let settle_worktrees = worktrees.clone();
-            let settle_conversation = prepared
+        let route = crate::store::ConversationRoute {
+            conversation_id: session_id.clone(),
+            route: crate::store::RouteKind::Local,
+            model_selection: route_selection.clone(),
+            subagent_kind: child
                 .as_ref()
-                .map(|prepared| prepared.record.conversation_id.clone())
-                .unwrap_or_else(|| session_id.clone());
-            let settle_request = request_id.clone();
-            tokio::spawn(async move {
-                settle_handle.wait_terminal().await;
-                settle_worktrees
-                    .child_turn_ended(&settle_conversation, &settle_request, false)
-                    .await;
-            });
-            worktrees.watch_local_turn(
-                watched_handle,
-                prepared
-                    .as_ref()
-                    .map(|prepared| prepared.record.conversation_id.clone())
-                    .unwrap_or_else(|| session_id.clone()),
-                request_id.clone(),
-            );
-        }
-        if switch.is_none() {
-            registry
-                .switches()
-                .record_source(&session_id, source.clone());
-        }
-        // The target is now the active source: a later switch cancels it
-        // instead of racing this routing decision.
-        drop(claim);
-        if !handle
-            .wait_first_output_idle(std::time::Duration::from_secs(30))
-            .await
-        {
-            if child.is_some() {
+                .map(|child| child.identity.subagent_kind.clone()),
+        };
+        let mut attached = false;
+        let commit: Result<()> = async {
+            registry.bridge().commit_turn(&request_id, &turn_id).await?;
+            if let Some(prepared) = &prepared {
                 worktrees
-                    .child_turn_ended(&session_id, &request_id, false)
-                    .await;
+                    .activate_prepared_child(
+                        prepared,
+                        &request_id,
+                        child
+                            .as_ref()
+                            .map(|child| child.identity.parent_tool_call_id.as_str())
+                            .unwrap_or_default(),
+                    )
+                    .await?;
             }
-            handle.fail_terminal("local-loop-unavailable: the Local turn produced no output");
-            return Err(crate::Error::Protocol(
-                "local-loop-unavailable: the Local turn produced no output".into(),
-            ));
+            registry
+                .bridge()
+                .assert_turn_open(&request_id, &turn_id)
+                .await?;
+            if switch.is_none() {
+                let existing = registry.store().claim_conversation_route(&route).await?;
+                if existing.route != crate::store::RouteKind::Local
+                    || existing.model_selection.id() != route.model_selection.id()
+                {
+                    return Err(crate::Error::Protocol(
+                        "switch-conflict: the conversation route changed during dispatch".into(),
+                    ));
+                }
+            } else if let Some(acceptance) = &acceptance {
+                acceptance.replace_route(&route).await?;
+            }
+            if !route_staged {
+                registry.insert_local(Arc::clone(&handle)).await;
+                route_staged = true;
+            }
+            if child.is_some() {
+                let watched_handle = registry
+                    .local(&request_id)
+                    .await
+                    .unwrap_or_else(|| Arc::clone(&handle));
+                worktrees.watch_local_turn(
+                    watched_handle,
+                    prepared
+                        .as_ref()
+                        .map(|prepared| prepared.record.conversation_id.clone())
+                        .unwrap_or_else(|| session_id.clone()),
+                    request_id.clone(),
+                    child_committed.subscribe(),
+                );
+            }
+            handle.attach(Arc::clone(&turn)).await;
+            attached = true;
+            if let Some(acceptance) = &acceptance {
+                acceptance.record_acceptance(source.clone());
+            } else {
+                registry
+                    .switches()
+                    .record_source(&session_id, source.clone());
+            }
+            live_published = true;
+            child_committed.send_replace(1);
+            drop(claim.take());
+            Ok(())
+        }
+        .await;
+        if let Err(error) = commit {
+            child_committed.send_replace(2);
+            compensation_clean = tokio::time::timeout(TURN_COMPENSATION_TIMEOUT, async {
+                let _ = handle.cancel("lifecycle-ended").await;
+                if attached {
+                    let settled = turn.wait_settled().await.unwrap_or(false);
+                    handle.wait_terminal().await;
+                    settled && handle.turn_end_cleanup_safe()
+                } else {
+                    cancel_and_check_cleanup(&turn).await
+                }
+            })
+            .await
+            .unwrap_or(false);
+            if !compensation_clean {
+                registry.bridge().abandon_turn(&request_id, &turn_id).await;
+            }
+            return Err(error);
+        }
+        if !handle.wait_first_output_idle(Duration::from_secs(30)).await {
+            let message = "local-loop-unavailable: the Local turn produced no output";
+            handle.fail_terminal(message).await;
+            let _ = tokio::time::timeout(TURN_COMPENSATION_TIMEOUT, async {
+                let _ = handle.cancel("timeout").await;
+                let _ = turn.wait_settled().await;
+            })
+            .await;
+            registry.bridge().abandon_turn(&request_id, &turn_id).await;
+            return Err(crate::Error::Protocol(message.into()));
         }
         Ok(connect::proto_response(&ai::BidiAppendResponse {}))
     }
     .await;
     drop(blob_guard);
     if let Err(error) = &outcome {
-        if !handle.is_terminal() {
-            handle.fail_terminal(&error.to_string());
-        }
-        if child.is_some() {
-            // A pre-terminal transport failure can happen before the output
-            // watcher is attached. Settle the child through the same
-            // idempotent manager path so its ownership row cannot leak.
-            worktrees
-                .child_turn_ended(&session_id, &request_id, false)
-                .await;
-        }
-        if let Some(prepared) = &prepared {
-            worktrees.abandon_child(prepared, &request_id).await;
+        if !live_published {
+            settle_uncommitted_child(
+                worktrees,
+                prepared.as_ref(),
+                &request_id,
+                turn_accepted,
+                compensation_clean,
+            )
+            .await;
+            fail_local_setup(
+                registry,
+                &request_id,
+                &handle,
+                route_staged,
+                &error.to_string(),
+            )
+            .await;
+        } else {
+            handle.fail_terminal(&error.to_string()).await;
         }
     }
     outcome
 }
+
+/// Cleans a prepared child that never became live. An accepted Node turn is
+/// only cleaned destructively after an authoritative settlement whose Exec
+/// drain permits it; otherwise ownership and the tree are retained and only
+/// the remote channel is released.
+async fn settle_uncommitted_child(
+    worktrees: &WorktreeManager,
+    prepared: Option<&worktree::PreparedWorktree>,
+    request_id: &str,
+    turn_accepted: bool,
+    compensation_clean: bool,
+) {
+    let Some(prepared) = prepared else {
+        return;
+    };
+    if turn_accepted && !compensation_clean {
+        worktrees.release_remote_channel(&prepared.record.conversation_id);
+    } else {
+        worktrees.abandon_child(prepared, request_id).await;
+    }
+}
+struct SwitchInputGuard<'a> {
+    switches: &'a crate::cursor::switch::SwitchCoordinator,
+    conversation_id: &'a str,
+    armed: bool,
+}
+
+impl Drop for SwitchInputGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.switches.fail_retry(
+                self.conversation_id,
+                "switch-retry-required: switch request was cancelled".into(),
+            );
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn switch_to_local(
     registry: &TransportRegistry,
@@ -777,18 +924,43 @@ async fn switch_to_local(
     child: Option<worktree::BestOfNChild>,
     ticket: crate::cursor::switch::SwitchTicket,
 ) -> Result<Response<Body>> {
-    use crate::cursor::switch::{self, BlobRoute, SwitchPhase};
+    use crate::cursor::switch::target::{PreparedTarget, TargetInput};
 
     let switches = registry.switches();
-    let request_id = decoded.request_id.clone();
-    let turn_id = uuid::Uuid::new_v4().to_string();
-    let prepare_selection = selection.clone();
-    let prepare_child = child.clone();
-    let prepare_session = session_id.clone();
-    let prepare_ticket = ticket.clone();
+    let mut input_guard = SwitchInputGuard {
+        switches,
+        conversation_id: &session_id,
+        armed: true,
+    };
+    let input = match async {
+        Ok::<_, crate::Error>(TargetInput {
+            request_id: decoded.request_id.clone(),
+            session_id: session_id.clone(),
+            turn_id: uuid::Uuid::new_v4().to_string(),
+            seqno: decoded.seqno,
+            selection: selection.clone(),
+            checkpoint: client_checkpoint(decoded)?,
+            conversation_identity: conversation_identity(
+                child.as_ref(),
+                decoded,
+                registry,
+                &session_id,
+            )
+            .await?,
+        })
+    }
+    .await
+    {
+        Ok(input) => input,
+        Err(error) => {
+            input_guard.armed = false;
+            switches.fail_retry(&session_id, error.to_string());
+            return Err(error);
+        }
+    };
+    input_guard.armed = false;
     let dispatch_ticket = ticket.clone();
     let dispatch_session = session_id.clone();
-
     switches
         .execute(
             registry,
@@ -796,127 +968,15 @@ async fn switch_to_local(
             &session_id,
             child.is_some(),
             ticket,
-            move |context| {
-                let switches = switches.clone();
-                let request_id = request_id.clone();
-                let turn_id = turn_id.clone();
-                let selection = prepare_selection.clone();
-                let child = prepare_child.clone();
-                let session_id = prepare_session.clone();
-                let ticket = prepare_ticket.clone();
-                async move {
-                    let recorded = context.recorded;
-                    let source = context.active;
-                    let official_recorded = recorded
-                        .as_ref()
-                        .is_some_and(|source| source.route == crate::store::RouteKind::Official);
-                    let mut target_handle: Option<Arc<TransportHandle>> = None;
-                    let outcome: Result<(
-                        Option<Arc<TransportHandle>>,
-                        Option<switch::BlobRouteGuard>,
-                    )> = async {
-                        if official_recorded && source.is_none() {
-                            let source = recorded.as_ref().unwrap();
-                            let request = decoded.run_request().ok_or_else(|| {
-                                crate::Error::Protocol("first append is not a RunRequest".into())
-                            })?;
-                            let history = request
-                                .conversation_state
-                                .as_ref()
-                                .map(prost::Message::encode_to_vec)
-                                .unwrap_or_default();
-                            switch::checkpoint::validate_canonical_checkpoint(
-                                &history,
-                                &crate::api::cursor::upstream::prefetched_blobs(request),
-                                Some(&source.request_id),
-                            )?;
-                        }
-
-                        let mut pre_dispatch = None;
-                        let mut blob_guard = None;
-                        if official_recorded && source.is_some() {
-                            switches.set_phase(&session_id, SwitchPhase::Barrier);
-                            let handle = switch::pre_dispatch_handle(
-                                registry,
-                                &request_id,
-                                &session_id,
-                                &turn_id,
-                                decoded.seqno,
-                            )
-                            .await;
-                            target_handle = Some(Arc::clone(&handle));
-                            blob_guard = Some(
-                                switches
-                                    .open_blob_route(BlobRoute {
-                                        handle: Arc::clone(&handle),
-                                    })
-                                    .await,
-                            );
-                            let (selection_value, fingerprint) =
-                                resolved_local(registry, selection.clone()).await?;
-                            let expected = expected_cancellation(&ticket, recorded.as_ref())
-                                .ok_or_else(|| {
-                                    crate::Error::Protocol(
-                                        "switch-retry-required: Official source identity is unavailable"
-                                            .into(),
-                                    )
-                                })?;
-                            let history = decoded
-                                .run_request()
-                                .and_then(|request| request.conversation_state.as_ref())
-                                .map(prost::Message::encode_to_vec)
-                                .unwrap_or_default();
-                            let open = barrier_open(
-                                true,
-                                "switch",
-                                &history,
-                                &selection_value,
-                                &fingerprint,
-                                &child,
-                                decoded,
-                                registry,
-                                &session_id,
-                            )
-                            .await?;
-                            let response = registry
-                                .bridge()
-                                .checkpoint_barrier(
-                                    Some(&request_id),
-                                    Some(&session_id),
-                                    Some(&turn_id),
-                                    &ticket.switch_id,
-                                    ticket.revision,
-                                    "reconcile_client",
-                                    Some(expected),
-                                    Some(open),
-                                )
-                                .await?;
-                            let result = switch::parse_barrier_result(&response.frame)?;
-                            if result.history.is_none() {
-                                return Err(crate::Error::Protocol(
-                                    "switch-retry-required: reconcile barrier returned no history"
-                                        .into(),
-                                ));
-                            }
-                            switch::validate_bridge_blobs(response.blobs)?;
-                            pre_dispatch = Some(handle);
-                        }
-                        Ok((pre_dispatch, blob_guard))
-                    }
-                    .await;
-                    if let Err(error) = &outcome {
-                        if let Some(handle) = &target_handle {
-                            if !handle.is_terminal() {
-                                handle.fail_terminal(&error.to_string());
-                            }
-                        }
-                    }
-                    outcome
-                }
-            },
-            move |(pre_dispatch, blob_guard), acceptance| {
+            input,
+            move |prepared, acceptance| {
                 let session_id = dispatch_session.clone();
                 async move {
+                    let PreparedTarget::Local(target) = prepared else {
+                        return Err(crate::Error::Protocol(
+                            "protocol-error: switch target route mismatch".into(),
+                        ));
+                    };
                     registry.bridge().clear_private_state(&session_id).await;
                     local_turn(
                         registry,
@@ -925,10 +985,9 @@ async fn switch_to_local(
                         session_id,
                         selection,
                         child,
-                        pre_dispatch,
+                        Some(target),
                         Some(&dispatch_ticket),
                         Some(acceptance),
-                        blob_guard,
                         None,
                     )
                     .await
@@ -937,6 +996,7 @@ async fn switch_to_local(
         )
         .await
 }
+
 #[allow(clippy::too_many_arguments)]
 async fn switch_to_official(
     registry: &TransportRegistry,
@@ -950,22 +1010,25 @@ async fn switch_to_official(
     child: Option<worktree::BestOfNChild>,
     ticket: crate::cursor::switch::SwitchTicket,
 ) -> Result<Response<Body>> {
-    use crate::cursor::switch::{self, SwitchPhase};
+    use crate::cursor::switch::target::{PreparedTarget, TargetInput};
 
-    let request_id = decoded.request_id.clone();
-    let turn_id = uuid::Uuid::new_v4().to_string();
     let switches = registry.switches();
-    let old_route = registry
-        .store()
-        .conversation_route(&session_id)
-        .await?
-        .map(|route| route.route)
-        .unwrap_or(crate::store::RouteKind::Official);
-    let prepare_selection = selection.clone();
-    let prepare_session = session_id.clone();
-    let prepare_ticket = ticket.clone();
+    let input = match client_checkpoint(decoded) {
+        Ok(checkpoint) => TargetInput {
+            request_id: decoded.request_id.clone(),
+            session_id: session_id.clone(),
+            turn_id: uuid::Uuid::new_v4().to_string(),
+            seqno: decoded.seqno,
+            selection: selection.clone(),
+            checkpoint,
+            conversation_identity: serde_json::Value::Null,
+        },
+        Err(error) => {
+            switches.fail_retry(&session_id, error.to_string());
+            return Err(error);
+        }
+    };
     let dispatch_session = session_id.clone();
-
     switches
         .execute(
             registry,
@@ -973,183 +1036,57 @@ async fn switch_to_official(
             &session_id,
             child.is_some(),
             ticket,
-            move |context| {
-                let switches = switches.clone();
-                let request_id = request_id.clone();
-                let turn_id = turn_id.clone();
-                let session_id = prepare_session.clone();
-                let ticket = prepare_ticket.clone();
-                let selection = prepare_selection.clone();
+            input,
+            move |prepared, acceptance| {
+                let session_id = dispatch_session.clone();
                 async move {
-                    let recorded = context.recorded;
-                    let request = decoded.run_request().ok_or_else(|| {
-                        crate::Error::Protocol("first append is not a RunRequest".into())
-                    })?;
-                    let source_route = recorded
-                        .as_ref()
-                        .map(|source| source.route)
-                        .unwrap_or(old_route);
-                    let history = request
-                        .conversation_state
-                        .as_ref()
-                        .map(prost::Message::encode_to_vec);
-                    let blobs = crate::api::cursor::upstream::prefetched_blobs(request);
-                    if source_route == crate::store::RouteKind::Official {
-                        switches.set_phase(&session_id, SwitchPhase::Barrier);
-                        let history_bytes = history.clone().unwrap_or_default();
-                        let last = switch::checkpoint::validate_canonical_checkpoint(
-                            &history_bytes,
-                            &blobs,
-                            recorded.as_ref().map(|source| source.request_id.as_str()),
-                        )?;
-                        // A restart clears the in-memory source but not the durable
-                        // projection. Adopt the client checkpoint's old request id.
-                        if recorded.is_none() {
-                            if let Some(request_id) = last {
-                                switches.record_source(
-                                    &session_id,
-                                    crate::cursor::switch::SourceTurn {
-                                        request_id,
-                                        turn_id: String::new(),
-                                        route: crate::store::RouteKind::Official,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                    if source_route == crate::store::RouteKind::Local {
-                        switches.set_phase(&session_id, SwitchPhase::Barrier);
-                        // Validate the runtime export and close the Local capability
-                        // before Official dispatch. Only the client snapshot supplies
-                        // target history and its blob closure.
-                        match export_latest_for_switch(
-                            registry,
-                            &session_id,
-                            &request_id,
-                            &turn_id,
-                            &ticket,
-                        )
-                        .await
-                        {
-                            Ok(_) => {}
-                            Err(error) if is_stale_session(&error) => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    let history_bytes = history.clone().unwrap_or_default();
-                    switch::checkpoint::validate_canonical_checkpoint(
-                        &history_bytes,
-                        &blobs,
-                        None,
-                    )?;
-                    Ok(crate::api::cursor::upstream::OfficialTarget {
-                        model: selection.id().to_owned(),
-                        parameters: selection.parameters().clone(),
-                        history,
-                        blobs,
+                    let PreparedTarget::Official(target) = prepared else {
+                        return Err(crate::Error::Protocol(
+                            "protocol-error: switch target route mismatch".into(),
+                        ));
+                    };
+                    let rewrite = crate::api::cursor::upstream::OfficialTarget {
+                        model: target.model,
+                        parameters: target.parameters,
+                        history: target.history,
+                        blobs: target.blobs,
                         workspace: None,
-                    })
+                    };
+                    official_turn(
+                        registry,
+                        proxy,
+                        worktrees,
+                        parts,
+                        body,
+                        decoded,
+                        session_id,
+                        selection,
+                        child,
+                        Some(&rewrite),
+                        Some(acceptance),
+                        None,
+                    )
+                    .await
                 }
-            },
-            move |target, acceptance| async move {
-                official_turn(
-                    registry,
-                    proxy,
-                    worktrees,
-                    parts,
-                    body,
-                    decoded,
-                    dispatch_session,
-                    selection,
-                    child,
-                    Some(&target),
-                    Some(acceptance),
-                    None,
-                )
-                .await
             },
         )
         .await
 }
 
-async fn export_latest_for_switch(
-    registry: &TransportRegistry,
-    session_id: &str,
-    request_id: &str,
-    turn_id: &str,
-    ticket: &crate::cursor::switch::SwitchTicket,
-) -> Result<crate::cursor::switch::Checkpoint> {
-    let switches = registry.switches();
-    let _gate = switches.blob_lock().await;
-    let reply = registry
-        .bridge()
-        .checkpoint_barrier(
-            Some(request_id),
-            Some(session_id),
-            Some(turn_id),
-            &ticket.switch_id,
-            ticket.revision,
-            "export_latest",
-            None,
-            None,
-        )
-        .await?;
-    let result = crate::cursor::switch::parse_barrier_result(&reply.frame)?;
-    let history = result.history.ok_or_else(|| {
-        crate::Error::Protocol("switch-retry-required: export returned no history".into())
-    })?;
-    Ok(crate::cursor::switch::Checkpoint {
-        history,
-        blobs: crate::cursor::switch::validate_bridge_blobs(reply.blobs)?,
-        last_event_id: result.last_event_id,
-    })
-}
-
-fn is_stale_session(error: &crate::Error) -> bool {
-    error.to_string().contains("stale-request")
-}
-
-fn expected_cancellation(
-    ticket: &crate::cursor::switch::SwitchTicket,
-    source: Option<&crate::cursor::switch::SourceTurn>,
-) -> Option<serde_json::Value> {
-    source.map(|source| {
-        serde_json::json!({
-            "switch_id": ticket.switch_id,
-            "request_id": source.request_id,
-            "turn_id": source.turn_id,
-            "reason": "model-switch",
-        })
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn barrier_open(
-    allow_create: bool,
-    retry_context: &str,
-    history: &[u8],
-    selection: &serde_json::Value,
-    fingerprint: &str,
-    child: &Option<worktree::BestOfNChild>,
+fn client_checkpoint(
     decoded: &bidi::DecodedAppend,
-    registry: &TransportRegistry,
-    session_id: &str,
-) -> Result<serde_json::Value> {
-    use base64::Engine;
-    Ok(serde_json::json!({
-        "allow_create": allow_create,
-        "retry_context": retry_context,
-        "data_base64": base64::engine::general_purpose::STANDARD.encode(history),
-        "model_selection": selection,
-        "model_config_fingerprint": fingerprint,
-        "conversation_identity": conversation_identity(
-            child.as_ref(),
-            decoded,
-            registry,
-            session_id,
-        ).await?,
-        "workspace_override": serde_json::Value::Null,
-    }))
+) -> Result<crate::cursor::switch::target::ClientCheckpoint> {
+    use crate::cursor::switch::target::ClientCheckpoint;
+    let request = decoded
+        .run_request()
+        .ok_or_else(|| crate::Error::Protocol("first append is not a RunRequest".into()))?;
+    Ok(ClientCheckpoint {
+        history: request
+            .conversation_state
+            .as_ref()
+            .map(prost::Message::encode_to_vec),
+        blobs: crate::api::cursor::upstream::prefetched_blobs(request),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1195,6 +1132,7 @@ async fn official_turn(
         target.workspace = prepared.workspace.clone();
     }
     let mut handed_off = false;
+    let mut upstream_accepted = false;
     let outcome: Result<Response<Body>> = async {
         let rewritten = if switch
             || target.history.is_some()
@@ -1242,7 +1180,8 @@ async fn official_turn(
                 Request::from_parts(parts, Body::from(body)),
             )
             .await?;
-            if switch && !response.status().is_success() {
+            upstream_accepted = response.status().is_success();
+            if !upstream_accepted {
                 return Ok(response);
             }
             if !registry.handoff_official(&request_id, handle).await {
@@ -1253,11 +1192,15 @@ async fn official_turn(
             handed_off = true;
             // Existing subscribers get one explicit terminal; a reconnect now
             // atomically resolves to the already published Official route.
-            handle.fail_terminal("Official route is ready; reconnect RunSSE or RunPoll");
+            handle
+                .fail_terminal("Official route is ready; reconnect RunSSE or RunPoll")
+                .await;
             registry.keep_official_active(&request_id, response).await
         } else {
             registry.mark_official(&request_id).await;
-            forward_official(registry, proxy, parts, body, &request_id).await?
+            let response = forward_official(registry, proxy, parts, body, &request_id).await?;
+            upstream_accepted = response.status().is_success();
+            response
         };
         if switch && !response.status().is_success() {
             return Ok(response);
@@ -1288,14 +1231,24 @@ async fn official_turn(
         Ok(response)
     }
     .await;
+    if !upstream_accepted {
+        registry.remove_official(&request_id).await;
+        if let Some(prepared) = prepared_workspace.as_ref() {
+            if let Some(worktree) = &prepared.prepared {
+                worktrees.abandon_child(worktree, &request_id).await;
+            }
+        }
+    }
     if let Some(prepared) = prepared_workspace {
         if let Some(handle) = prepared.local_handle {
             worktrees.release_remote_channel(&session_id);
-            if !handed_off && !handle.is_terminal() {
-                handle.fail_terminal(&outcome.as_ref().err().map_or_else(
-                    || "Official child dispatch failed".to_owned(),
-                    |error| error.to_string(),
-                ));
+            if !handed_off {
+                handle
+                    .fail_terminal(&outcome.as_ref().err().map_or_else(
+                        || "Official child dispatch failed".to_owned(),
+                        |error| error.to_string(),
+                    ))
+                    .await;
             }
             if !handed_off {
                 registry.remove_local(&request_id, &handle).await;
@@ -1304,23 +1257,6 @@ async fn official_turn(
         }
     }
     outcome
-}
-
-async fn resolved_local(
-    registry: &TransportRegistry,
-    selection: crate::model::ModelSelection,
-) -> Result<(serde_json::Value, String)> {
-    let directory =
-        crate::model_catalog::configured_directory(registry.store(), registry.plugins()).await?;
-    let entry = directory
-        .require_available(selection.id())
-        .map_err(|error| crate::Error::Protocol(error.to_string()))?;
-    let resolved =
-        crate::local_loop::metadata::ResolvedModel::from_configured(selection, &entry.model);
-    Ok((
-        serde_json::to_value(&resolved.selection)?,
-        resolved.fingerprint,
-    ))
 }
 
 async fn best_of_n_child_for_append(
@@ -1532,6 +1468,7 @@ async fn prepare_child(
 
 struct PreparedOfficialWorkspace {
     workspace: Option<String>,
+    prepared: Option<worktree::PreparedWorktree>,
     local_handle: Option<Arc<TransportHandle>>,
 }
 
@@ -1559,7 +1496,7 @@ async fn prepare_child_workspace(
         handle.inbox().mark_initial(initial_seqno);
         registry.insert_local(Arc::clone(handle)).await;
     }
-    let result: Result<Option<String>> = async {
+    let result: Result<Option<(String, worktree::PreparedWorktree)>> = async {
         let Some(prepared) = prepare_child(
             worktrees,
             child,
@@ -1581,18 +1518,20 @@ async fn prepare_child_workspace(
                     .unwrap_or_default(),
             )
             .await?;
-        Ok(Some(prepared.record.worktree_path))
+        let workspace = prepared.record.worktree_path.clone();
+        Ok(Some((workspace, prepared)))
     }
     .await;
     match result {
-        Ok(workspace) => Ok(PreparedOfficialWorkspace {
-            workspace,
+        Ok(prepared) => Ok(PreparedOfficialWorkspace {
+            workspace: prepared.as_ref().map(|(workspace, _)| workspace.clone()),
+            prepared: prepared.map(|(_, prepared)| prepared),
             local_handle: handle,
         }),
         Err(error) => {
             if let Some(handle) = handle {
                 worktrees.release_remote_channel(session_id);
-                handle.fail_terminal(&error.to_string());
+                handle.fail_terminal(&error.to_string()).await;
                 registry.remove_local(request_id, &handle).await;
                 handle.release().await;
             }
@@ -1623,12 +1562,15 @@ async fn deliver(handle: &TransportHandle, decoded: &bidi::DecodedAppend) -> Res
             "protocol-error: a second RunRequest cannot reuse an active request".into(),
         ));
     }
-    let result = inbox
+    inbox
         .deliver(decoded.seqno, decoded.payload.clone(), |bytes| {
+            // A client CancelAction is ordinary ordered input. Forwarding the
+            // original bytes lets the runtime consume pending tool resolutions;
+            // Rust-initiated cancellation still uses TransportHandle::cancel's
+            // run_cancel control frame.
             handle.send_client_message(bytes)
         })
-        .await;
-    result
+        .await
 }
 
 #[cfg(test)]

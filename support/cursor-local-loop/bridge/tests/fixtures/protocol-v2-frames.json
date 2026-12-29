@@ -1,0 +1,900 @@
+{
+  "valid": [
+    {
+      "name": "hello",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "hello",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "client_version": "3.27.22",
+        "target": "darwin-arm64",
+        "storage_dir": "/tmp/storage",
+        "data_dir": "/tmp/data",
+        "model_catalog_version": "models-1",
+        "node_version": "26.14.0",
+        "runtime_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "hello_ready",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "hello_ready",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "client_version": "3.27.22",
+        "target": "darwin-arm64",
+        "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "run_request",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "run_request",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "data_base64": "",
+        "model_selection": { "kind": "local", "id": "m", "parameters": {} },
+        "model_config_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "conversation_identity": {
+          "subagent_kind": null,
+          "parent_conversation_id": null,
+          "parent_tool_call_id": null
+        },
+        "workspace_override": null,
+        "switch_revision": null,
+        "generate_image_enabled": false
+      }
+    },
+    {
+      "name": "turn_admission_accepted",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_admission",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "status": "accepted",
+        "error": null
+      }
+    },
+    {
+      "name": "turn_admission_rejected",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_admission",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "status": "rejected",
+        "error": { "code": "protocol-error", "message": "bad run request", "retry": "never" }
+      }
+    },
+    {
+      "name": "client_message",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "client_message",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "data_base64": ""
+      }
+    },
+    {
+      "name": "run_cancel",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "run_cancel",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "request_id": "r",
+        "turn_id": "t",
+        "reason": { "code": "user", "message": "cancel" }
+      }
+    },
+    {
+      "name": "turn_cancel_ack",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_cancel_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "turn_id": "t",
+        "status": "accepted"
+      }
+    },
+    {
+      "name": "turn_cancel_ack_already_settled",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_cancel_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "turn_id": "t",
+        "status": "already_settled"
+      }
+    },
+    {
+      "name": "server_message",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "server_message",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "data_base64": ""
+      }
+    },
+    {
+      "name": "turn_end_completed",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": { "status": "drained", "pending_exec_ids": [] },
+        "usage": null,
+        "error": null
+      }
+    },
+    {
+      "name": "turn_end_cancelled_timeout",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "cancelled",
+        "reason": "shutdown",
+        "drain": { "status": "timeout", "pending_exec_ids": [3, 7] },
+        "usage": null,
+        "error": { "code": "request-cancelled", "message": "turn cancelled", "retry": "never" }
+      }
+    },
+    {
+      "name": "turn_end_error",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "error",
+        "reason": "provider-failure",
+        "drain": { "status": "not_applicable", "pending_exec_ids": [] },
+        "usage": null,
+        "error": { "code": "unavailable", "message": "provider failed", "retry": "new-request" }
+      }
+    },
+    {
+      "name": "checkpoint_barrier",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "checkpoint_barrier",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "switch_id": "sw",
+        "switch_revision": 1,
+        "mode": "export_latest",
+        "expected_cancellation": null
+      }
+    },
+    {
+      "name": "checkpoint_result",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "checkpoint_result",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "switch_id": "sw",
+        "switch_revision": 1,
+        "mode": "export_latest",
+        "session_id": "s",
+        "last_event_id": "1",
+        "error": null
+      }
+    },
+    {
+      "name": "checkpoint_blob",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "checkpoint_blob",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "data_base64": "",
+        "correlation_id": 1
+      }
+    },
+    {
+      "name": "finish_model_switch",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "finish_model_switch",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "switch_id": "sw",
+        "switch_revision": 1,
+        "request_id": "r",
+        "turn_id": "t",
+        "reason": { "code": "model-switch", "message": "switch" }
+      }
+    },
+    {
+      "name": "switch_model_result",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "switch_model_result",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "switch_id": "sw",
+        "session_id": null,
+        "status": "equal",
+        "last_event_id": null,
+        "delivery": null,
+        "error": null
+      }
+    },
+    {
+      "name": "exec_event",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "exec_event",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "direction": "to_client",
+        "data_base64": ""
+      }
+    },
+    {
+      "name": "inference_run_request",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_run_request",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "inference_run_id": "run",
+        "session_id": "s",
+        "request_id": "r",
+        "data_base64": "",
+        "model_selection": { "kind": "local", "id": "m", "parameters": {} },
+        "model_config_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "inference_run_ready",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_run_ready",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "inference_run_id": "run",
+        "data_base64": ""
+      }
+    },
+    {
+      "name": "inference_invoke",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_invoke",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "inference_run_id": "run",
+        "wire_invocation_id": "inv",
+        "data_base64": ""
+      }
+    },
+    {
+      "name": "inference_stream",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_stream",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "inference_run_id": "run",
+        "wire_invocation_id": "inv",
+        "data_base64": "",
+        "end": true
+      }
+    },
+    {
+      "name": "inference_cancel",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_cancel",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "inference_run_id": "run",
+        "wire_invocation_id": "inv"
+      }
+    },
+    {
+      "name": "inference_cancel_result",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_cancel_result",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "inference_run_id": "run",
+        "wire_invocation_id": "inv",
+        "status": "cancelled"
+      }
+    },
+    {
+      "name": "inference_finish",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_finish",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "inference_run_id": "run",
+        "data_base64": ""
+      }
+    },
+    {
+      "name": "inference_finish_result",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_finish_result",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "inference_run_id": "run",
+        "status": "finished",
+        "cancelled_invocation_ids": ["a", "b"]
+      }
+    },
+    {
+      "name": "inference_client_heartbeat",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_client_heartbeat",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "inference_run_id": "run"
+      }
+    },
+    {
+      "name": "inference_heartbeat",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_heartbeat",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "inference_run_id": "run"
+      }
+    },
+    {
+      "name": "agent_tool_request",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "agent_tool_request",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "tool": "web_search",
+        "data_base64": ""
+      }
+    },
+    {
+      "name": "agent_tool_cancel",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "agent_tool_cancel",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_correlation_id": 1
+      }
+    },
+    {
+      "name": "agent_tool_result",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "agent_tool_result",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "tool": "web_search",
+        "data_base64": "",
+        "error": null
+      }
+    },
+    {
+      "name": "shutdown",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "reason": { "code": "shutdown", "message": "bye" }
+      }
+    },
+    {
+      "name": "shutdown_ack_clean",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "status": "clean",
+        "turns": [],
+        "error": null
+      }
+    },
+    {
+      "name": "shutdown_ack_forced",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "status": "forced",
+        "turns": [
+          { "request_id": "r", "turn_id": "t", "settlement": "settled", "drain_status": "timeout" }
+        ],
+        "error": { "code": "exec-drain-timeout", "message": "non-drained turns", "retry": "never" }
+      }
+    },
+    {
+      "name": "shutdown_ack_failed",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "status": "failed",
+        "turns": [
+          { "request_id": "r", "turn_id": "t", "settlement": "unsettled", "drain_status": "not_applicable" }
+        ],
+        "error": { "code": "protocol-error", "message": "close failed", "retry": "never" }
+      }
+    },
+    {
+      "name": "error",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "error",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "code": "protocol-error",
+        "message": "bad",
+        "retry": "never"
+      }
+    },
+    {
+      "name": "error_correlated",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "error",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "code": "unsupported-tool",
+        "message": "no tool",
+        "retry": "never",
+        "correlation_id": 1,
+        "request_id": "r",
+        "turn_id": "t"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "v1_hello",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 1,
+        "type": "hello",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "client_version": "3.27.22",
+        "target": "darwin-arm64",
+        "storage_dir": "/tmp/storage",
+        "data_dir": "/tmp/data",
+        "model_catalog_version": "models-1",
+        "node_version": "26.14.0",
+        "runtime_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "v1_hello_ready",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 1,
+        "type": "hello_ready",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "client_version": "3.27.22",
+        "target": "darwin-arm64",
+        "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "unknown_frame",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "future_frame",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    {
+      "name": "unknown_field_turn_end",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": { "status": "drained", "pending_exec_ids": [] },
+        "usage": null,
+        "error": null,
+        "extra": true
+      }
+    },
+    {
+      "name": "run_request_missing_correlation",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "run_request",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "data_base64": "",
+        "model_selection": { "kind": "local", "id": "m", "parameters": {} },
+        "model_config_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "conversation_identity": {
+          "subagent_kind": null,
+          "parent_conversation_id": null,
+          "parent_tool_call_id": null
+        },
+        "workspace_override": null,
+        "switch_revision": null,
+        "generate_image_enabled": false
+      }
+    },
+    {
+      "name": "run_request_official_selection",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "run_request",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "data_base64": "",
+        "model_selection": { "kind": "official", "model": "m", "parameters": {} },
+        "model_config_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "conversation_identity": {
+          "subagent_kind": null,
+          "parent_conversation_id": null,
+          "parent_tool_call_id": null
+        },
+        "workspace_override": null,
+        "switch_revision": null,
+        "generate_image_enabled": false
+      }
+    },
+    {
+      "name": "run_cancel_model_switch",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "run_cancel",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "correlation_id": 1,
+        "request_id": "r",
+        "turn_id": "t",
+        "reason": { "code": "model-switch", "message": "switch" }
+      }
+    },
+    {
+      "name": "turn_admission_accepted_with_error",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_admission",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "status": "accepted",
+        "error": { "code": "protocol-error", "message": "bad", "retry": "never" }
+      }
+    },
+    {
+      "name": "turn_admission_rejected_without_error",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_admission",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "status": "rejected",
+        "error": null
+      }
+    },
+    {
+      "name": "turn_cancel_ack_invalid_status",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_cancel_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "request_id": "r",
+        "turn_id": "t",
+        "status": "cancelled"
+      }
+    },
+    {
+      "name": "turn_end_completed_with_error",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": { "status": "drained", "pending_exec_ids": [] },
+        "usage": null,
+        "error": { "code": "protocol-error", "message": "bad", "retry": "never" }
+      }
+    },
+    {
+      "name": "turn_end_cancelled_completed_reason",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "cancelled",
+        "reason": "completed",
+        "drain": { "status": "drained", "pending_exec_ids": [] },
+        "usage": null,
+        "error": { "code": "request-cancelled", "message": "cancelled", "retry": "never" }
+      }
+    },
+    {
+      "name": "turn_end_error_user_reason",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "error",
+        "reason": "user",
+        "drain": { "status": "drained", "pending_exec_ids": [] },
+        "usage": null,
+        "error": { "code": "protocol-error", "message": "bad", "retry": "never" }
+      }
+    },
+    {
+      "name": "turn_end_drained_with_pending",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": { "status": "drained", "pending_exec_ids": [1] },
+        "usage": null,
+        "error": null
+      }
+    },
+    {
+      "name": "turn_end_timeout_without_pending",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": { "status": "timeout", "pending_exec_ids": [] },
+        "usage": null,
+        "error": null
+      }
+    },
+    {
+      "name": "turn_end_duplicate_pending",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "turn_end",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "request_id": "r",
+        "session_id": "s",
+        "turn_id": "t",
+        "event_id": "1",
+        "outcome": "completed",
+        "reason": "completed",
+        "drain": { "status": "timeout", "pending_exec_ids": [4, 4] },
+        "usage": null,
+        "error": null
+      }
+    },
+    {
+      "name": "shutdown_missing_correlation",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "reason": { "code": "shutdown", "message": "bye" }
+      }
+    },
+    {
+      "name": "shutdown_ack_clean_with_error",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "status": "clean",
+        "turns": [],
+        "error": { "code": "protocol-error", "message": "bad", "retry": "never" }
+      }
+    },
+    {
+      "name": "shutdown_ack_forced_with_unsettled",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "status": "forced",
+        "turns": [
+          { "request_id": "r", "turn_id": "t", "settlement": "unsettled", "drain_status": "not_applicable" }
+        ],
+        "error": { "code": "protocol-error", "message": "bad", "retry": "never" }
+      }
+    },
+    {
+      "name": "shutdown_ack_failed_without_error",
+      "direction": "N2R",
+      "frame": {
+        "protocol_version": 2,
+        "type": "shutdown_ack",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "status": "failed",
+        "turns": [],
+        "error": null
+      }
+    },
+    {
+      "name": "checkpoint_blob_both_correlations",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "checkpoint_blob",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "data_base64": "",
+        "correlation_id": 1,
+        "response_to": 1
+      }
+    },
+    {
+      "name": "agent_tool_result_both_data_and_error",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "agent_tool_result",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "tool": "web_search",
+        "data_base64": "",
+        "error": { "code": "protocol-error", "message": "bad", "retry": "never" }
+      }
+    },
+    {
+      "name": "inference_finish_unsorted_ids",
+      "direction": "R2N",
+      "frame": {
+        "protocol_version": 2,
+        "type": "inference_finish_result",
+        "lifecycle_id": "22222222-2222-4222-8222-222222222222",
+        "response_to": 1,
+        "inference_run_id": "run",
+        "status": "finished",
+        "cancelled_invocation_ids": ["b", "a"]
+      }
+    }
+  ]
+}

@@ -60,6 +60,7 @@ export const BRIDGE_FILES = Object.freeze([
   "desktop_bridge.cjs",
   "entrypoint.cjs",
   "transport.cjs",
+  "turn.cjs",
   "inference.cjs",
   "main.cjs",
   "protocol.cjs",

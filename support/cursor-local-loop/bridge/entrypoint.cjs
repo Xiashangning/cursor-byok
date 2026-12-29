@@ -16,11 +16,10 @@ const {
   assertInheritedLock,
   isLifecycleId,
 } = require("./main.cjs");
+const { createTurnOwner } = require("./turn.cjs");
 const { createRunService } = require("./run.cjs");
 const { createTransportApplication } = require("./transport.cjs");
-const { createSessionService } = require("./sessions.cjs");
 const { createHostStorage, createDurableStorageBackend } = require("./storage.cjs");
-const { createClientBlobStore } = require("./client_blobs.cjs");
 const { createSwitchService } = require("./switch.cjs");
 const { createInferenceBridge } = require("./inference.cjs");
 const { createAgentToolsClient } = require("./agent_tools.cjs");
@@ -121,503 +120,30 @@ async function readFirstFrame(input) {
         const frameBytes = buffer.subarray(0, 4 + length);
         const leftover = buffer.subarray(4 + length);
         const frame = decodeFrame(frameBytes.subarray(4), { direction: "R2N" });
+        const rest = (async function* () {
+          try {
+            yield Buffer.from(frameBytes);
+            if (leftover.length > 0) yield Buffer.from(leftover);
+            for (;;) {
+              const value = await iterator.next();
+              if (value.done) return;
+              yield value.value;
+            }
+          } finally {
+            await iterator.return?.();
+          }
+        })();
+        rest.destroy = () => {
+          input.destroy?.();
+        };
         return {
           frame,
           frameBytes,
-          rest: (async function* () {
-            try {
-              yield Buffer.from(frameBytes);
-              if (leftover.length > 0) yield Buffer.from(leftover);
-              for (;;) {
-                const value = await iterator.next();
-                if (value.done) return;
-                yield value.value;
-              }
-            } finally {
-              await iterator.return?.();
-            }
-          })(),
+          rest,
         };
       }
     }
   }
-}
-
-function raceInteractionQuery(promise, signal) {
-  if (!signal) return promise;
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      reject(protocolError("request-cancelled", "turn cancelled"));
-    };
-    if (signal.aborted) {
-      onAbort();
-      return;
-    }
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error) => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
-}
-
-function createSessionHost({ lifecycleId, adapter, onResourceChange, storageDir, desktopBridge, backgroundShells }) {
-  const sessions = new Map();
-  const official = createSessionService({
-    lifecycleId,
-    adapter,
-    runtime,
-    log,
-    desktopBridge,
-    backgroundShells,
-  });
-  const metadataStorage = storageDir === undefined ? null : new runtime.AgentHostStorage(storageDir);
-  const metadataStore = metadataStorage?.openGlobalStore();
-  const sessionRecords = metadataStore
-    ? new runtime.DaemonSessionRecords(
-        metadataStore,
-        { hasNativeSession: (sessionId) => sessions.has(sessionId) },
-        { warn: log },
-      )
-    : null;
-  let closing = false;
-
-  function settleSessionTurn(record, settlement) {
-    const turn = record.turn;
-    if (!turn || turn.done) return;
-    turn.done = true;
-    turn.settlement = settlement;
-    turn.input.signal?.removeEventListener("abort", turn.onAbort);
-    turn.settled.resolve(settlement);
-  }
-
-  function settlementOfTurn(turn, status, error = null) {
-    return {
-      status,
-      requestId: turn.requestId,
-      turnId: turn.turnId,
-      usage: null,
-      error,
-    };
-  }
-
-  function outcomeError(outcome) {
-    if (outcome.status === "cancelled") {
-      return bridgeError("request-cancelled", "turn cancelled", "never");
-    }
-    if (outcome.status !== "error") return null;
-    const failure = connectFailure(outcome.error);
-    const code = failure.code === "protocol-error" && failure.message.includes("provider error:")
-      ? "unavailable" : failure.code;
-    return bridgeError(code, failure.message, failure.retry, failure.details);
-  }
-
-  function cancellation(record, reason) {
-    return settlementOfTurn(
-      record.turn,
-      "cancelled",
-      bridgeError("request-cancelled", reason?.message || "turn cancelled", "never"),
-    );
-  }
-
-  function resourceDelegate(notify) {
-    let current = null;
-    const proxy = new Proxy(
-      {},
-      {
-        get(_target, key) {
-          if (!current) throw protocolError("stale-request", "turn resources are not bound");
-          const value = current[key];
-          return typeof value === "function" ? value.bind(current) : value;
-        },
-        set(_target, key, value) {
-          if (!current) throw protocolError("stale-request", "turn resources are not bound");
-          current[key] = value;
-          return true;
-        },
-      },
-    );
-    return {
-      proxy,
-      bind(resources, identity) {
-        current = resources;
-        notify?.({ ...identity, accessor: resources, bound: true });
-      },
-      release(identity) {
-        const previous = current;
-        current = null;
-        notify?.({ ...identity, accessor: previous, bound: false });
-      },
-    };
-  }
-
-  function persistWorkspaceMetadata(record, action) {
-    if (!sessionRecords || action?.action?.case !== "userMessageAction") return;
-    const env = action.action.value.requestContext?.env;
-    const workspacePaths = env?.workspacePaths;
-    if (!Array.isArray(workspacePaths) || workspacePaths.length === 0) return;
-    const current = sessionRecords.readSessionExecConfigLenient(record.sessionId);
-    sessionRecords.writeSessionExecConfig(record.sessionId, {
-      ...current,
-      workspacePaths: [...workspacePaths],
-      projectDir: env.projectFolder || current?.projectDir || workspacePaths[0],
-    });
-  }
-
-  function runnerFor(record, identity) {
-    return {
-      async run(args) {
-        if (closing || record.closed) throw protocolError("shutdown-in-progress", "lifecycle is closing");
-        const pending = record.turn;
-        if (!pending || pending.requestId !== identity.requestId || pending.turnId !== identity.turnId) {
-          throw protocolError("stale-request", "hosted runner does not belong to the pending turn");
-        }
-        if (pending.done) return;
-        if (record.active) {
-          throw protocolError("protocol-error", "session already has an active turn");
-        }
-        if (!args?.checkpointHandler || typeof args.checkpointHandler.handleCheckpoint !== "function") {
-          throw protocolError("protocol-error", "hosted runner requires a checkpoint handler");
-        }
-        if (!args.request?.conversationState || !(args.initialHistory instanceof Uint8Array)) {
-          throw protocolError("protocol-error", "hosted runner requires the raw request and initial history bytes");
-        }
-        const requestHistory = Buffer.from(args.request.conversationState.toBinary());
-        if (!requestHistory.equals(Buffer.from(args.initialHistory))) {
-          throw protocolError("protocol-error", "hosted runner initial history does not match the raw request");
-        }
-        if (pending.input.signal?.aborted) {
-          settleSessionTurn(record, cancellation(record, { message: "turn cancelled" }));
-          return;
-        }
-        const [ctx, cancel] = args.ctx.withCancel();
-        const active = {
-          requestId: identity.requestId,
-          turnId: identity.turnId,
-          cancel,
-          signal: ctx.signal,
-          settled: pending.settled.promise,
-          officialTurnId: null,
-        };
-        pending.cancel = cancel;
-        record.active = active;
-        record.listener = args.listener;
-        if (record.listener && typeof record.listener.query === "function") {
-          const originalQuery = record.listener.query.bind(record.listener);
-          record.listener.query = (ctx, query) =>
-            raceInteractionQuery(originalQuery(ctx, query), ctx.signal);
-        }
-        record.checkpointHandler = args.checkpointHandler;
-        record.resources.bind(args.resources, {
-          requestId: identity.requestId,
-          turnId: identity.turnId,
-        });
-        let releaseBlobs = () => {};
-        const sessionStore = record.blobs?.store ?? record.store;
-        const blobStore = sessionStore.getBlobStore();
-        let settlement;
-        let failure = null;
-        try {
-          if (record.blobs) releaseBlobs = record.blobs.bind(args.blobStore);
-          if (pending.done) return;
-          persistWorkspaceMetadata(record, args.request.action || args.action);
-          const outcome = await official.sendTurn({
-            ctx,
-            sessionId: record.sessionId,
-            action: args.action,
-            modelDetails: args.modelDetails,
-            conversationActionManager: args.conversationActionManager,
-            runOptions: args.runOptions,
-            signal: ctx.signal,
-            onTurnId(turnId) {
-              active.officialTurnId = turnId;
-              args.onTurnId?.(turnId);
-            },
-          });
-          settlement = settlementOfTurn(pending, outcome.status, outcomeError(outcome));
-        } catch (error) {
-          failure = error;
-          const cancelled = ctx.signal.aborted;
-          const info = connectFailure(error);
-          settlement = settlementOfTurn(
-            pending,
-            cancelled ? "cancelled" : "error",
-            cancelled
-              ? bridgeError("request-cancelled", "turn cancelled", "never")
-              : bridgeError(info.code, info.message, info.retry, info.details),
-          );
-        } finally {
-          record.resources.release({
-            requestId: identity.requestId,
-            turnId: identity.turnId,
-          });
-          releaseBlobs();
-          record.listener = null;
-          record.checkpointHandler = null;
-          record.active = null;
-          pending.cancel = null;
-          settleSessionTurn(record, settlement);
-        }
-        if (failure) throw failure;
-      },
-    };
-  }
-
-  function registerSession({ context, store, resources, hosted, blobs }) {
-    const events = hosted.events;
-    const record = {
-      lifecycleId,
-      sessionId: context.sessionId,
-      context,
-      store,
-      blobs,
-      hosted,
-      events,
-      resources,
-      channel: null,
-      turn: null,
-      active: null,
-      listener: null,
-      checkpointHandler: null,
-      closed: false,
-    };
-    const applyCheckpoint = hosted.applyCheckpoint;
-    hosted.applyCheckpoint = async (ctx, checkpoint) => {
-      await applyCheckpoint(ctx, checkpoint);
-      if (record.checkpointHandler) {
-        await record.checkpointHandler.handleCheckpoint(ctx, checkpoint);
-      }
-    };
-    const sendUpdate = hosted.interactionListener.sendUpdate.bind(hosted.interactionListener);
-    hosted.interactionListener.sendUpdate = async (ctx, update) => {
-      official.observeInjectionState(record.sessionId, update);
-      await sendUpdate(ctx, update);
-      if (record.listener) await record.listener.sendUpdate(ctx, update);
-    };
-    // Tools ask the client through the serveRun interaction listener; the
-    // hosted event log remains the durable mirror for updates. A query
-    // outside an active turn is stale instead of waiting forever.
-    hosted.interactionListener.query = (ctx, query) => {
-      if (!record.listener) {
-        throw protocolError("stale-request", "interaction query has no active turn");
-      }
-      return raceInteractionQuery(
-        record.listener.query(ctx, query),
-        record.active?.signal,
-      );
-    };
-    sessions.set(record.sessionId, record);
-    return record;
-  }
-
-  const sessionsApi = {
-    async createHostedSession({ context, store }) {
-      if (closing) throw protocolError("shutdown-in-progress", "lifecycle is closing");
-      if (!context || context.lifecycleId !== lifecycleId) {
-        throw protocolError("protocol-error", "session context belongs to another lifecycle");
-      }
-      if (sessions.has(context.sessionId)) {
-        throw protocolError("protocol-error", "session already has a live hosted session");
-      }
-      if (!store || typeof store.getConversationState !== "function") {
-        throw protocolError("protocol-error", "createHostedSession requires a prepared session store");
-      }
-      const resources = resourceDelegate((event) =>
-        onResourceChange?.({ sessionId: context.sessionId, ...event }),
-      );
-      const durableStore = store;
-      // Best-of-N worktree ownership is settled by the transport terminal
-      // while its child row is active; keep its durable store as the primary
-      // runtime store and use the client KV path for ordinary hosted turns.
-      const useClientBlobStore = context.conversationIdentity?.subagentKind !== "best-of-n-runner";
-      const blobs = useClientBlobStore ? createClientBlobStore(durableStore) : null;
-      const hosted = await official.openSession({
-        context,
-        store: blobs?.store ?? durableStore,
-        options: {
-          adapter,
-          createResources: () => resources.proxy,
-          disposeResources: async () => {},
-        },
-      });
-      return registerSession({ context, store: durableStore, resources, hosted, blobs });
-    },
-    interruptSessionTree(target, reason) {
-      return official.interruptSessionTree(target, reason);
-    },
-    cancelBackgroundWork(sessionId) {
-      return official.cancelBackgroundWork(sessionId);
-    },
-    sendMessageToAgent(input) {
-      return official.sendMessageToAgent(input);
-    },
-    observeConversationAction(sessionId, runId, action) {
-      official.observeConversationAction(sessionId, runId, action);
-    },
-    observeExecEvent(event) {
-      return official.observeExecEvent(event);
-    },
-    recordSubagentStarted(context, childSessionId) {
-      return official.recordSubagentStarted(context, childSessionId);
-    },
-
-    async runTurn(input) {
-      const record = sessions.get(input?.session?.sessionId);
-      if (!record || record !== input.session || record.closed) {
-        throw protocolError("stale-request", "runTurn target session is not open");
-      }
-      if (closing) throw protocolError("shutdown-in-progress", "lifecycle is closing");
-      if (record.turn && !record.turn.done) {
-        throw protocolError("protocol-error", "session already has a pending or active turn");
-      }
-      official.registerTurnContext(input.context);
-      const settled = Promise.withResolvers();
-      const pending = {
-        input,
-        requestId: input.requestId,
-        turnId: input.turnId,
-        settled,
-        settlement: null,
-        done: false,
-        cancel: null,
-        onAbort: null,
-      };
-      pending.onAbort = () => {
-        if (record.turn !== pending || pending.done) return;
-        const reason = { code: "user", message: "turn cancelled" };
-        if (record.active) record.active.cancel(reason);
-        else settleSessionTurn(record, cancellation(record, reason));
-      };
-      record.turn = pending;
-      input.signal?.addEventListener("abort", pending.onAbort, { once: true });
-      if (input.signal?.aborted) pending.onAbort();
-      return {
-        events: input.events,
-        settled: settled.promise,
-      };
-    },
-
-    async cancelTurn(identity, reason) {
-      const record = sessions.get(identity.sessionId);
-      const pending = record?.turn;
-      if (
-        !record ||
-        !pending ||
-        pending.requestId !== identity.requestId ||
-        pending.turnId !== identity.turnId
-      ) {
-        throw protocolError("stale-request", "cancel target is not the active turn");
-      }
-      if (pending.done) return pending.settlement;
-      if (record.active?.officialTurnId) {
-        await official.interrupt(record.sessionId, record.active.officialTurnId, reason);
-      } else {
-        settleSessionTurn(record, cancellation(record, reason));
-      }
-      return pending.settled.promise;
-    },
-
-    async closeSession(record) {
-      if (!record || record.closed) return;
-      record.closed = true;
-      const pending = record.turn;
-      if (pending && !pending.done) {
-        const reason = { code: "shutdown", message: "session closing" };
-        if (record.active?.officialTurnId) {
-          await official.interrupt(record.sessionId, record.active.officialTurnId, reason);
-        } else {
-          settleSessionTurn(record, cancellation(record, reason));
-        }
-        await pending.settled.promise;
-      }
-      await official.unload(record.sessionId);
-      sessions.delete(record.sessionId);
-    },
-
-    get(sessionId) {
-      return sessions.get(sessionId) ?? null;
-    },
-
-    lastEventId(sessionId) {
-      const record = sessions.get(sessionId);
-      if (!record || record.closed) return null;
-      return record.events.getLastEventId().toString();
-    },
-
-    /**
-     * The only model-switch cancellation entry. It submits the runtime's real
-     * CancelAction through the active ControlledConversationActionManager, keeps
-     * the old turn stream open, and waits for its real settlement.
-     */
-    async cancelForModelSwitch(sessionId, turnId, switchId) {
-      const record = sessions.get(sessionId);
-      const active = record?.active;
-      if (!record || !active || active.turnId !== turnId) {
-        throw protocolError("stale-request", "model-switch target is not the active turn");
-      }
-      if (!active.officialTurnId) {
-        throw protocolError(
-          "stale-request",
-          "model-switch target has no registered official turn",
-        );
-      }
-      if (typeof switchId !== "string" || switchId.length === 0) {
-        throw protocolError("protocol-error", "model switch id is required");
-      }
-      await official.interrupt(sessionId, active.officialTurnId, {
-        code: "model-switch",
-        message: `model-switch:${switchId}`,
-      });
-      await active.settled;
-      return { status: "cancelled" };
-    },
-
-    async closeLifecycle() {
-      closing = true;
-      try {
-        const pending = [...sessions.values()]
-          .map((record) => record.turn)
-          .filter((turn) => turn && !turn.done);
-        for (const record of sessions.values()) {
-          if (!record.turn || record.turn.done) continue;
-          const reason = { code: "shutdown", message: "lifecycle closing" };
-          if (record.active?.officialTurnId) {
-            await official.interrupt(record.sessionId, record.active.officialTurnId, reason);
-          } else {
-            settleSessionTurn(record, cancellation(record, reason));
-          }
-        }
-        await Promise.all(pending.map((turn) => turn.settled.promise));
-        for (const record of sessions.values()) record.closed = true;
-        sessions.clear();
-        await official.closeLifecycle();
-      } finally {
-        metadataStore?.close();
-      }
-    },
-  };
-
-  return {
-    sessions: sessionsApi,
-    completionItems: metadataStore?.items,
-    runnerFor: (sessionId, identity) => {
-      const record = sessions.get(sessionId);
-      return record && runnerFor(record, identity);
-    },
-  };
 }
 
 function createRuntimeInferenceClient({ inference, turnContext, onRunIo }) {
@@ -859,35 +385,6 @@ function createFrameTransport(getIo) {
   };
 }
 
-function createRunHost({ host, hostApp, switches }) {
-  return Object.freeze({
-    openSession(input) {
-      const adopted = switches.takeAdopted(input?.context?.sessionId);
-      if (adopted) {
-        if (adopted.sessionId !== input.context.sessionId) {
-          throw protocolError("protocol-error", "adopted session id does not match the context");
-        }
-        return Promise.resolve(adopted);
-      }
-      return hostApp.openSession(input);
-    },
-    runTurn: (input) => hostApp.runTurn(input),
-    interruptSessionTree: (target, reason) => host.sessions.interruptSessionTree(target, reason),
-    cancelBackgroundWork: (sessionId) => host.sessions.cancelBackgroundWork(sessionId),
-    cancelTurnShells: (sessionId, turnId) => host.sessions.cancelTurnShells(sessionId, turnId),
-    observeConversationAction: (sessionId, runId, action) => host.sessions.observeConversationAction(sessionId, runId, action),
-    closeSession: (session) => hostApp.closeSession(session),
-    subscribeExecEvents: (listener) => hostApp.subscribeExecEvents(listener),
-    async publishExecEvent(event) {
-      const transformed = await host.sessions.observeExecEvent(event);
-      return hostApp.publishExecEvent(transformed ?? event);
-    },
-    acquireTurnLease: (input) => hostApp.acquireTurnLease(input),
-    recordSubagentStarted: (context, childSessionId) =>
-      hostApp.recordSubagentStarted(context, childSessionId),
-  });
-}
-
 async function main(env = process.env) {
   const lock = readEnvironment(env);
   const expected = verifyLock(lock);
@@ -915,6 +412,7 @@ async function main(env = process.env) {
 
   const turnContext = new AsyncLocalStorage();
   const turnIos = new Map();
+  const bridgeIoContext = new AsyncLocalStorage();
   const rememberTurnIo = (runId, io) => {
     if (io) turnIos.set(runId, io);
     else turnIos.delete(runId);
@@ -929,10 +427,11 @@ async function main(env = process.env) {
     turnContext,
     onRunIo: rememberTurnIo,
   });
+  let turnOwner;
   const adapter = runtime.createByokAgentAdapter({
     inferenceClient,
     agentToolsClient: agentTools,
-    sendMessageToAgent: (input) => host.sessions.sendMessageToAgent(input),
+    sendMessageToAgent: (input) => turnOwner.sessions.sendMessageToAgent(input),
     generateImageEnabled: () => turnContext.getStore()?.generateImageEnabled === true,
   });
 
@@ -995,98 +494,45 @@ async function main(env = process.env) {
       return storage.prepareSession({ ...input, blobResolver });
     },
   });
-  const host = createSessionHost({
+  turnOwner = createTurnOwner({
     lifecycleId,
+    runtime,
     adapter,
     storageDir: first.frame.storage_dir,
+    storage: trackedStorage,
+    log,
+    createContext: runtime.createContext,
+    withIo: (io, fn) => bridgeIoContext.run(io, fn),
+    runInTurnContext: (context, fn) => turnContext.run(context, fn),
+    onTurnIo: rememberTurnIo,
   });
-  const bridgeIoContext = new AsyncLocalStorage();
-  const staleSessions = new Set();
-  const sessionServices = new Map();
-  const turnServices = new Map();
-  const runServices = new Set();
   const switches = createSwitchService({
-    sessions: host.sessions,
+    turns: turnOwner,
     storage: trackedStorage,
     runtime,
-    log,
-    onSessionClosed(sessionId) {
-      staleSessions.add(sessionId);
-      sessionServices.delete(sessionId);
-    },
   });
-
-  const hostApp = createTransportApplication({
-    sessions: host.sessions,
-    storage: trackedStorage,
+  const transport = createTransportApplication({
+    turns: turnOwner,
     barrier: switches,
     switches,
   });
-  switches.bindHost(hostApp);
-
-  // The reconcile barrier opens and keeps the target hosted session. run.cjs
-  // adopts it for the target turn instead of preparing/creating it a second
-  // time; every other open still goes through the host.
-  const runHost = createRunHost({ host, hostApp, switches });
-
-  const bridgeHost = Object.freeze({
-    checkpointBarrier: (frame, io) => bridgeIoContext.run(io, () => hostApp.checkpointBarrier(frame, io)),
-    finishModelSwitch: (frame, io) => bridgeIoContext.run(io, () => hostApp.finishModelSwitch(frame, io)),
-    closeLifecycle: (reason) => hostApp.closeLifecycle(reason),
-  });
-
-  function newRunService() {
-    const service = createRunService({
-      serveRun: runtime.serveRun,
-      createContext: runtime.createContext,
-      codecs: {
-        AgentClientMessage: runtime.AgentClientMessage,
-        AgentServerMessage: runtime.AgentServerMessage,
-      },
-      host: runHost,
-      completionItems: host.completionItems,
-      runnerFor: (sessionId, identity) => host.runnerFor(sessionId, identity),
-      runInTurnContext: (context, fn) => turnContext.run(context, fn),
-      onTurnIo: (runId, io) => {
-        if (io) turnIos.set(runId, io);
-        else turnIos.delete(runId);
-      },
-    });
-    runServices.add(service);
-    return service;
-  }
-
-  const primaryRun = newRunService();
-  const runRouter = Object.freeze({
-    async startTurn(frame, io) {
-      let service = sessionServices.get(frame.session_id);
-      if (!service || staleSessions.has(frame.session_id)) {
-        service = newRunService();
-        sessionServices.set(frame.session_id, service);
-        staleSessions.delete(frame.session_id);
-      }
-      return bridgeIoContext.run(io, async () => {
-        const result = await service.startTurn(frame, io);
-        turnServices.set(result.turnId, service);
-        return result;
-      });
+  const runService = createRunService({
+    serveRun: runtime.serveRun,
+    createContext: runtime.createContext,
+    codecs: {
+      AgentClientMessage: runtime.AgentClientMessage,
+      AgentServerMessage: runtime.AgentServerMessage,
     },
-    async pushClientMessage(frame, io) {
-      const service = turnServices.get(frame.turn_id) || primaryRun;
-      return service.pushClientMessage(frame, io);
-    },
-    async cancelRun(frame, io) {
-      const service = turnServices.get(frame.turn_id) || primaryRun;
-      return service.cancelRun(frame, io);
-    },
-    async close(reason) {
-      await Promise.all([...runServices].map((service) => service.close(reason)));
-    },
+    turns: turnOwner,
   });
 
   const application = createBridgeApplication({
-    run: runRouter,
-    host: bridgeHost,
+    run: runService,
+    host: Object.freeze({
+      checkpointBarrier: (frame, io) => bridgeIoContext.run(io, () => transport.checkpointBarrier(frame, io)),
+      finishModelSwitch: (frame, io) => bridgeIoContext.run(io, () => transport.finishModelSwitch(frame, io)),
+      closeLifecycle: (reason) => transport.closeLifecycle(reason),
+    }),
     inference: {
       async handleHeartbeat(frame) {
         return inferenceClient.handleHeartbeat(frame);
@@ -1099,7 +545,7 @@ async function main(env = process.env) {
     runtimeSha256: manifest.runtimeSha256,
     target: manifest.target,
     async close() {
-      await host.sessions.closeLifecycle();
+      turnIos.clear();
     },
   });
 
@@ -1126,4 +572,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main, createRunHost, createSessionHost, createRuntimeInferenceClient };
+module.exports = { main, createRuntimeInferenceClient };
