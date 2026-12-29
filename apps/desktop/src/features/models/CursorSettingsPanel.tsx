@@ -61,7 +61,7 @@ export function CursorSettingsPanel({ open, onClose }: { open: boolean; onClose:
     }
   };
 
-  return <Modal open={open} title={t("Cursor 设置")} wide onClose={onClose} closeLabel={t("关闭")}>
+  return <Modal open={open} title={t("Cursor 设置")} wide bodyScrollable={false} onClose={onClose} closeLabel={t("关闭")}>
     <div className={styles.panel}>
       {error && <p className={row.error} role="alert">{error}</p>}
       <CursorTabSettingsCard

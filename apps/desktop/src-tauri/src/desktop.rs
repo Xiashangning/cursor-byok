@@ -306,7 +306,10 @@ fn create_main_window(
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
 
-    builder.build()
+    let window = builder.build()?;
+    #[cfg(target_os = "linux")]
+    crate::webview_recovery::install(&window)?;
+    Ok(window)
 }
 
 /// Points the server at the bundled Deno, Node and local-loop resources.
