@@ -308,6 +308,8 @@ fn create_main_window(
 
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
+    crate::webview_ime::install(&window)?;
+    #[cfg(target_os = "linux")]
     crate::webview_recovery::install(&window)?;
     Ok(window)
 }
